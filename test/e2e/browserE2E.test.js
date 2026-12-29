@@ -1149,6 +1149,85 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       `QA-017: Writing Mode after Give Up must have zero canvas-pane horizontal overflow at 1024x768 (${qa017TouchAudit.paneScrollWidth} > ${qa017TouchAudit.paneClientWidth})`
     );
 
+    // 4f-ii. QA-031: Verify paired 2x2 grid geometry on 2-card (学校) stroke animator controls at 1024x768
+    //        (covers both '1× Speed' on card 0 and '0.5× Slow' on card 1!)
+    const qa031TwoCardAudit = await browser.evaluate(`(() => {
+      const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
+      return cards.map((card) => {
+        const cardRect = card.getBoundingClientRect();
+        const controls = card.querySelector('.stroke-demo-controls');
+        const btnInfo = (action) => {
+          const el = card.querySelector('[data-action="' + action + '"]');
+          const r = el.getBoundingClientRect();
+          return {
+            action,
+            text: el.textContent.trim(),
+            top: Math.round(r.top * 100) / 100,
+            bottom: Math.round(r.bottom * 100) / 100,
+            left: Math.round(r.left * 100) / 100,
+            right: Math.round(r.right * 100) / 100,
+            width: Math.round(r.width * 100) / 100,
+            height: Math.round(r.height * 100) / 100,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          };
+        };
+        return {
+          testId: card.dataset.testid,
+          controlsDisplay: getComputedStyle(controls).display,
+          cardScrollWidth: card.scrollWidth,
+          cardClientWidth: card.clientWidth,
+          cardRectRight: Math.round(cardRect.right * 100) / 100,
+          prev: btnInfo('prev'),
+          next: btnInfo('next'),
+          replay: btnInfo('replay'),
+          speed: btnInfo('speed'),
+        };
+      });
+    })()`);
+    assert.equal(qa031TwoCardAudit.length, 2, 'QA-031: Expected 2 stroke-demo-cards for 学校');
+    for (const c of qa031TwoCardAudit) {
+      assert.equal(c.controlsDisplay, 'grid', `QA-031: ${c.testId} .stroke-demo-controls must use CSS grid`);
+      assert.ok(
+        Math.abs(c.prev.top - c.next.top) <= 0.5,
+        `QA-031: ${c.testId} prevBtn.top (${c.prev.top}) must equal nextBtn.top (${c.next.top})`
+      );
+      assert.ok(
+        c.prev.right < c.next.left,
+        `QA-031: ${c.testId} prevBtn.right (${c.prev.right}) must be strictly left of nextBtn.left (${c.next.left})`
+      );
+      assert.ok(
+        Math.abs(c.replay.top - c.speed.top) <= 0.5,
+        `QA-031: ${c.testId} replayBtn.top (${c.replay.top}) must equal speedBtn.top (${c.speed.top})`
+      );
+      assert.ok(
+        c.replay.right < c.speed.left,
+        `QA-031: ${c.testId} replayBtn.right (${c.replay.right}) must be strictly left of speedBtn.left (${c.speed.left})`
+      );
+      assert.ok(
+        c.prev.bottom < c.replay.top,
+        `QA-031: ${c.testId} Row 1 [◀][▶] (bottom=${c.prev.bottom}) must sit cleanly above Row 2 [↻ Replay][Speed] (top=${c.replay.top})`
+      );
+      for (const b of [c.prev, c.next, c.replay, c.speed]) {
+        assert.ok(
+          b.width >= 44 && b.height >= 44,
+          `QA-031/QA-017: ${c.testId} ${b.action} ("${b.text}") must be >= 44x44px (got ${b.width}x${b.height})`
+        );
+        assert.ok(
+          b.scrollWidth <= b.clientWidth,
+          `QA-031: ${c.testId} ${b.action} ("${b.text}") must fit without internal text overflow (${b.scrollWidth} > ${b.clientWidth})`
+        );
+        assert.ok(
+          b.right <= c.cardRectRight + 0.5,
+          `QA-031: ${c.testId} ${b.action} must stay within .stroke-demo-card right edge (${b.right} > ${c.cardRectRight})`
+        );
+      }
+      assert.ok(
+        c.cardScrollWidth <= c.cardClientWidth,
+        `QA-031: ${c.testId} must have zero horizontal overflow (${c.cardScrollWidth} > ${c.cardClientWidth})`
+      );
+    }
+
     // Restore desktop viewport for remaining steps
     await browser.send('Emulation.setDeviceMetricsOverride', {
       width: 1280,
@@ -2491,6 +2570,156 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa030RestartFromFinished.finishedBeforeGradeClick, true);
     assert.equal(qa030RestartFromFinished.finishedAfterGradeClick, false, 'QA-030: Clicking active grade tab on finished session must restart curriculum');
     assert.equal(qa030RestartFromFinished.sourceAfterGradeClick, 'curriculum');
+
+    // 14. QA-031: Verify 3-card (図書館, Grade 3 Writing Mode, Design B) stroke-demo-cards fit side-by-side
+    //     on 1024x768 with paired 2x2 controls ([◀][▶] row 1, [↻ Replay][1× Speed / 0.5× Slow] row 2),
+    //     all 4 buttons >= 44x44px, and zero horizontal overflow on every .stroke-demo-card!
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="design-switch-B"]').click();
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+      document.querySelector('[data-testid="grade-tab-3"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-2"]');
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="stroke-animator-館"]');
+    await sleep(180);
+
+    const qa031ThreeCardAudit = await browser.evaluate(`(() => {
+      const inspectCards = () => {
+        const section = document.querySelector('[data-testid="stroke-order-demo"]');
+        const sectionRect = section.getBoundingClientRect();
+        const pane = document.querySelector('[data-testid="writing-canvas-pane"]');
+        const cards = [...section.querySelectorAll('.stroke-demo-card')].map((card) => {
+          const r = card.getBoundingClientRect();
+          const slotRect = card.parentElement.getBoundingClientRect();
+          const btnInfo = (action) => {
+            const el = card.querySelector('[data-action="' + action + '"]');
+            const br = el.getBoundingClientRect();
+            return {
+              action,
+              text: el.textContent.trim(),
+              top: Math.round(br.top * 100) / 100,
+              bottom: Math.round(br.bottom * 100) / 100,
+              left: Math.round(br.left * 100) / 100,
+              right: Math.round(br.right * 100) / 100,
+              width: Math.round(br.width * 100) / 100,
+              height: Math.round(br.height * 100) / 100,
+              scrollWidth: el.scrollWidth,
+              clientWidth: el.clientWidth,
+            };
+          };
+          return {
+            testId: card.dataset.testid,
+            slotTop: Math.round(slotRect.top * 100) / 100,
+            top: Math.round(r.top * 100) / 100,
+            left: Math.round(r.left * 100) / 100,
+            right: Math.round(r.right * 100) / 100,
+            width: Math.round(r.width * 100) / 100,
+            scrollWidth: card.scrollWidth,
+            clientWidth: card.clientWidth,
+            prev: btnInfo('prev'),
+            next: btnInfo('next'),
+            replay: btnInfo('replay'),
+            speed: btnInfo('speed'),
+          };
+        });
+        return {
+          vocab: window.__KANJI_APP__.getState().card.vocab,
+          sectionRight: Math.round(sectionRect.right * 100) / 100,
+          docScrollWidth: document.documentElement.scrollWidth,
+          docClientWidth: document.documentElement.clientWidth,
+          paneScrollWidth: pane.scrollWidth,
+          paneClientWidth: pane.clientWidth,
+          cards,
+        };
+      };
+
+      const defaultSpeed = inspectCards();
+      // Toggle all 3 speed buttons to '0.5× Slow' and re-verify zero overflow & row alignment
+      for (const btn of document.querySelectorAll('[data-testid="stroke-order-demo"] [data-action="speed"]')) {
+        btn.click();
+      }
+      const slowSpeed = inspectCards();
+      return { defaultSpeed, slowSpeed };
+    })()`);
+
+    for (const [phase, snap] of Object.entries(qa031ThreeCardAudit)) {
+      assert.equal(snap.vocab, '図書館');
+      assert.equal(snap.cards.length, 3, `QA-031 (${phase}): Expected 3 stroke-demo-cards for 図書館`);
+      assert.ok(
+        Math.abs(snap.cards[0].slotTop - snap.cards[1].slotTop) <= 1 &&
+          Math.abs(snap.cards[1].slotTop - snap.cards[2].slotTop) <= 1,
+        `QA-031 (${phase}): All 3 図書館 stroke-demo-slots must sit strictly on 1 row at 1024x768 (slotTops=${snap.cards.map((c) => c.slotTop).join(',')})`
+      );
+      assert.ok(
+        Math.abs(snap.cards[0].top - snap.cards[1].top) <= 2.5 &&
+          Math.abs(snap.cards[1].top - snap.cards[2].top) <= 2.5,
+        `QA-031 (${phase}): All 3 図書館 stroke-demo-cards must sit side-by-side on 1 row at 1024x768 (tops=${snap.cards.map((c) => c.top).join(',')})`
+      );
+      assert.ok(
+        snap.cards[0].right < snap.cards[1].left && snap.cards[1].right < snap.cards[2].left,
+        `QA-031 (${phase}): All 3 図書館 stroke-demo-cards must sit strictly left-to-right without overlap`
+      );
+      assert.ok(
+        snap.cards[2].right <= snap.sectionRight + 1,
+        `QA-031 (${phase}): Card 3 must stay inside .stroke-demo-section (${snap.cards[2].right} > ${snap.sectionRight})`
+      );
+      assert.ok(
+        snap.docScrollWidth <= snap.docClientWidth,
+        `QA-031 (${phase}): Zero document horizontal overflow at 1024x768 (${snap.docScrollWidth} > ${snap.docClientWidth})`
+      );
+      assert.ok(
+        snap.paneScrollWidth <= snap.paneClientWidth,
+        `QA-031 (${phase}): Zero canvas-pane horizontal overflow at 1024x768 (${snap.paneScrollWidth} > ${snap.paneClientWidth})`
+      );
+
+      for (const c of snap.cards) {
+        assert.ok(
+          Math.abs(c.prev.top - c.next.top) <= 0.5,
+          `QA-031 (${phase}): ${c.testId} prevBtn.top (${c.prev.top}) must equal nextBtn.top (${c.next.top})`
+        );
+        assert.ok(
+          c.prev.right < c.next.left,
+          `QA-031 (${phase}): ${c.testId} prevBtn.right (${c.prev.right}) must be strictly left of nextBtn.left (${c.next.left})`
+        );
+        assert.ok(
+          Math.abs(c.replay.top - c.speed.top) <= 0.5,
+          `QA-031 (${phase}): ${c.testId} replayBtn.top (${c.replay.top}) must equal speedBtn.top (${c.speed.top})`
+        );
+        assert.ok(
+          c.replay.right < c.speed.left,
+          `QA-031 (${phase}): ${c.testId} replayBtn.right (${c.replay.right}) must be strictly left of speedBtn.left (${c.speed.left})`
+        );
+        assert.ok(
+          c.prev.bottom < c.replay.top,
+          `QA-031 (${phase}): ${c.testId} Row 1 [◀][▶] must sit above Row 2 [↻ Replay][Speed]`
+        );
+        for (const b of [c.prev, c.next, c.replay, c.speed]) {
+          assert.ok(
+            b.width >= 44 && b.height >= 44,
+            `QA-031/QA-017 (${phase}): ${c.testId} ${b.action} ("${b.text}") must be >= 44x44px (got ${b.width}x${b.height})`
+          );
+          assert.ok(
+            b.scrollWidth <= b.clientWidth,
+            `QA-031 (${phase}): ${c.testId} ${b.action} ("${b.text}") must have zero text overflow (${b.scrollWidth} > ${b.clientWidth})`
+          );
+          assert.ok(
+            b.right <= c.right + 0.5,
+            `QA-031 (${phase}): ${c.testId} ${b.action} must fit inside .stroke-demo-card (${b.right} > ${c.right})`
+          );
+        }
+        assert.ok(
+          c.scrollWidth <= c.clientWidth,
+          `QA-031 (${phase}): ${c.testId} must have zero horizontal overflow (${c.scrollWidth} > ${c.clientWidth})`
+        );
+      }
+    }
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);

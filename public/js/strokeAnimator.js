@@ -154,9 +154,9 @@ export class KanjiStrokeAnimator {
     const controls = document.createElement('div');
     controls.className = 'stroke-demo-controls';
     controls.innerHTML = `
-      <button type="button" class="mini-btn" data-action="replay" title="Replay stroke order">↻ Replay</button>
       <button type="button" class="mini-btn" data-action="prev" title="Previous stroke" aria-label="Previous stroke">◀</button>
       <button type="button" class="mini-btn" data-action="next" title="Next stroke" aria-label="Next stroke">▶</button>
+      <button type="button" class="mini-btn" data-action="replay" title="Replay stroke order">↻ Replay</button>
       <button type="button" class="mini-btn" data-action="speed" title="Toggle slow speed">1× Speed</button>
     `;
 

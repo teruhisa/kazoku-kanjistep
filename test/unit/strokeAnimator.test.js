@@ -50,16 +50,12 @@ function createMockElement(tagName) {
         label.setAttribute('data-role', 'step-label');
         children.push(label);
       }
-      for (const action of ['replay', 'prev', 'next', 'speed']) {
-        const tagRe = new RegExp(`<button[^>]*data-action="${action}"[^>]*>`);
-        const tagMatch = String(html).match(tagRe);
-        if (tagMatch) {
-          const btn = createMockElement('button');
-          btn.setAttribute('data-action', action);
-          const ariaMatch = tagMatch[0].match(/aria-label="([^"]+)"/);
-          if (ariaMatch) btn.setAttribute('aria-label', ariaMatch[1]);
-          children.push(btn);
-        }
+      for (const tagMatch of String(html).matchAll(/<button[^>]*data-action="([^"]+)"[^>]*>/g)) {
+        const btn = createMockElement('button');
+        btn.setAttribute('data-action', tagMatch[1]);
+        const ariaMatch = tagMatch[0].match(/aria-label="([^"]+)"/);
+        if (ariaMatch) btn.setAttribute('aria-label', ariaMatch[1]);
+        children.push(btn);
       }
     },
     get innerHTML() {
@@ -340,6 +336,22 @@ test('QA-022: Clicking 0.5x Slow speed button mid-playback immediately changes n
     assert.equal(completed, 1);
     assert.equal(animator.playing, false);
 
+    animator.destroy();
+  });
+});
+
+test('QA-031: KanjiStrokeAnimator renders .stroke-demo-controls in paired 2x2 order [prev, next, replay, speed]', () => {
+  withMockDocument(() => {
+    const container = createMockElement('div');
+    const animator = new KanjiStrokeAnimator(container, SAMPLE_STROKE_DATA, { autoPlay: false });
+    const controls = animator.cardEl.children.find((c) => c.classList.contains('stroke-demo-controls'));
+    assert.ok(controls, 'Expected .stroke-demo-controls container');
+    const actions = controls.children.map((btn) => btn.getAttribute('data-action'));
+    assert.deepEqual(
+      actions,
+      ['prev', 'next', 'replay', 'speed'],
+      'QA-031: Row 1 must pair [prev, next] and Row 2 must pair [replay, speed]'
+    );
     animator.destroy();
   });
 });
