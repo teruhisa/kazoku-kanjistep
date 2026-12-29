@@ -149,10 +149,14 @@ export function getCurrentSessionItem(state) {
   return getItemById(itemId);
 }
 
+export function isAttemptResolved(attempt) {
+  return attempt?.status === 'correct' || attempt?.status === 'gave_up';
+}
+
 function logFirstHintForAttempt(state, item, nowIso) {
   const attempt = state.session.attempt;
   const alreadyHinted = Boolean(attempt.usedHint || attempt.choiceHintVisible);
-  const alreadyResolved = attempt.status === 'correct' || attempt.status === 'gave_up';
+  const alreadyResolved = isAttemptResolved(attempt);
 
   if (alreadyHinted || alreadyResolved) {
     return {
@@ -189,7 +193,7 @@ export function activateHint(state, nowIso = new Date().toISOString()) {
   const attempt = state.session.attempt;
   if (attempt.hintVisible) return state;
 
-  const alreadyResolved = attempt.status === 'correct' || attempt.status === 'gave_up';
+  const alreadyResolved = isAttemptResolved(attempt);
   const hintLog = logFirstHintForAttempt(state, item, nowIso);
 
   return {
@@ -217,7 +221,7 @@ export function activateChoiceHint(state, nowIso = new Date().toISOString()) {
   if (!item || state.mode !== 'reading') return state;
 
   const attempt = state.session.attempt;
-  if (attempt.choiceHintVisible || attempt.status === 'correct' || attempt.status === 'gave_up') {
+  if (attempt.choiceHintVisible || isAttemptResolved(attempt)) {
     return state;
   }
 
@@ -242,12 +246,14 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
   const item = getCurrentSessionItem(state);
   if (!item || state.mode !== 'reading') return state;
 
+  const attempt = state.session.attempt;
+  if (isAttemptResolved(attempt)) return state;
+
   const prompt = getReadingPromptForItem(item);
   const normalized = normalizeJapaneseReading(rawAnswer);
   const expected = normalizeJapaneseReading(prompt.expectedReading);
   const isCorrect = normalized === expected;
 
-  const attempt = state.session.attempt;
   const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
   let nextBank = state.learningBank;
   let nextMastered = state.masteredIds;
@@ -335,6 +341,9 @@ export function submitWritingAttempt(
   const item = getCurrentSessionItem(state);
   if (!item || state.mode !== 'writing') return state;
 
+  const attempt = state.session.attempt;
+  if (isAttemptResolved(attempt)) return state;
+
   const targets = getWritingTargetsForItem(item);
   const perBoxResults = targets.map((target, idx) => {
     const strokes = Array.isArray(boxStrokes[idx]) ? boxStrokes[idx] : [];
@@ -348,7 +357,6 @@ export function submitWritingAttempt(
   const allBoxesDrawn = perBoxResults.every((r) => r.userStrokeCount > 0);
   const allPassed = selfApproved ? allBoxesDrawn : perBoxResults.every((r) => r.passed);
 
-  const attempt = state.session.attempt;
   let nextBank = state.learningBank;
   let nextMastered = state.masteredIds;
   let cleanCorrectCount = state.session.cleanCorrectCount;
@@ -443,19 +451,16 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
   if (!item) return state;
 
   const attempt = state.session.attempt;
-  let nextBank = state.learningBank;
-  let giveUpCount = state.session.giveUpCount;
+  if (isAttemptResolved(attempt)) return state;
 
-  if (!attempt.gaveUp) {
-    nextBank = recordLearningEvent(nextBank, {
-      itemId: item.id,
-      mode: state.mode,
-      grade: item.grade,
-      outcome: 'gave_up',
-      nowIso,
-    });
-    giveUpCount += 1;
-  }
+  const nextBank = recordLearningEvent(state.learningBank, {
+    itemId: item.id,
+    mode: state.mode,
+    grade: item.grade,
+    outcome: 'gave_up',
+    nowIso,
+  });
+  const giveUpCount = state.session.giveUpCount + 1;
 
   const prompt = getReadingPromptForItem(item);
   const isWriting = state.mode === 'writing';
@@ -490,6 +495,7 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
 export function skipCurrentItem(state, nowIso = new Date().toISOString()) {
   const item = getCurrentSessionItem(state);
   if (!item) return state;
+  if (isAttemptResolved(state.session.attempt)) return state;
 
   const nextBank = recordLearningEvent(state.learningBank, {
     itemId: item.id,

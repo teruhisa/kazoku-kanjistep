@@ -14,6 +14,7 @@ import {
   createInitialAppState,
   getCurrentSessionItem,
   giveUpCurrentItem,
+  isAttemptResolved,
   normalizeJapaneseReading,
   skipCurrentItem,
   startSession,
@@ -236,4 +237,155 @@ test('QA-006: Reading Give Up feedback displays prompt.targetSurface for overrid
     'こたえは「ほし」（星）。復習バンクに追加しました！'
   );
   assert.equal(g210GiveUp.session.attempt.feedbackJa.includes('星光'), false);
+});
+
+test('QA-011: Terminal-state guards keep resolved attempts strictly idempotent and protect Learning Bank streaks & mastery', () => {
+  // Helper check
+  assert.equal(isAttemptResolved({ status: 'pending' }), false);
+  assert.equal(isAttemptResolved({ status: 'incorrect' }), false);
+  assert.equal(isAttemptResolved({ status: 'correct' }), true);
+  assert.equal(isAttemptResolved({ status: 'gave_up' }), true);
+
+  // 1. Double-submitting submitReadingAnswer on a reinforcement item is strictly idempotent
+  //    (cleanCorrectCount === 1, cleanStreak === 1, NOT graduated in 1 card!)
+  let seededBank = createEmptyLearningBank();
+  seededBank = recordLearningEvent(seededBank, {
+    itemId: 'g1-01',
+    mode: 'reading',
+    grade: 1,
+    outcome: 'hint_used',
+  });
+  let reinfState = createInitialAppState({ grade: 1, mode: 'reading', learningBank: seededBank });
+  reinfState = startSession(reinfState, { source: 'reinforcement', grade: 1, mode: 'reading' });
+  assert.equal(getCurrentSessionItem(reinfState).id, 'g1-01');
+
+  reinfState = submitReadingAnswer(reinfState, 'がっこう');
+  assert.equal(reinfState.session.attempt.status, 'correct');
+  assert.equal(reinfState.session.cleanCorrectCount, 1);
+  assert.equal(reinfState.learningBank['reading:g1-01'].cleanStreak, 1);
+  assert.equal(reinfState.learningBank['reading:g1-01'].status, 'active');
+
+  const afterDoubleSubmitReading = submitReadingAnswer(reinfState, 'がっこう');
+  assert.equal(afterDoubleSubmitReading, reinfState);
+  assert.equal(afterDoubleSubmitReading.session.cleanCorrectCount, 1);
+  assert.equal(afterDoubleSubmitReading.learningBank['reading:g1-01'].cleanStreak, 1);
+  assert.equal(afterDoubleSubmitReading.learningBank['reading:g1-01'].status, 'active');
+  // Even submitting a wrong answer after correct is a no-op
+  assert.equal(submitReadingAnswer(reinfState, 'まちがい'), reinfState);
+
+  // 2. submitReadingAnswer after giveUpCurrentItem is a no-op (status remains 'gave_up', masteredIds NOT set!)
+  let readingGiveUpState = createInitialAppState({ grade: 1, mode: 'reading' });
+  readingGiveUpState = giveUpCurrentItem(readingGiveUpState);
+  assert.equal(readingGiveUpState.session.attempt.status, 'gave_up');
+  assert.equal(readingGiveUpState.session.giveUpCount, 1);
+  assert.equal(readingGiveUpState.masteredIds['reading:g1-01'], undefined);
+
+  const afterSubmitPostGiveUp = submitReadingAnswer(readingGiveUpState, 'がっこう');
+  assert.equal(afterSubmitPostGiveUp, readingGiveUpState);
+  assert.equal(afterSubmitPostGiveUp.session.attempt.status, 'gave_up');
+  assert.equal(afterSubmitPostGiveUp.masteredIds['reading:g1-01'], undefined);
+  assert.equal(afterSubmitPostGiveUp.session.cleanCorrectCount, 0);
+  // Repeating giveUpCurrentItem on gave_up is also a strict no-op
+  assert.equal(giveUpCurrentItem(readingGiveUpState), readingGiveUpState);
+
+  // 3. submitWritingAttempt after correct or gave_up is a no-op
+  let writingBank = createEmptyLearningBank();
+  writingBank = recordLearningEvent(writingBank, {
+    itemId: 'g1-01',
+    mode: 'writing',
+    grade: 1,
+    outcome: 'hint_used',
+  });
+  let writingState = createInitialAppState({ grade: 1, mode: 'writing', learningBank: writingBank });
+  writingState = startSession(writingState, { source: 'reinforcement', grade: 1, mode: 'writing' });
+  const gakuStrokes = getStrokeDataForChar('学').strokes.map((s) => parseSvgPathToPoints(s.d));
+  const kouStrokes = getStrokeDataForChar('校').strokes.map((s) => parseSvgPathToPoints(s.d));
+
+  writingState = submitWritingAttempt(writingState, { boxStrokes: [gakuStrokes, kouStrokes] });
+  assert.equal(writingState.session.attempt.status, 'correct');
+  assert.equal(writingState.session.cleanCorrectCount, 1);
+  assert.equal(writingState.learningBank['writing:g1-01'].cleanStreak, 1);
+  assert.equal(writingState.learningBank['writing:g1-01'].status, 'active');
+
+  // Double-submit writing (both normal and selfApproved) is a strict no-op
+  assert.equal(
+    submitWritingAttempt(writingState, { boxStrokes: [gakuStrokes, kouStrokes] }),
+    writingState
+  );
+  assert.equal(
+    submitWritingAttempt(writingState, { boxStrokes: [gakuStrokes, kouStrokes], selfApproved: true }),
+    writingState
+  );
+  assert.equal(writingState.learningBank['writing:g1-01'].cleanStreak, 1);
+  assert.equal(writingState.learningBank['writing:g1-01'].status, 'active');
+
+  // submitWritingAttempt after gave_up is a strict no-op
+  let writingGiveUp = createInitialAppState({ grade: 1, mode: 'writing' });
+  writingGiveUp = giveUpCurrentItem(writingGiveUp);
+  assert.equal(writingGiveUp.session.attempt.status, 'gave_up');
+  assert.equal(
+    submitWritingAttempt(writingGiveUp, { boxStrokes: [gakuStrokes, kouStrokes] }),
+    writingGiveUp
+  );
+  assert.equal(
+    submitWritingAttempt(writingGiveUp, { boxStrokes: [gakuStrokes, kouStrokes], selfApproved: true }),
+    writingGiveUp
+  );
+  assert.equal(writingGiveUp.masteredIds['writing:g1-01'], undefined);
+
+  // 4. giveUpCurrentItem after correct is a no-op (no Learning Bank penalty!)
+  let cleanReading = createInitialAppState({ grade: 1, mode: 'reading' });
+  cleanReading = submitReadingAnswer(cleanReading, 'がっこう');
+  assert.equal(cleanReading.session.attempt.status, 'correct');
+  assert.equal(getActiveBankEntries(cleanReading.learningBank).length, 0);
+
+  const afterGiveUpPostCorrect = giveUpCurrentItem(cleanReading);
+  assert.equal(afterGiveUpPostCorrect, cleanReading);
+  assert.equal(afterGiveUpPostCorrect.session.attempt.status, 'correct');
+  assert.equal(afterGiveUpPostCorrect.session.giveUpCount, 0);
+  assert.equal(getActiveBankEntries(afterGiveUpPostCorrect.learningBank).length, 0);
+
+  let cleanWriting = createInitialAppState({ grade: 1, mode: 'writing' });
+  cleanWriting = submitWritingAttempt(cleanWriting, { boxStrokes: [gakuStrokes, kouStrokes] });
+  assert.equal(cleanWriting.session.attempt.status, 'correct');
+  assert.equal(giveUpCurrentItem(cleanWriting), cleanWriting);
+  assert.equal(getActiveBankEntries(cleanWriting.learningBank).length, 0);
+
+  // 5. skipCurrentItem after correct or gave_up is a no-op (no skipped penalty logged!)
+  const afterSkipReadingCorrect = skipCurrentItem(cleanReading);
+  assert.equal(afterSkipReadingCorrect, cleanReading);
+  assert.equal(afterSkipReadingCorrect.session.skipCount, 0);
+  assert.equal(getCurrentSessionItem(afterSkipReadingCorrect).id, 'g1-01');
+  assert.equal(getActiveBankEntries(afterSkipReadingCorrect.learningBank).length, 0);
+
+  const afterSkipReadingGiveUp = skipCurrentItem(readingGiveUpState);
+  assert.equal(afterSkipReadingGiveUp, readingGiveUpState);
+  assert.equal(afterSkipReadingGiveUp.session.skipCount, 0);
+  assert.equal(afterSkipReadingGiveUp.learningBank['reading:g1-01'].skipCount, 0);
+  assert.equal(getCurrentSessionItem(afterSkipReadingGiveUp).id, 'g1-01');
+
+  const afterSkipWritingCorrect = skipCurrentItem(cleanWriting);
+  assert.equal(afterSkipWritingCorrect, cleanWriting);
+  assert.equal(afterSkipWritingCorrect.session.skipCount, 0);
+  assert.equal(getActiveBankEntries(afterSkipWritingCorrect.learningBank).length, 0);
+
+  const afterSkipWritingGiveUp = skipCurrentItem(writingGiveUp);
+  assert.equal(afterSkipWritingGiveUp, writingGiveUp);
+  assert.equal(afterSkipWritingGiveUp.session.skipCount, 0);
+  assert.equal(afterSkipWritingGiveUp.learningBank['writing:g1-01'].skipCount, 0);
+
+  // 6. Opening English Hint after clean correct does NOT add to Learning Bank and recordedInBank === false
+  const readingHintAfterClean = activateHint(cleanReading);
+  assert.equal(readingHintAfterClean.session.attempt.hintVisible, true);
+  assert.equal(readingHintAfterClean.session.attempt.usedHint, false);
+  assert.equal(readingHintAfterClean.session.attempt.recordedInBank, false);
+  assert.equal(readingHintAfterClean.session.hintedCount, 0);
+  assert.equal(getActiveBankEntries(readingHintAfterClean.learningBank).length, 0);
+
+  const writingHintAfterClean = activateHint(cleanWriting);
+  assert.equal(writingHintAfterClean.session.attempt.hintVisible, true);
+  assert.equal(writingHintAfterClean.session.attempt.usedHint, false);
+  assert.equal(writingHintAfterClean.session.attempt.recordedInBank, false);
+  assert.equal(writingHintAfterClean.session.hintedCount, 0);
+  assert.equal(getActiveBankEntries(writingHintAfterClean.learningBank).length, 0);
 });

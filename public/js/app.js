@@ -404,7 +404,11 @@ function renderHintPanel(card) {
       </div>
       <p class="hint-sentence-en" data-testid="english-hint-sentence">${escapeHtml(card.hint.sentenceEn)}</p>
       <p class="hint-vocab-en">Target word: <strong>${escapeHtml(card.mode === 'writing' ? card.reading : card.vocab)}</strong> = ${escapeHtml(card.hint.vocabMeaningEn)}</p>
-      <span class="hint-bank-note">★ Saved to Learning Bank so you can practice it again without hints.</span>
+      ${
+        card.attempt.recordedInBank
+          ? '<span class="hint-bank-note">★ Saved to Learning Bank so you can practice it again without hints.</span>'
+          : ''
+      }
     </div>`;
 }
 
@@ -548,7 +552,7 @@ function renderReadingStage(payload) {
             <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
               🏳️ Give Up (Show Reading)
             </button>
-            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn">
+            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
               ⏭ Skip
             </button>
           </div>
@@ -633,7 +637,7 @@ function renderWritingStage(payload, designSlug) {
             <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
               🏳️ Give Up (Show Stroke Order)
             </button>
-            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn">
+            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
               ⏭ Skip
             </button>
           </div>

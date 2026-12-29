@@ -231,28 +231,43 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.match(afterChoiceAnswer.feedbackEn, /Learning Bank/i);
     assert.equal(afterChoiceAnswer.bankCount, '1');
 
-    // 2c. QA-001: Advance to next Reading card (先生) -> choices hidden & draft cleared; typing cleanly masters without adding to Learning Bank
+    // 2c. QA-001 & QA-011: Advance to next Reading card (先生) -> choices hidden & draft cleared;
+    //     typing cleanly masters without adding to Learning Bank, disables Skip, and post-correct English Hint omits bank note
     await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
     await sleep(150);
     const cleanTypingAudit = await browser.evaluate(`(() => {
       const hasChoicesBefore = Boolean(document.querySelector('[data-testid="reading-choices"]'));
+      const skipDisabledBefore = document.querySelector('[data-testid="skip-btn"]').disabled;
       const input = document.querySelector('[data-testid="reading-text-input"]');
       const initialDraftOnNextCard = input.value;
       input.value = 'せんせい';
       document.querySelector('[data-testid="reading-submit-btn"]').click();
+      const skipDisabledAfterCorrect = document.querySelector('[data-testid="skip-btn"]').disabled;
+      document.querySelector('[data-testid="hint-btn"]').click();
+      const hintPanel = document.querySelector('[data-testid="english-hint-panel"]');
       return {
         hasChoicesBefore,
+        skipDisabledBefore,
         initialDraftOnNextCard,
         hasChoicesAfter: Boolean(document.querySelector('[data-testid="reading-choices"]')),
         status: window.__KANJI_APP__.getState().card.attempt.status,
+        recordedInBank: window.__KANJI_APP__.getState().card.attempt.recordedInBank,
+        skipDisabledAfterCorrect,
+        hintPanelVisibleAfterCleanCorrect: Boolean(hintPanel),
+        hasBankNoteAfterCleanCorrect: Boolean(hintPanel?.querySelector('.hint-bank-note')),
         bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
       };
     })()`);
     assert.equal(cleanTypingAudit.hasChoicesBefore, false);
+    assert.equal(cleanTypingAudit.skipDisabledBefore, false, 'QA-011: Reading Skip button must be enabled before resolving');
     assert.equal(cleanTypingAudit.initialDraftOnNextCard, '');
     assert.equal(cleanTypingAudit.hasChoicesAfter, false);
     assert.equal(cleanTypingAudit.status, 'correct');
-    assert.equal(cleanTypingAudit.bankCount, '1', 'Clean typed reading answer must not add item to Learning Bank');
+    assert.equal(cleanTypingAudit.recordedInBank, false, 'QA-011: Post-correct English Hint must keep recordedInBank=false');
+    assert.equal(cleanTypingAudit.skipDisabledAfterCorrect, true, 'QA-011: Reading Skip button must be disabled after correct');
+    assert.equal(cleanTypingAudit.hintPanelVisibleAfterCleanCorrect, true, 'QA-011: Post-correct English Hint must still reveal translation');
+    assert.equal(cleanTypingAudit.hasBankNoteAfterCleanCorrect, false, 'QA-011: Post-correct English Hint must NOT show Saved to Learning Bank note');
+    assert.equal(cleanTypingAudit.bankCount, '1', 'Clean typed reading answer and post-correct English Hint must not add item to Learning Bank');
 
     // 3. Switch to Design B (Pencil Workbench) & Writing Mode -> test QA-005 responsive grid + 4x4 dotted canvases + Apple Pencil strokes
     await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
@@ -647,6 +662,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         togglePressed: toggleBtn?.getAttribute('aria-pressed'),
         legend0Text: legend0?.textContent?.trim() || '',
         legend1Visible: Boolean(legend1),
+        skipDisabledAfterIncorrect: document.querySelector('[data-testid="skip-btn"]').disabled,
       };
     })()`);
     assert.equal(afterGradeAudit.allPadsHaveGhost, true, 'QA-003: All writing pads must display faded teacher kanji after Check My Kanji');
@@ -657,6 +673,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(afterGradeAudit.togglePressed, 'true');
     assert.match(afterGradeAudit.legend0Text, /Teacher style behind your ink/);
     assert.equal(afterGradeAudit.legend1Visible, true);
+    assert.equal(afterGradeAudit.skipDisabledAfterIncorrect, false, 'QA-011: Writing Skip button stays enabled while attempt is still incorrect (unresolved)');
 
     // Toggle Teacher Guide OFF -> ghost strokes & legend hide cleanly in-place while learner strokes stay
     await browser.evaluate(`document.querySelector('[data-testid="trace-ghost-toggle"]').click()`);
@@ -732,6 +749,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         box0PlayingClass: Boolean(cards[0]?.classList.contains('is-playing')),
         box1PlayingClass: Boolean(cards[1]?.classList.contains('is-playing')),
         hasReplayAllBtn: Boolean(document.querySelector('[data-testid="replay-all-strokes-btn"]')),
+        skipDisabledAfterGiveUp: document.querySelector('[data-testid="skip-btn"]').disabled,
       };
     })()`);
     assert.equal(strokeDemoAudit.svgCount, 2); // 学校 = 2 animated kanji boxes
@@ -751,6 +769,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(strokeDemoAudit.box0PlayingClass, true, 'QA-002: Box 0 card must show .is-playing highlight');
     assert.equal(strokeDemoAudit.box1PlayingClass, false, 'QA-002: Box 1 card must not show .is-playing while waiting');
     assert.equal(strokeDemoAudit.hasReplayAllBtn, true, 'QA-002: Replay All in Order button must exist');
+    assert.equal(strokeDemoAudit.skipDisabledAfterGiveUp, true, 'QA-011: Writing Skip button must be disabled after Give Up');
     await browser.saveShot('03-writing-giveup-stroke-order.png');
 
     // 4b. QA-002: Wait for box 0 (学, 8 strokes) to finish -> box 1 (校) starts advancing sequentially!
@@ -1218,9 +1237,14 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     const card3Id = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
     assert.equal(card3Id, 'g1-03', 'QA-010: Second Enter must advance cleanly to g1-03 (花火)');
 
-    // 8f. Enter must NOT advance while Learning Bank drawer is open, even when canAdvance is true (gave_up)
+    // 8f. Enter must NOT advance while Learning Bank drawer is open, even when canAdvance is true (gave_up),
+    //     and QA-011: Reading Skip button is disabled after Give Up!
     await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
     await sleep(80);
+    const readingGiveUpSkipDisabled = await browser.evaluate(
+      `document.querySelector('[data-testid="skip-btn"]').disabled`
+    );
+    assert.equal(readingGiveUpSkipDisabled, true, 'QA-011: Reading Skip button must be disabled after Give Up');
     await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
     await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
     await pressEnter();
@@ -1233,6 +1257,41 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await pressEnter();
     const card4Id = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
     assert.equal(card4Id, 'g1-04', 'QA-010: Enter must advance after Give Up once drawer is closed');
+
+    // 8g. QA-011: Writing Mode Skip button is enabled initially and disabled after answering correctly
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-1"]');
+    await sleep(100);
+    const qa011WritingCorrectAudit = await browser.evaluate(`(() => {
+      const skipDisabledBefore = document.querySelector('[data-testid="skip-btn"]').disabled;
+      const drawStroke = (canvas, pts) => {
+        const rect = canvas.getBoundingClientRect();
+        const mk = (type, pt) => new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.65, button: 0,
+          clientX: rect.left + (pt.x / 100) * rect.width,
+          clientY: rect.top + (pt.y / 100) * rect.height,
+        });
+        canvas.dispatchEvent(mk('pointerdown', pts[0]));
+        for (let i = 1; i < pts.length; i++) canvas.dispatchEvent(mk('pointermove', pts[i]));
+        canvas.dispatchEvent(mk('pointerup', pts[pts.length - 1]));
+      };
+      drawStroke(document.querySelector('[data-testid="kanji-canvas-0"]'), [{x:20,y:20},{x:80,y:80}]);
+      drawStroke(document.querySelector('[data-testid="kanji-canvas-1"]'), [{x:20,y:20},{x:80,y:80}]);
+      document.querySelector('[data-testid="check-writing-btn"]').click();
+      const skipDisabledAfterIncorrect = document.querySelector('[data-testid="skip-btn"]').disabled;
+      document.querySelector('[data-testid="self-approve-btn"]').click();
+      const state = window.__KANJI_APP__.getState();
+      return {
+        skipDisabledBefore,
+        skipDisabledAfterIncorrect,
+        statusAfterCorrect: state.card.attempt.status,
+        skipDisabledAfterCorrect: document.querySelector('[data-testid="skip-btn"]').disabled,
+      };
+    })()`);
+    assert.equal(qa011WritingCorrectAudit.skipDisabledBefore, false, 'QA-011: Writing Skip button must be enabled initially');
+    assert.equal(qa011WritingCorrectAudit.skipDisabledAfterIncorrect, false, 'QA-011: Writing Skip button stays enabled after incorrect check');
+    assert.equal(qa011WritingCorrectAudit.statusAfterCorrect, 'correct');
+    assert.equal(qa011WritingCorrectAudit.skipDisabledAfterCorrect, true, 'QA-011: Writing Skip button must be disabled after correct');
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
