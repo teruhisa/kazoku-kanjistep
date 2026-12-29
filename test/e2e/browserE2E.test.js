@@ -258,19 +258,112 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     const reinfBadge = await browser.evaluate(`document.querySelector('[data-testid="session-source-badge"]').textContent`);
     assert.match(reinfBadge, /Reinforcement Bank/i);
 
-    // 6. Open /prototypes (10->3 Product Design Studio) -> verify 10 rows, 3 finalists, live iframe, inline select & submit!
+    // 5b. Verify real localStorage persistence across Page.reload (and ZERO learner-state.json on disk)
+    const preReloadStorage = await browser.evaluate(`window.localStorage.getItem('jyouyou_kanji_learner.state.v1')`);
+    assert.ok(preReloadStorage && preReloadStorage.length > 20, 'Expected learner state persisted in localStorage');
+    assert.equal(fs.existsSync(path.join(tmpDir, 'learner-state.json')), false, 'Server must never create learner-state.json');
+
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="session-source-badge"]');
+    await sleep(250);
+    const postReloadAudit = await browser.evaluate(`(() => ({
+      design: document.body.dataset.design,
+      badge: document.querySelector('[data-testid="session-source-badge"]')?.textContent || '',
+      bankCount: document.querySelector('[data-testid="learning-bank-count"]')?.textContent?.trim() || '',
+      mode: window.__KANJI_APP__.getState().preferences.mode,
+      grade: window.__KANJI_APP__.getState().preferences.grade,
+    }))()`);
+    assert.equal(postReloadAudit.design, 'bento-garden');
+    assert.match(postReloadAudit.badge, /Reinforcement Bank/i);
+    assert.equal(postReloadAudit.bankCount, '2');
+    assert.equal(postReloadAudit.mode, 'writing');
+    assert.equal(postReloadAudit.grade, 6);
+
+    const localStorageBeforePrototypes = await browser.evaluate(`window.localStorage.getItem('jyouyou_kanji_learner.state.v1')`);
+
+    // 6. Open /prototypes (10->3 Product Design Studio) -> verify 10 rows, 3 finalists, live iframe, QA-007 isolation, inline select & submit!
     await browser.send('Page.navigate', { url: `${baseUrl}/prototypes` });
     await browser.waitForSelector('[data-testid="ten-candidate-matrix"]');
     await sleep(500);
 
-    const studioAudit = await browser.evaluate(`(() => ({
-      matrixRows: document.querySelectorAll('[data-testid="ten-candidate-matrix"] tbody tr').length,
-      finalistCards: document.querySelectorAll('[data-testid^="finalist-card-"]').length,
-      hasLiveIframe: Boolean(document.querySelector('[data-testid="prototype-live-iframe"]')),
-    }))()`);
+    const studioAudit = await browser.evaluate(`(() => {
+      const fullscreenHref = document.querySelector('[data-testid="open-fullscreen-preview-link"]')?.getAttribute('href') || '';
+      return {
+        matrixRows: document.querySelectorAll('[data-testid="ten-candidate-matrix"] tbody tr').length,
+        finalistCards: document.querySelectorAll('[data-testid^="finalist-card-"]').length,
+        hasLiveIframe: Boolean(document.querySelector('[data-testid="prototype-live-iframe"]')),
+        fullscreenHasPreviewParam: fullscreenHref.includes('preview=1'),
+      };
+    })()`);
     assert.equal(studioAudit.matrixRows, 10);
     assert.equal(studioAudit.finalistCards, 3);
     assert.equal(studioAudit.hasLiveIframe, true);
+    assert.equal(studioAudit.fullscreenHasPreviewParam, true);
+
+    // 6b. QA-007 Regression Check: interact (draw -> Check My Kanji -> Give Up) inside embedded Writing iframe!
+    // Must stay in Writing Mode (NEVER snap back to Reading Mode) AND leave main localStorage 100% untouched!
+    const iframeReadyStart = Date.now();
+    while (Date.now() - iframeReadyStart < 8000) {
+      const ready = await browser.evaluate(`(() => {
+        const iframe = document.querySelector('[data-testid="prototype-live-iframe"]');
+        return Boolean(iframe?.contentDocument?.querySelector('[data-testid="kanji-canvas-0"]'));
+      })()`);
+      if (ready) break;
+      await sleep(100);
+    }
+
+    const qa007Check = await browser.evaluate(`(() => {
+      const iframe = document.querySelector('[data-testid="prototype-live-iframe"]');
+      const doc = iframe.contentDocument;
+      const win = iframe.contentWindow;
+      const drawStroke = (canvas, pts) => {
+        const rect = canvas.getBoundingClientRect();
+        const mk = (type, pt) => new win.PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.65, button: 0,
+          clientX: rect.left + (pt.x / 100) * rect.width,
+          clientY: rect.top + (pt.y / 100) * rect.height,
+        });
+        canvas.dispatchEvent(mk('pointerdown', pts[0]));
+        for (let i = 1; i < pts.length; i++) canvas.dispatchEvent(mk('pointermove', pts[i]));
+        canvas.dispatchEvent(mk('pointerup', pts[pts.length - 1]));
+      };
+
+      const c0 = doc.querySelector('[data-testid="kanji-canvas-0"]');
+      drawStroke(c0, [{x:20,y:20},{x:80,y:80}]);
+
+      // Click Check My Kanji inside Writing iframe
+      doc.querySelector('[data-testid="check-writing-btn"]').click();
+      const afterCheckMode = win.__KANJI_APP__.getState().preferences.mode;
+      const hasWritingPaneAfterCheck = Boolean(doc.querySelector('[data-testid="writing-canvas-pane"]'));
+      const hasFeedbackAfterCheck = Boolean(doc.querySelector('[data-testid="attempt-feedback"]'));
+
+      // Click Give Up inside Writing iframe
+      doc.querySelector('[data-testid="giveup-btn"]').click();
+      const afterGiveUpMode = win.__KANJI_APP__.getState().preferences.mode;
+      const hasStrokeDemoAfterGiveUp = Boolean(doc.querySelector('[data-testid="stroke-order-demo"]'));
+
+      return {
+        isIsolated: win.__KANJI_APP__.isIsolated(),
+        afterCheckMode,
+        hasWritingPaneAfterCheck,
+        hasFeedbackAfterCheck,
+        afterGiveUpMode,
+        hasStrokeDemoAfterGiveUp,
+        localStorageAfterIframe: window.localStorage.getItem('jyouyou_kanji_learner.state.v1'),
+      };
+    })()`);
+
+    assert.equal(qa007Check.isIsolated, true);
+    assert.equal(qa007Check.afterCheckMode, 'writing', 'QA-007: Writing iframe must NOT snap back to Reading Mode on Check');
+    assert.equal(qa007Check.hasWritingPaneAfterCheck, true);
+    assert.equal(qa007Check.hasFeedbackAfterCheck, true);
+    assert.equal(qa007Check.afterGiveUpMode, 'writing', 'QA-007: Writing iframe must NOT snap back to Reading Mode on Give Up');
+    assert.equal(qa007Check.hasStrokeDemoAfterGiveUp, true);
+    assert.equal(
+      qa007Check.localStorageAfterIframe,
+      localStorageBeforePrototypes,
+      'QA-007: Embedded /prototypes iframe must NOT mutate main app localStorage!'
+    );
 
     // Inline select Candidate A + add notes + Submit directly on webpage
     await browser.evaluate(`(() => {
@@ -285,6 +378,20 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     const confirmText = await browser.evaluate(`document.querySelector('[data-testid="selection-confirmation"]').textContent`);
     assert.match(confirmText, /Kokugo Notebook Studio/);
     await browser.saveShot('05-prototypes-10-to-3-studio.png');
+
+    // Verify submitting design choice updated localStorage designCandidate WITHOUT wiping learner progress
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="learning-bank-count"]');
+    const afterStudioReturn = await browser.evaluate(`(() => ({
+      design: document.body.dataset.design,
+      bankCount: document.querySelector('[data-testid="learning-bank-count"]')?.textContent?.trim() || '',
+      grade: window.__KANJI_APP__.getState().preferences.grade,
+    }))()`);
+    assert.equal(afterStudioReturn.design, 'kokugo-notebook');
+    assert.equal(afterStudioReturn.bankCount, '2', 'Design selection must preserve existing Learning Bank progress');
+    assert.equal(afterStudioReturn.grade, 6);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'learner-state.json')), false);
+    assert.equal(fs.existsSync(path.join(tmpDir, 'design-selection.json')), true);
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);

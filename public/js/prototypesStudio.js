@@ -4,10 +4,14 @@
  * Lets the user:
  *  1. Inspect all 10 evaluated candidates (C01–C10), weighted rubric scores, and salvaged mechanics.
  *  2. Interact live with the Top 3 narrowed-down prototypes (A, B, C) in Reading or Writing 4×4 mode.
- *  3. Select and submit their winning design inline on the page (persisting via POST /api/design-selection).
+ *  3. Select and submit their winning design inline on the page (persisting to both `localStorage`
+ *     and `POST /api/design-selection` without wiping learner progress).
  */
 
+import { createLocalStateStore } from './clientStateStore.js';
+
 const rootEl = document.getElementById('studio-root');
+const localStore = createLocalStateStore();
 
 let catalog = null;
 let previewDesignSlug = 'kokugo-notebook';
@@ -34,30 +38,55 @@ async function loadCatalog() {
   const res = await fetch('/api/design-candidates', { cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   catalog = await res.json();
-  selectedChoiceSlug = catalog.savedSelection?.candidateSlug || catalog.activeDesignSlug || 'kokugo-notebook';
+  const localSelection = localStore.getDesignSelection();
+  if (!catalog.savedSelection && localSelection) {
+    catalog.savedSelection = localSelection;
+    catalog.activeDesignSlug = localSelection.candidateSlug;
+  }
+  const effectiveSelection = catalog.savedSelection || localSelection;
+  selectedChoiceSlug = effectiveSelection?.candidateSlug || catalog.activeDesignSlug || 'kokugo-notebook';
   previewDesignSlug = selectedChoiceSlug;
-  notesDraft = catalog.savedSelection?.notes || '';
+  notesDraft = effectiveSelection?.notes || '';
   render();
 }
 
 async function submitDesignSelection() {
-  const res = await fetch('/api/design-selection', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  try {
+    const res = await fetch('/api/design-selection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        candidateSlug: selectedChoiceSlug,
+        notes: notesDraft,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      saveBanner = { ok: false, message: data.error || `Could not save design choice (HTTP ${res.status}).` };
+    } else {
+      localStore.saveDesignSelection({
+        candidateSlug: data.selection.candidateSlug,
+        notes: data.selection.notes,
+        selectedAt: data.selection.selectedAt,
+      });
+      catalog.savedSelection = data.selection;
+      catalog.activeDesignSlug = data.selection.candidateSlug;
+      saveBanner = {
+        ok: true,
+        message: `Saved & activated "${data.activeDesign.name}" (Finalist ${data.activeDesign.finalistKey}) at ${new Date(data.selection.selectedAt).toLocaleTimeString()}.`,
+      };
+    }
+  } catch {
+    const localRecord = localStore.saveDesignSelection({
       candidateSlug: selectedChoiceSlug,
       notes: notesDraft,
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    saveBanner = { ok: false, message: data.error || 'Could not save design choice.' };
-  } else {
-    catalog.savedSelection = data.selection;
-    catalog.activeDesignSlug = data.selection.candidateSlug;
+    });
+    const activeDesign = catalog.topThree.find((c) => c.slug === localRecord.candidateSlug) || catalog.topThree[0];
+    catalog.savedSelection = localRecord;
+    catalog.activeDesignSlug = localRecord.candidateSlug;
     saveBanner = {
       ok: true,
-      message: `Saved & activated "${data.activeDesign.name}" (Finalist ${data.activeDesign.finalistKey}) at ${new Date(data.selection.selectedAt).toLocaleTimeString()}.`,
+      message: `Saved "${activeDesign.name}" (Finalist ${activeDesign.finalistKey}) locally in this browser (offline — server sync skipped).`,
     };
   }
   render();
@@ -133,7 +162,7 @@ function renderLivePreviewSection() {
       : `<div class="live-preview-shell" data-testid="single-live-preview">
            <div class="live-preview-bar">
              <span>Interactive Live Prototype: <strong>Candidate ${esc(activeCandidate.finalistKey)} — ${esc(activeCandidate.name)}</strong> (${previewMode === 'writing' ? 'Writing · 4×4 Apple Pencil' : 'Reading · Auto-Furigana'})</span>
-             <a class="pill-btn" href="/?design=${encodeURIComponent(activeCandidate.slug)}&grade=${previewGrade}&mode=${previewMode}" target="_blank" rel="noopener">Open Fullscreen ↗</a>
+             <a class="pill-btn" href="/?design=${encodeURIComponent(activeCandidate.slug)}&grade=${previewGrade}&mode=${previewMode}&preview=1" target="_blank" rel="noopener" data-testid="open-fullscreen-preview-link">Open Fullscreen ↗</a>
            </div>
            <iframe class="live-iframe" src="${buildEmbedUrl(activeCandidate.slug)}" title="Live Prototype ${esc(activeCandidate.name)}" data-testid="prototype-live-iframe"></iframe>
          </div>`;

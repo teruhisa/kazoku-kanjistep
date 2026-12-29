@@ -3,16 +3,11 @@
  * Strictly scopes MVP to Japanese Elementary School (Kyōiku Kanji, 1,026 characters).
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { CURRICULUM_ITEMS, GRADE_METADATA } from '../data/curriculumItems.js';
+import mextData from '../data/mextGrades.js';
+import strokeData from '../data/kanjiStrokes.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '../data');
-
-const mextData = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'mextGrades.json'), 'utf8'));
-const strokeData = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'kanjiStrokes.json'), 'utf8'));
+const ITEMS_BY_ID = new Map(CURRICULUM_ITEMS.map((item) => [item.id, item]));
 
 export const MIN_GRADE = 1;
 export const MAX_GRADE = 6;
@@ -86,7 +81,7 @@ export function getAllCurriculumItems() {
 }
 
 export function getItemById(itemId) {
-  return CURRICULUM_ITEMS.find((item) => item.id === itemId) || null;
+  return ITEMS_BY_ID.get(itemId) || null;
 }
 
 /**

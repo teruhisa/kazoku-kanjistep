@@ -1,0 +1,95 @@
+/**
+ * Single-responsibility domain module: Pure Command Dispatcher.
+ *
+ * Applies declarative UI commands to learner state without side effects or I/O.
+ * Shared identically by the browser client (`public/js/app.js`) and the thin
+ * stateless HTTP API (`src/server/createAppServer.js`).
+ */
+
+import { clampElementaryGrade, isValidElementaryGrade } from './curriculum.js';
+import {
+  activateHint,
+  advanceToNextItem,
+  createInitialAppState,
+  giveUpCurrentItem,
+  skipCurrentItem,
+  startSession,
+  submitReadingAnswer,
+  submitWritingAttempt,
+} from './sessionEngine.js';
+import { getCandidateBySlug } from '../data/designCandidates.js';
+
+export function applyCommand(state, command, payload = {}) {
+  switch (command) {
+    case 'select_grade': {
+      if (!isValidElementaryGrade(payload.grade)) {
+        const err = new Error('Grade must be an integer between 1 and 6 (middle school excluded for MVP).');
+        err.statusCode = 400;
+        throw err;
+      }
+      return startSession(state, {
+        grade: Number(payload.grade),
+        mode: state.mode,
+        source: 'curriculum',
+      });
+    }
+    case 'set_mode': {
+      const mode = payload.mode === 'writing' ? 'writing' : 'reading';
+      return startSession(state, {
+        grade: state.grade,
+        mode,
+        source: payload.source === 'reinforcement' ? 'reinforcement' : 'curriculum',
+      });
+    }
+    case 'start_session': {
+      return startSession(state, {
+        grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
+        mode: payload.mode === 'writing' ? 'writing' : payload.mode === 'reading' ? 'reading' : state.mode,
+        source: payload.source === 'reinforcement' ? 'reinforcement' : 'curriculum',
+      });
+    }
+    case 'start_reinforcement': {
+      return startSession(state, {
+        grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
+        mode: payload.mode === 'writing' ? 'writing' : payload.mode === 'reading' ? 'reading' : state.mode,
+        source: 'reinforcement',
+      });
+    }
+    case 'activate_hint':
+      return activateHint(state);
+    case 'submit_reading':
+      return submitReadingAnswer(state, payload.answer ?? '');
+    case 'submit_writing':
+      return submitWritingAttempt(state, {
+        boxStrokes: payload.boxStrokes || [],
+        selfApproved: Boolean(payload.selfApproved),
+      });
+    case 'give_up':
+      return giveUpCurrentItem(state);
+    case 'skip_item':
+      return skipCurrentItem(state);
+    case 'next_item':
+      return advanceToNextItem(state);
+    case 'set_design_candidate': {
+      const candidate = getCandidateBySlug(payload.designCandidate);
+      return { ...state, designCandidate: candidate.slug };
+    }
+    case 'set_hand_preference':
+      return { ...state, handPreference: payload.handPreference === 'left' ? 'left' : 'right' };
+    case 'set_pencil_only':
+      return { ...state, pencilOnly: Boolean(payload.pencilOnly) };
+    case 'reset_progress':
+      return createInitialAppState({
+        grade: state.grade,
+        mode: state.mode,
+        designCandidate: state.designCandidate,
+        handPreference: state.handPreference,
+        pencilOnly: state.pencilOnly,
+      });
+    default: {
+      const err = new Error(`Unknown command: ${command}`);
+      err.statusCode = 400;
+      throw err;
+    }
+  }
+}

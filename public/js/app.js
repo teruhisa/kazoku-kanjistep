@@ -1,12 +1,20 @@
 /**
  * Declarative SDUI Client (`uibuilder.v1`) for Elementary Kanji Learner (MEXT G1–G6).
  *
- * Renders all 3 narrowed-down product design candidates (`kokugo-notebook`,
- * `pencil-workbench`, `bento-garden`) from the exact same server-driven JSON contract.
+ * Runs the pure isomorphic domain engine + `buildSduiPayload` directly in the browser:
+ *  - Normal `/` mode: persists learner progress in `localStorage` via `createLocalStateStore`.
+ *  - `embed=1` / `preview=1` mode: runs strictly in memory via `createMemoryStateStore`
+ *    (100% isolated from `localStorage` and sibling `/prototypes` iframes).
  */
 
 import { KanjiCanvasPad } from './canvasPad.js';
 import { KanjiStrokeAnimator } from './strokeAnimator.js';
+import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
+import { clampElementaryGrade } from '../../src/domain/curriculum.js';
+import { createInitialAppState } from '../../src/domain/sessionEngine.js';
+import { applyCommand } from '../../src/domain/commandDispatcher.js';
+import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
+import { getCandidateBySlug } from '../../src/data/designCandidates.js';
 
 const HANAMARU_SVG = `
 <svg class="hanamaru-stamp" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -17,6 +25,8 @@ const HANAMARU_SVG = `
 
 const urlParams = new URLSearchParams(window.location.search);
 const EMBED_MODE = urlParams.get('embed') === '1';
+const PREVIEW_MODE = urlParams.get('preview') === '1';
+const ISOLATED_MODE = EMBED_MODE || PREVIEW_MODE;
 const LOCKED_DESIGN = urlParams.get('design') || null;
 const INITIAL_GRADE_OVERRIDE = urlParams.get('grade');
 const INITIAL_MODE_OVERRIDE = urlParams.get('mode');
@@ -27,6 +37,7 @@ if (EMBED_MODE) {
 
 const rootEl = document.getElementById('app');
 
+let stateStore = null;
 let currentPayload = null;
 let bankDrawerOpen = false;
 let traceOverlayOn = false;
@@ -43,29 +54,38 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-async function fetchInitialState() {
-  const qs = new URLSearchParams();
-  if (LOCKED_DESIGN) qs.set('design', LOCKED_DESIGN);
-  if (INITIAL_GRADE_OVERRIDE) qs.set('grade', INITIAL_GRADE_OVERRIDE);
-  if (INITIAL_MODE_OVERRIDE) qs.set('mode', INITIAL_MODE_OVERRIDE);
-  const query = qs.toString() ? `?${qs.toString()}` : '';
-  const res = await fetch(`/api/state${query}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Failed loading state: HTTP ${res.status}`);
-  return res.json();
+async function initStateStore() {
+  if (ISOLATED_MODE) {
+    const initialState = createInitialAppState({
+      grade: INITIAL_GRADE_OVERRIDE ? clampElementaryGrade(INITIAL_GRADE_OVERRIDE) : 1,
+      mode: INITIAL_MODE_OVERRIDE === 'writing' ? 'writing' : 'reading',
+      designCandidate: LOCKED_DESIGN ? getCandidateBySlug(LOCKED_DESIGN).slug : 'kokugo-notebook',
+    });
+    return createMemoryStateStore(initialState);
+  }
+
+  const store = createLocalStateStore();
+  if (!store.hasSavedState() && !store.getDesignSelection()) {
+    try {
+      const res = await fetch('/api/design-candidates', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.savedSelection?.candidateSlug) {
+          store.saveDesignSelection(data.savedSelection);
+        }
+      }
+    } catch {
+      // Offline or server unavailable — continue cleanly with local defaults
+    }
+  }
+  return store;
 }
 
-async function dispatchCommand(command, payload = {}) {
-  const res = await fetch('/api/command', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command, payload }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Request failed' }));
-    throw new Error(err.error || `Command failed: HTTP ${res.status}`);
-  }
-  const next = await res.json();
-  render(next);
+function dispatchCommand(command, payload = {}) {
+  if (!stateStore) return;
+  const nextState = applyCommand(stateStore.getState(), command, payload);
+  const storedState = stateStore.setState(nextState);
+  render(buildSduiPayload(storedState));
 }
 
 function renderSentenceTokens(tokens) {
@@ -106,7 +126,7 @@ function renderSentenceTokens(tokens) {
 }
 
 function getEffectiveDesignSlug(payload) {
-  return LOCKED_DESIGN || payload.designCandidate.slug;
+  return EMBED_MODE && LOCKED_DESIGN ? getCandidateBySlug(LOCKED_DESIGN).slug : payload.designCandidate.slug;
 }
 
 function teardownInteractiveWidgets() {
@@ -189,7 +209,8 @@ function renderCurriculumBar(payload) {
     .join('');
 
   const totalBank = payload.learningBank.allGrades.activeCount;
-  const bankLabel = payload.designCandidate.slug === 'kokugo-notebook' ? '苦手ノート · Bank' : 'Learning Bank';
+  const effectiveDesignSlug = getEffectiveDesignSlug(payload);
+  const bankLabel = effectiveDesignSlug === 'kokugo-notebook' ? '苦手ノート · Bank' : 'Learning Bank';
 
   return `
     <section class="curriculum-bar" aria-label="Grade and Mode Controls">
@@ -851,6 +872,13 @@ function render(payload) {
   currentPayload = payload;
   teardownInteractiveWidgets();
 
+  const isWritingCard = Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'writing';
+  if (!isWritingCard) {
+    padSessionKey = null;
+    cachedBoxStrokes = [];
+    traceOverlayOn = false;
+  }
+
   const designSlug = getEffectiveDesignSlug(payload);
   document.body.dataset.design = designSlug;
   document.body.dataset.hand = payload.preferences.handPreference || 'right';
@@ -886,10 +914,20 @@ function render(payload) {
 window.__KANJI_APP__ = {
   getState: () => currentPayload,
   getPads: () => activePads,
+  isIsolated: () => ISOLATED_MODE,
 };
 
-fetchInitialState()
-  .then((payload) => render(payload))
+initStateStore()
+  .then((store) => {
+    stateStore = store;
+    render(buildSduiPayload(stateStore.getState()));
+    if (!ISOLATED_MODE) {
+      stateStore.subscribeCrossTab((nextState) => {
+        snapshotCurrentPadStrokes();
+        render(buildSduiPayload(nextState));
+      });
+    }
+  })
   .catch((err) => {
     rootEl.innerHTML = `<div class="card"><h2>Could not load app</h2><p>${escapeHtml(err.message)}</p></div>`;
   });
