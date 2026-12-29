@@ -9,6 +9,7 @@
  *    and strictly stateless `/api/state` + `/api/command` endpoints.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -30,6 +31,8 @@ import {
   TOP_THREE_CANDIDATES,
 } from '../data/designCandidates.js';
 import { FileStateStore } from './stateStore.js';
+import { FeedbackStore } from './feedbackStore.js';
+import { FeedbackDispatcher } from './feedbackDispatcher.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '../..');
@@ -53,6 +56,43 @@ const MAX_JSON_BODY_BYTES = 512 * 1024;
 const MAX_OVERSIZED_DRAIN_BYTES = 4 * 1024 * 1024;
 const OVERSIZED_DRAIN_GRACE_MS = 150;
 const REQUEST_BASE_ORIGIN = 'http://127.0.0.1';
+const LOCALHOST_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
+
+function timingSafeStringEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function assertLocalJsonFeedbackRequest(req) {
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    const err = new Error('Cross-site requests to feedback endpoints are forbidden');
+    err.statusCode = 403;
+    throw err;
+  }
+  const origin = req.headers.origin;
+  if (origin !== undefined && !LOCALHOST_ORIGIN_RE.test(String(origin))) {
+    const err = new Error('Untrusted Origin header for feedback endpoint');
+    err.statusCode = 403;
+    throw err;
+  }
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (!contentType.startsWith('application/json')) {
+    const err = new Error('Content-Type must be application/json');
+    err.statusCode = 415;
+    throw err;
+  }
+}
+
+function extractBearerToken(req) {
+  const auth = req.headers.authorization;
+  if (typeof auth !== 'string') return '';
+  const match = auth.match(/^Bearer\s+(\S+)$/i);
+  return match ? match[1] : '';
+}
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 
 export function parseRequestUrl(rawUrl) {
@@ -338,15 +378,59 @@ function serveStaticFile(res, rawPathname) {
   });
 }
 
-export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) {
+export function createAppServer({
+  dataDir = path.join(ROOT_DIR, 'data'),
+  feedbackStore = null,
+  feedbackDispatcher = null,
+  buildId = `dev-${Date.now()}`,
+  onPublishReload = null,
+} = {}) {
   const store = new FileStateStore(dataDir);
+  const fbStore = feedbackStore || new FeedbackStore(dataDir);
+  const feedbackCsrfToken = crypto.randomBytes(24).toString('hex');
+  let reloadScheduled = false;
+  let deferredKickTimer = null;
+
+  function scheduleDeferredKickFallback() {
+    if (deferredKickTimer) clearTimeout(deferredKickTimer);
+    deferredKickTimer = setTimeout(() => {
+      deferredKickTimer = null;
+      if (!reloadScheduled) {
+        void fbDispatcher.kick();
+      }
+    }, 10_000);
+    deferredKickTimer.unref?.();
+  }
+
+  function assertBrowserCsrf(req) {
+    assertLocalJsonFeedbackRequest(req);
+    const headerToken = String(req.headers['x-feedback-token'] || '');
+    if (!timingSafeStringEqual(headerToken, feedbackCsrfToken)) {
+      const err = new Error('Missing or invalid X-Feedback-Token');
+      err.statusCode = 403;
+      throw err;
+    }
+  }
 
   function getDefaultDesignSlug() {
     const savedSlug = store.getDesignSelection()?.candidateSlug;
     return isFinalistSlug(savedSlug) ? savedSlug : DEFAULT_DESIGN_CANDIDATE_SLUG;
   }
 
-  const server = http.createServer(async (req, res) => {
+  let server;
+  const fbDispatcher =
+    feedbackDispatcher ||
+    new FeedbackDispatcher({
+      store: fbStore,
+      workspaceDir: ROOT_DIR,
+      getAppBaseUrl: () => {
+        const addr = server?.address?.();
+        const port = typeof addr === 'object' && addr?.port ? addr.port : Number(process.env.PORT || 3456);
+        return `http://127.0.0.1:${port}`;
+      },
+    });
+
+  server = http.createServer(async (req, res) => {
     try {
       const url = parseRequestUrl(req.url);
       if (!url) {
@@ -359,6 +443,7 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
         return sendJson(res, 200, {
           ok: true,
           app: 'jyouyou-kanji-learner',
+          buildId,
           dataset: getMextDatasetMeta(),
         });
       }
@@ -457,6 +542,158 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
         });
       }
 
+      // In-App Region Feedback & Autonomous Implementation / EGM / Publish Pipeline
+      if (req.method === 'GET' && pathname === '/api/feedback') {
+        const active = fbStore.getActiveItem();
+        return sendJson(res, 200, {
+          ok: true,
+          buildId,
+          csrfToken: feedbackCsrfToken,
+          dispatcherConfigured: fbDispatcher.isConfigured(),
+          activeId: active ? active.id : null,
+          items: fbStore.list(),
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/feedback') {
+        assertBrowserCsrf(req);
+        const body = await readJsonBody(req);
+        const created = fbStore.create(body);
+        if (!reloadScheduled && !deferredKickTimer) {
+          void fbDispatcher.kick();
+        }
+        const latest = fbStore.getById(created.id) || created;
+        return sendJson(res, 201, {
+          ok: true,
+          buildId,
+          csrfToken: feedbackCsrfToken,
+          dispatcherConfigured: fbDispatcher.isConfigured(),
+          item: latest,
+          items: fbStore.list(),
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/feedback/publish-reload') {
+        assertLocalJsonFeedbackRequest(req);
+        const body = await readJsonBody(req);
+        const feedbackId = typeof body?.feedbackId === 'string' ? body.feedbackId.trim() : '';
+        const bearerToken = extractBearerToken(req);
+        if (!feedbackId || !fbStore.verifyWorkerToken(feedbackId, bearerToken)) {
+          return sendJson(res, 403, { ok: false, error: 'Unauthorized publish-reload request' });
+        }
+        const item = fbStore.getById(feedbackId);
+        if (!item || item.status !== 'published' || item.egmVerdict !== 'PASS' || !item.commitSha) {
+          return sendJson(res, 409, {
+            ok: false,
+            error: 'Feedback item must be published with EGM PASS and commitSha before publish-reload',
+          });
+        }
+        if (
+          typeof body?.commitSha === 'string' &&
+          body.commitSha.trim() &&
+          body.commitSha.trim() !== item.commitSha
+        ) {
+          return sendJson(res, 409, {
+            ok: false,
+            error: 'commitSha does not match published feedback record',
+          });
+        }
+        if (deferredKickTimer) {
+          clearTimeout(deferredKickTimer);
+          deferredKickTimer = null;
+        }
+        const willReload = typeof onPublishReload === 'function' && !reloadScheduled;
+        if (willReload) {
+          reloadScheduled = true;
+          res.once('finish', () => {
+            setTimeout(() => {
+              try {
+                onPublishReload();
+              } catch {
+                reloadScheduled = false;
+              }
+            }, 30);
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          reloading: willReload,
+          buildId,
+        });
+      }
+
+      if (req.method === 'POST' && pathname.startsWith('/api/feedback/') && pathname.endsWith('/status')) {
+        assertLocalJsonFeedbackRequest(req);
+        let id;
+        try {
+          id = decodeURIComponent(pathname.slice('/api/feedback/'.length, -'/status'.length));
+        } catch {
+          return sendJson(res, 400, { ok: false, error: 'Invalid feedback ID encoding' });
+        }
+        const bearerToken = extractBearerToken(req);
+        if (!fbStore.verifyWorkerToken(id, bearerToken)) {
+          return sendJson(res, 403, { ok: false, error: 'Unauthorized feedback status update' });
+        }
+        const body = await readJsonBody(req);
+        const updated = fbStore.updateStatus(id, body);
+        if (updated.status === 'failed') {
+          void fbDispatcher.kick();
+        } else if (updated.status === 'published') {
+          if (typeof onPublishReload === 'function') {
+            // Defer next-item dispatch to freshly reloaded worker so reload never interrupts CreateConversation
+            scheduleDeferredKickFallback();
+          } else {
+            void fbDispatcher.kick();
+          }
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          item: updated,
+        });
+      }
+
+      if (req.method === 'POST' && pathname.startsWith('/api/feedback/') && pathname.endsWith('/retry')) {
+        assertBrowserCsrf(req);
+        let id;
+        try {
+          id = decodeURIComponent(pathname.slice('/api/feedback/'.length, -'/retry'.length));
+        } catch {
+          return sendJson(res, 400, { ok: false, error: 'Invalid feedback ID encoding' });
+        }
+        await readJsonBody(req);
+        const requeued = fbStore.requeue(id);
+        if (!reloadScheduled && !deferredKickTimer) {
+          void fbDispatcher.kick();
+        }
+        const latest = fbStore.getById(requeued.id) || requeued;
+        return sendJson(res, 200, {
+          ok: true,
+          item: latest,
+          items: fbStore.list(),
+        });
+      }
+
+      if (req.method === 'POST' && pathname.startsWith('/api/feedback/') && pathname.endsWith('/cancel')) {
+        assertBrowserCsrf(req);
+        let id;
+        try {
+          id = decodeURIComponent(pathname.slice('/api/feedback/'.length, -'/cancel'.length));
+        } catch {
+          return sendJson(res, 400, { ok: false, error: 'Invalid feedback ID encoding' });
+        }
+        const body = await readJsonBody(req);
+        const reason = typeof body?.reason === 'string' && body.reason.trim() ? body.reason.trim() : undefined;
+        const cancelled = fbStore.cancel(id, reason);
+        if (!reloadScheduled && !deferredKickTimer) {
+          void fbDispatcher.kick();
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          item: cancelled,
+          items: fbStore.list(),
+        });
+      }
+
       // Page routes & static files (including allowlisted /src/domain/*.js and /src/data/*.js)
       if (req.method === 'GET') {
         return serveStaticFile(res, pathname);
@@ -478,5 +715,11 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
     }
   });
 
-  return { server, store };
+  return {
+    server,
+    store,
+    feedbackStore: fbStore,
+    feedbackDispatcher: fbDispatcher,
+    feedbackCsrfToken,
+  };
 }

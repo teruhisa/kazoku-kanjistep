@@ -6,11 +6,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { createAppServer, parseRequestUrl, readJsonBody } from '../../src/server/createAppServer.js';
+import { FeedbackStore } from '../../src/server/feedbackStore.js';
+import { FeedbackDispatcher } from '../../src/server/feedbackDispatcher.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../../src/data/designCandidates.js';
 import { getStrokeDataForChar } from '../../src/domain/curriculum.js';
 import { parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
 
-async function startTempServer({ initialDesignSelection = null } = {}) {
+async function startTempServer({
+  initialDesignSelection = null,
+  feedbackStore = null,
+  feedbackDispatcher = null,
+  buildId = 'test-build-1',
+  onPublishReload = null,
+} = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-contract-'));
   if (initialDesignSelection !== null) {
     fs.writeFileSync(
@@ -19,13 +27,30 @@ async function startTempServer({ initialDesignSelection = null } = {}) {
       'utf8'
     );
   }
-  const { server } = createAppServer({ dataDir: tmpDir });
+  const fbStore = feedbackStore || new FeedbackStore(tmpDir);
+  const fbDispatcher =
+    feedbackDispatcher ||
+    new FeedbackDispatcher({
+      store: fbStore,
+      workspaceDir: tmpDir,
+      getAppBaseUrl: () => 'http://127.0.0.1:0',
+      env: {},
+    });
+  const { server } = createAppServer({
+    dataDir: tmpDir,
+    feedbackStore: fbStore,
+    feedbackDispatcher: fbDispatcher,
+    buildId,
+    onPublishReload,
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
   return {
     baseUrl,
     tmpDir,
+    feedbackStore: fbStore,
+    feedbackDispatcher: fbDispatcher,
     close: async () => {
       await new Promise((resolve) => server.close(resolve));
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -1271,5 +1296,243 @@ test('QA-051: Serves /favicon.svg and /favicon.ico with valid headers/bytes and 
     }
   } finally {
     await srv.close();
+  }
+});
+
+test('Feedback API contract: CSRF/Bearer auth, EGM stage gate, deferred publish-reload dispatch, cancel & retry', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-fb-contract-'));
+  const fbStore = new FeedbackStore(tmpDir);
+  const dispatchedCalls = [];
+  let reloadCount = 0;
+
+  const fbDispatcher = new FeedbackDispatcher({
+    store: fbStore,
+    workspaceDir: tmpDir,
+    getAppBaseUrl: () => 'http://127.0.0.1:3456',
+    env: {
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:59998',
+      ANTIGRAVITY_CSRF_TOKEN: 'contract-csrf',
+      ANTIGRAVITY_PROJECT_ID: 'proj-test',
+    },
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(init.body);
+      dispatchedCalls.push({ url, body });
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ conversation: { conversationId: `conv-${dispatchedCalls.length}` } }),
+      };
+    },
+  });
+
+  const srv = await startTempServer({
+    feedbackStore: fbStore,
+    feedbackDispatcher: fbDispatcher,
+    buildId: 'sha111-boot1',
+    onPublishReload: () => {
+      reloadCount += 1;
+    },
+  });
+
+  try {
+    // Health exposes buildId
+    const health = await (await fetch(`${srv.baseUrl}/api/health`)).json();
+    assert.equal(health.buildId, 'sha111-boot1');
+
+    // Initial GET /api/feedback returns csrfToken + empty items
+    const initial = await (await fetch(`${srv.baseUrl}/api/feedback`)).json();
+    assert.equal(initial.ok, true);
+    assert.equal(initial.buildId, 'sha111-boot1');
+    assert.equal(initial.dispatcherConfigured, true);
+    assert.ok(typeof initial.csrfToken === 'string' && initial.csrfToken.length >= 32);
+    assert.deepEqual(initial.items, []);
+    const csrfToken = initial.csrfToken;
+
+    // 1. CSRF & Content-Type enforcement against drive-by localhost attacks
+    const plainTextRes = await fetch(`${srv.baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', 'X-Feedback-Token': csrfToken },
+      body: JSON.stringify({ description: 'x', region: { x: 0, y: 0, width: 10, height: 10 } }),
+    });
+    assert.equal(plainTextRes.status, 415);
+
+    const crossSiteRes = await fetch(`${srv.baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Feedback-Token': csrfToken,
+        'Sec-Fetch-Site': 'cross-site',
+      },
+      body: JSON.stringify({ description: 'x', region: { x: 0, y: 0, width: 10, height: 10 } }),
+    });
+    assert.equal(crossSiteRes.status, 403);
+
+    const evilOriginRes = await fetch(`${srv.baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Feedback-Token': csrfToken,
+        Origin: 'https://evil.example',
+      },
+      body: JSON.stringify({ description: 'x', region: { x: 0, y: 0, width: 10, height: 10 } }),
+    });
+    assert.equal(evilOriginRes.status, 403);
+
+    const noTokenRes = await fetch(`${srv.baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: 'x', region: { x: 0, y: 0, width: 10, height: 10 } }),
+    });
+    assert.equal(noTokenRes.status, 403);
+
+    // Reject invalid payloads & prototype keys cleanly
+    const badRes = await fetch(`${srv.baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Feedback-Token': csrfToken },
+      body: JSON.stringify({ description: '', region: { x: 0, y: 0, width: 10, height: 10 } }),
+    });
+    assert.equal(badRes.status, 400);
+
+    const badEnc = await fetch(`${srv.baseUrl}/api/feedback/%E0%A4%A/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer dummy' },
+      body: JSON.stringify({ status: 'implementing' }),
+    });
+    assert.equal(badEnc.status, 400);
+
+    const protoStatus = await fetch(`${srv.baseUrl}/api/feedback/constructor/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer dummy' },
+      body: JSON.stringify({ status: 'failed' }),
+    });
+    assert.equal(protoStatus.status, 403);
+
+    // 2. Submit FB-001 with valid CSRF token -> auto-dispatches immediately
+    const create1 = await fetch(`${srv.baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Feedback-Token': csrfToken },
+      body: JSON.stringify({
+        title: 'Larger ruby on mobile',
+        description: 'Make furigana slightly more legible on small screens.',
+        region: { x: 20, y: 80, width: 320, height: 64, selectionMode: 'drag', label: 'sentence-display' },
+        context: { designCandidate: 'pencil-workbench', grade: 1, mode: 'reading', itemId: 'g1-01' },
+      }),
+    });
+    assert.equal(create1.status, 201);
+    const body1 = await create1.json();
+    assert.equal(body1.ok, true);
+    assert.equal(body1.item.id, 'FB-001');
+    assert.equal('workerToken' in body1.item, false);
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dispatchedCalls.length, 1);
+    assert.equal(fbStore.getById('FB-001').status, 'implementing');
+    const fb1Token = fbStore.getWorkerToken('FB-001');
+    assert.ok(fb1Token && fb1Token.length >= 32);
+
+    // Submit FB-002 while FB-001 is active -> stays queued (single-flight)
+    const create2 = await fetch(`${srv.baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Feedback-Token': csrfToken },
+      body: JSON.stringify({
+        description: 'Add subtle keyboard shortcut tooltip to Next button.',
+        region: { x: 100, y: 300, width: 120, height: 44, selectionMode: 'click' },
+      }),
+    });
+    assert.equal(create2.status, 201);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dispatchedCalls.length, 1);
+    assert.equal(fbStore.getById('FB-002').status, 'queued');
+
+    // 3. Unauthorized /status & /publish-reload must return 403
+    const unauthStatus = await fetch(`${srv.baseUrl}/api/feedback/FB-001/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'egm_review', egmRounds: 1 }),
+    });
+    assert.equal(unauthStatus.status, 403);
+
+    const earlyReload = await fetch(`${srv.baseUrl}/api/feedback/publish-reload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fb1Token}` },
+      body: JSON.stringify({ feedbackId: 'FB-001', commitSha: 'feed123' }),
+    });
+    assert.equal(earlyReload.status, 409, 'Must reject publish-reload before item is published');
+
+    // Skipping EGM gate (implementing -> published directly) must return 409
+    const skipEgm = await fetch(`${srv.baseUrl}/api/feedback/FB-001/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fb1Token}` },
+      body: JSON.stringify({ status: 'published', commitSha: 'feed123', egmVerdict: 'PASS', egmRounds: 1 }),
+    });
+    assert.equal(skipEgm.status, 409);
+
+    // 4. Advance FB-001 properly through egm_review -> verifying -> published
+    for (const patch of [
+      { status: 'egm_review', egmRounds: 1, message: 'Running EGM verification' },
+      { status: 'verifying', egmVerdict: 'PASS', egmSummary: 'EGM verified cleanly' },
+      { status: 'published', commitSha: 'feed123', summary: 'Updated ruby size', egmVerdict: 'PASS' },
+    ]) {
+      const stRes = await fetch(`${srv.baseUrl}/api/feedback/FB-001/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fb1Token}` },
+        body: JSON.stringify(patch),
+      });
+      assert.equal(stRes.status, 200);
+    }
+
+    // Because onPublishReload is configured, FB-002 stays queued (NOT mid-dispatching) until freshly reloaded worker boots!
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(dispatchedCalls.length, 1, 'With onPublishReload configured, next item must not enter dispatching right before process exit');
+    assert.equal(fbStore.getById('FB-002').status, 'queued');
+
+    // 5. Test /cancel + /retry on FB-002 BEFORE publish-reload exits the server
+    // First test /cancel on FB-002 while queued, then requeue cleanly
+    const cancelQueued = await fetch(`${srv.baseUrl}/api/feedback/FB-002/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Feedback-Token': csrfToken },
+      body: JSON.stringify({ reason: 'Testing cancel/retry flow' }),
+    });
+    assert.equal(cancelQueued.status, 200);
+    assert.equal(fbStore.getById('FB-002').status, 'failed');
+
+    const retryQueued = await fetch(`${srv.baseUrl}/api/feedback/FB-002/retry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Feedback-Token': csrfToken },
+      body: '{}',
+    });
+    assert.equal(retryQueued.status, 200);
+    // Deferred kick timer is still pending from FB-001 publish, so FB-002 stays safely queued until reload!
+    assert.equal(fbStore.getById('FB-002').status, 'queued');
+    assert.equal(dispatchedCalls.length, 1);
+
+    // 6. Publish-reload with valid worker token & matching commitSha fires onPublishReload exactly once
+    const rel1 = await fetch(`${srv.baseUrl}/api/feedback/publish-reload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fb1Token}` },
+      body: JSON.stringify({ feedbackId: 'FB-001', commitSha: 'feed123' }),
+    });
+    assert.equal(rel1.status, 200);
+    assert.equal((await rel1.json()).reloading, true);
+
+    const rel2 = await fetch(`${srv.baseUrl}/api/feedback/publish-reload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fb1Token}` },
+      body: JSON.stringify({ feedbackId: 'FB-001', commitSha: 'feed123' }),
+    });
+    assert.equal(rel2.status, 200);
+    assert.equal((await rel2.json()).reloading, false);
+
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(reloadCount, 1);
+
+    // 7. Simulate freshly rebooted worker kicking FB-002 cleanly after supervisor restart
+    await fbDispatcher.kick();
+    assert.equal(dispatchedCalls.length, 2);
+    assert.equal(fbStore.getById('FB-002').status, 'implementing');
+  } finally {
+    await srv.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

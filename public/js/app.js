@@ -11,6 +11,7 @@ import { KanjiCanvasPad } from './canvasPad.js';
 import { KanjiStrokeAnimator } from './strokeAnimator.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
 import { buildCardSessionKey, shouldClearLocalCardDrafts } from './cardDraftSync.js';
+import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
@@ -43,8 +44,11 @@ if (EMBED_MODE) {
 }
 
 const rootEl = document.getElementById('app');
+const feedbackRootEl = document.getElementById('feedback-root');
 
 let stateStore = null;
+let feedbackOverlay = null;
+let feedbackBadgeState = { activeCount: 0, totalCount: 0, hasUpdateReady: false, isOpen: false };
 let currentPayload = null;
 let bankDrawerOpen = false;
 let inlineErrorMessage = null;
@@ -527,6 +531,23 @@ function syncTeacherOverlayInPlace(writingExercise) {
   }
 }
 
+function syncFeedbackTriggerBadge() {
+  const badgeEl = rootEl.querySelector('[data-testid="feedback-badge"]');
+  if (!badgeEl) return;
+  if (feedbackBadgeState.activeCount > 0) {
+    badgeEl.hidden = false;
+    badgeEl.className = 'feedback-badge is-active';
+    badgeEl.textContent = String(feedbackBadgeState.activeCount);
+  } else if (feedbackBadgeState.hasUpdateReady) {
+    badgeEl.hidden = false;
+    badgeEl.className = 'feedback-badge is-ready';
+    badgeEl.textContent = 'New';
+  } else {
+    badgeEl.hidden = true;
+    badgeEl.textContent = '';
+  }
+}
+
 function renderTopbar(payload, designSlug) {
   if (EMBED_MODE) {
     return `
@@ -574,6 +595,15 @@ function renderTopbar(payload, designSlug) {
         <a class="studio-link" href="/prototypes" data-testid="open-prototypes-link">
           ✦ 10→3 Design Studio
         </a>
+        <button type="button"
+          class="studio-link feedback-trigger-btn"
+          data-action="open-feedback"
+          data-testid="feedback-trigger-btn"
+          aria-haspopup="dialog"
+          title="Select a UI region to request an automatic improvement">
+          💬 Feedback
+          <span class="feedback-badge" data-testid="feedback-badge" hidden></span>
+        </button>
       </div>
     </header>`;
 }
@@ -1268,6 +1298,12 @@ function wireEvents(payload) {
     });
   });
 
+  rootEl.querySelectorAll('[data-action="open-feedback"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      feedbackOverlay?.openPicker();
+    });
+  });
+
   rootEl.querySelectorAll('[data-action="toggle-bank"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (bankDrawerOpen) {
@@ -1543,6 +1579,7 @@ function applyPostRenderFocus(payload, focusTarget) {
 }
 
 function handleGlobalFocusIn(e) {
+  if (feedbackOverlay?.isOpen()) return;
   if (!bankDrawerOpen) return;
   const drawerEl = rootEl.querySelector('[data-testid="learning-bank-drawer"]');
   if (!drawerEl) return;
@@ -1552,6 +1589,7 @@ function handleGlobalFocusIn(e) {
 }
 
 function handleGlobalKeydown(e) {
+  if (feedbackOverlay?.isOpen()) return;
   if (e.isComposing || e.keyCode === 229) return;
 
   if (e.key === 'Tab' && bankDrawerOpen) {
@@ -1671,6 +1709,7 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
   `;
 
   syncLearningBankModalState();
+  syncFeedbackTriggerBadge();
   mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
   wireEvents(payload);
   applyPostRenderFocus(payload, focusTarget);
@@ -1681,9 +1720,29 @@ window.__KANJI_APP__ = {
   getState: () => currentPayload,
   getPads: () => activePads,
   getAnimators: () => activeAnimators,
+  getFeedbackOverlay: () => feedbackOverlay,
   isIsolated: () => ISOLATED_MODE,
   dispatchCommand: (command, payload) => dispatchCommand(command, payload),
 };
+
+if (!EMBED_MODE && feedbackRootEl) {
+  feedbackOverlay = createFeedbackOverlay({
+    mountEl: feedbackRootEl,
+    appRootEl: rootEl,
+    getAppContext: () => ({
+      designCandidate: currentPayload ? getEffectiveDesignSlug(currentPayload) : DEFAULT_DESIGN_CANDIDATE_SLUG,
+      grade: currentPayload?.preferences?.grade ?? null,
+      mode: currentPayload?.preferences?.mode ?? null,
+      itemId: currentPayload?.card?.itemId ?? null,
+      vocab: currentPayload?.card?.vocab ?? null,
+      attemptStatus: currentPayload?.card?.attempt?.status ?? null,
+    }),
+    onBadgeChange: (nextBadge) => {
+      feedbackBadgeState = nextBadge;
+      syncFeedbackTriggerBadge();
+    },
+  });
+}
 
 initStateStore()
   .then((store) => {

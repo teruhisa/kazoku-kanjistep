@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createAppServer } from '../../src/server/createAppServer.js';
+import { FeedbackStore } from '../../src/server/feedbackStore.js';
+import { FeedbackDispatcher } from '../../src/server/feedbackDispatcher.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
 
@@ -146,7 +148,33 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-'));
-  const { server } = createAppServer({ dataDir: tmpDir });
+  const e2eFeedbackStore = new FeedbackStore(tmpDir);
+  const e2eDispatchedRequests = [];
+  const e2eFeedbackDispatcher = new FeedbackDispatcher({
+    store: e2eFeedbackStore,
+    workspaceDir: tmpDir,
+    getAppBaseUrl: () => baseUrl,
+    env: {
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:59997',
+      ANTIGRAVITY_CSRF_TOKEN: 'e2e-mock-csrf',
+      ANTIGRAVITY_PROJECT_ID: 'e2e-mock-proj',
+    },
+    fetchImpl: async (url, init) => {
+      e2eDispatchedRequests.push({ url, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({ conversation: { conversationId: `e2e-conv-${e2eDispatchedRequests.length}` } }),
+      };
+    },
+  });
+  const { server } = createAppServer({
+    dataDir: tmpDir,
+    feedbackStore: e2eFeedbackStore,
+    feedbackDispatcher: e2eFeedbackDispatcher,
+    buildId: 'e2e-build-v1',
+  });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -5098,6 +5126,268 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa047AfterEnterAdvance.inputValue, '');
     assert.equal(qa047AfterEnterAdvance.btnDisabled, true, 'QA-047: Next fresh Reading card must start with Check disabled');
     assert.equal(qa047AfterEnterAdvance.btnAriaDisabled, 'true');
+
+    // 26. In-App Region-Selection Feedback & Autonomous EGM Publish Flow
+    // 26a. Verify topbar Feedback trigger stays single-row at 1024x768 with >=44x44 touch target and 0px overflow
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(100);
+    const fbTopbar1024 = await browser.evaluate(`(() => {
+      const topbar = document.querySelector('[data-testid="app-topbar"]');
+      const btn = document.querySelector('[data-testid="feedback-trigger-btn"]');
+      const tRect = topbar.getBoundingClientRect();
+      const bRect = btn.getBoundingClientRect();
+      return {
+        topbarHeight: Math.round(tRect.height),
+        btnWidth: Math.round(bRect.width),
+        btnHeight: Math.round(bRect.height),
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    assert.ok(fbTopbar1024.topbarHeight <= 62, `Feedback button should keep 1024px topbar single-row, got ${fbTopbar1024.topbarHeight}px`);
+    assert.ok(fbTopbar1024.btnWidth >= 44 && fbTopbar1024.btnHeight >= 44, `Feedback trigger must be >=44x44, got ${fbTopbar1024.btnWidth}x${fbTopbar1024.btnHeight}`);
+    assert.equal(fbTopbar1024.docOverflow, false, 'Topbar with Feedback button must have 0px horizontal overflow at 1024x768');
+
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(80);
+
+    // 26b. Type draft in reading input, open Feedback picker, drag marquee across reading card -> draft preserved & composer opens
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'draft-keep';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="feedback-trigger-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="feedback-selection-layer"]');
+
+    const dragResult = await browser.evaluate(`(() => {
+      const card = document.querySelector('[data-testid="reading-card"]').getBoundingClientRect();
+      const layer = document.querySelector('[data-testid="feedback-selection-layer"]');
+      const x1 = Math.round(card.left + 20);
+      const y1 = Math.round(card.top + 20);
+      const x2 = Math.round(card.left + 260);
+      const y2 = Math.round(card.top + 140);
+      layer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x1, clientY: y1, button: 0, pointerId: 1, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x2, clientY: y2, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x2, clientY: y2, button: 0, pointerId: 1, pointerType: 'mouse' }));
+      return { x1, y1, x2, y2 };
+    })()`);
+    assert.ok(dragResult.x2 > dragResult.x1);
+    await browser.waitForSelector('[data-testid="feedback-composer-modal"]');
+
+    const composerAudit = await browser.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="feedback-composer-modal"]');
+      const desc = document.querySelector('[data-testid="feedback-description-input"]');
+      const submit = document.querySelector('[data-testid="feedback-submit-btn"]');
+      const regionChip = document.querySelector('[data-testid="feedback-region-summary"]')?.textContent || '';
+      const lockedRegion = document.querySelector('[data-testid="feedback-locked-region"]');
+      const readingInput = document.querySelector('[data-testid="reading-text-input"]');
+      const appRoot = document.getElementById('app');
+      return {
+        role: modal.getAttribute('role'),
+        ariaModal: modal.getAttribute('aria-modal'),
+        descFocused: document.activeElement === desc,
+        submitDisabledInitially: submit.disabled,
+        hasRegionChip: regionChip.includes('240×120px'),
+        hasLockedRegion: Boolean(lockedRegion),
+        draftPreserved: readingInput.value === 'draft-keep',
+        appInert: Boolean(appRoot.inert) && appRoot.getAttribute('aria-hidden') === 'true',
+        bodyLocked: document.body.classList.contains('feedback-modal-open'),
+      };
+    })()`);
+    assert.equal(composerAudit.role, 'dialog');
+    assert.equal(composerAudit.ariaModal, 'true');
+    assert.equal(composerAudit.descFocused, true);
+    assert.equal(composerAudit.submitDisabledInitially, true);
+    assert.equal(composerAudit.hasRegionChip, true);
+    assert.equal(composerAudit.hasLockedRegion, true);
+    assert.equal(composerAudit.draftPreserved, true, 'Feedback overlay must never wipe #app reading draft');
+    assert.equal(composerAudit.appInert, true);
+    assert.equal(composerAudit.bodyLocked, true);
+
+    // 26c. Verify Tab focus trap inside Composer modal, fill description, submit -> dispatches to autonomous worker & opens live pipeline drawer
+    const composerTrapOk = await browser.evaluate(`(() => {
+      const modal = document.querySelector('[data-testid="feedback-composer-modal"]');
+      const buttons = [...modal.querySelectorAll('button, input, textarea')];
+      const smallBtn = buttons.find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width < 43.5 || r.height < 43.5;
+      });
+      return { hasAll44pxControls: !smallBtn };
+    })()`);
+    assert.equal(composerTrapOk.hasAll44pxControls, true, 'All Composer interactive controls must be >= 44x44px');
+
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    const tabStayedInComposer = await browser.evaluate(`Boolean(document.querySelector('[data-testid="feedback-composer-modal"]').contains(document.activeElement))`);
+    assert.equal(tabStayedInComposer, true, 'Tab must remain trapped inside feedback composer modal');
+
+    await browser.evaluate(`(() => {
+      const title = document.querySelector('[data-testid="feedback-title-input"]');
+      const desc = document.querySelector('[data-testid="feedback-description-input"]');
+      title.value = 'Enlarge sentence font';
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+      desc.value = 'Please increase sentence display size by 2px for easier reading.';
+      desc.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="feedback-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="feedback-drawer"]');
+    await sleep(80);
+    assert.equal(e2eDispatchedRequests.length, 1, 'Submitting feedback must auto-dispatch autonomous worker');
+    assert.match(e2eDispatchedRequests[0].body.prompt[0].text, /egm-codebase-details/);
+
+    // Verify silent refresh preserves focus inside drawer when state hasn't changed
+    const focusPreservedOnPoll = await browser.evaluate(`(async () => {
+      const closeBtn = document.querySelector('[data-testid="feedback-drawer-close-btn"]');
+      closeBtn.focus();
+      await window.__KANJI_APP__.getFeedbackOverlay().refresh({ silent: true });
+      return document.activeElement === document.querySelector('[data-testid="feedback-drawer-close-btn"]');
+    })()`);
+    assert.equal(focusPreservedOnPoll, true, 'Background poll must preserve keyboard focus inside Feedback drawer');
+
+    // 26d. Advance FB-001 properly with per-job Bearer token through egm_review -> verifying -> published -> verify EGM badge, commit, WCAG contrast, reload banner & publish toast
+    const fb1WorkerToken = e2eFeedbackStore.getWorkerToken('FB-001');
+    assert.ok(fb1WorkerToken, 'Dispatched FB-001 must have a per-job workerToken');
+    for (const patch of [
+      { status: 'egm_review', egmRounds: 1, message: 'Running fresh EGM review' },
+      { status: 'verifying', egmVerdict: 'PASS', egmSummary: 'Verified clean by egm-codebase-details' },
+      {
+        status: 'published',
+        egmVerdict: 'PASS',
+        egmRounds: 1,
+        egmSummary: 'Verified clean by egm-codebase-details',
+        commitSha: 'e2e7777',
+        summary: 'Increased sentence font size by 2px',
+      },
+    ]) {
+      const stRes = await fetch(`${baseUrl}/api/feedback/FB-001/status`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${fb1WorkerToken}`,
+        },
+        body: JSON.stringify(patch),
+      });
+      assert.equal(stRes.status, 200);
+    }
+    await browser.evaluate(`window.__KANJI_APP__.getFeedbackOverlay().refresh()`);
+    await sleep(60);
+
+    const publishedDrawerAudit = await browser.evaluate(`(() => {
+      function parseRgb(str) {
+        const m = str && str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        return m ? [+m[1], +m[2], +m[3]] : null;
+      }
+      function lum([r, g, b]) {
+        const f = (v) => {
+          const s = v / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      }
+      function ratio(fg, bg) {
+        const l1 = lum(fg), l2 = lum(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      const statusEl = document.querySelector('[data-testid="feedback-status-FB-001"]');
+      const statusText = statusEl?.textContent?.trim();
+      const cardText = document.querySelector('[data-testid="feedback-item-FB-001"]')?.textContent || '';
+      const hasReloadBanner = Boolean(document.querySelector('[data-testid="feedback-drawer-reload-banner"]'));
+      const statusSt = getComputedStyle(statusEl);
+      const statusContrast = ratio(parseRgb(statusSt.color), parseRgb(statusSt.backgroundColor));
+      const badgeEl = document.querySelector('[data-testid="feedback-badge"]');
+      const badgeSt = getComputedStyle(badgeEl);
+      const badgeContrast = ratio(parseRgb(badgeSt.color), parseRgb(badgeSt.backgroundColor));
+      const egmEl = document.querySelector('.fb-egm-pill.egm-pass');
+      const egmSt = getComputedStyle(egmEl);
+      const egmContrast = ratio(parseRgb(egmSt.color), parseRgb(egmSt.backgroundColor));
+      return { statusText, cardText, hasReloadBanner, statusContrast, badgeContrast, egmContrast };
+    })()`);
+    assert.equal(publishedDrawerAudit.statusText, 'Published');
+    assert.ok(publishedDrawerAudit.cardText.includes('EGM: PASS'));
+    assert.ok(publishedDrawerAudit.cardText.includes('commit e2e7777'));
+    assert.equal(publishedDrawerAudit.hasReloadBanner, true);
+    assert.ok(publishedDrawerAudit.statusContrast >= 4.5, `Published pill contrast must be >=4.5:1, got ${publishedDrawerAudit.statusContrast}`);
+    assert.ok(publishedDrawerAudit.badgeContrast >= 4.5, `New feedback badge contrast must be >=4.5:1, got ${publishedDrawerAudit.badgeContrast}`);
+    assert.ok(publishedDrawerAudit.egmContrast >= 4.5, `EGM PASS pill contrast must be >=4.5:1, got ${publishedDrawerAudit.egmContrast}`);
+
+    // 26e. Close drawer via Escape -> focus restores to feedback-trigger-btn, scroll unlocks, publish toast appears
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(60);
+
+    const postCloseAudit = await browser.evaluate(`(() => {
+      const trigger = document.querySelector('[data-testid="feedback-trigger-btn"]');
+      const toast = document.querySelector('[data-testid="feedback-publish-toast"]');
+      const appRoot = document.getElementById('app');
+      return {
+        drawerClosed: !document.querySelector('[data-testid="feedback-drawer"]'),
+        focusRestored: document.activeElement === trigger,
+        toastVisible: Boolean(toast),
+        toastRole: toast?.getAttribute('role'),
+        appUnlocked: !appRoot.inert && !appRoot.hasAttribute('aria-hidden') && !document.body.classList.contains('feedback-modal-open'),
+      };
+    })()`);
+    assert.equal(postCloseAudit.drawerClosed, true);
+    assert.equal(postCloseAudit.focusRestored, true);
+    assert.equal(postCloseAudit.toastVisible, true);
+    assert.equal(postCloseAudit.toastRole, 'status');
+    assert.equal(postCloseAudit.appUnlocked, true);
+
+    // 26f. Click-to-select element capture in Writing Mode preserves drawn canvas strokes untouched
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+    })()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    await browser.evaluate(`(() => {
+      const c = document.querySelector('canvas[data-canvas-index="0"]');
+      const r = c.getBoundingClientRect();
+      c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 30, clientY: r.top + 30, pointerId: 2, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 2, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 2, pointerType: 'pen', isPrimary: true }));
+      document.querySelector('[data-testid="feedback-trigger-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="feedback-selection-layer"]');
+    await browser.evaluate(`(() => {
+      const c = document.querySelector('canvas[data-canvas-index="0"]').getBoundingClientRect();
+      const layer = document.querySelector('[data-testid="feedback-selection-layer"]');
+      const cx = Math.round(c.left + c.width / 2);
+      const cy = Math.round(c.top + c.height / 2);
+      layer.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: cx, clientY: cy, pointerId: 3, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: cx, clientY: cy, button: 0, pointerId: 3, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx, clientY: cy, button: 0, pointerId: 3, pointerType: 'mouse' }));
+    })()`);
+    await browser.waitForSelector('[data-testid="feedback-composer-modal"]');
+    const writingStrokePreserved = await browser.evaluate(`(() => {
+      const pads = window.__KANJI_APP__.getPads();
+      return {
+        strokeCount: pads[0]?.getStrokeCount?.() || 0,
+        regionText: document.querySelector('[data-testid="feedback-region-summary"]')?.textContent || '',
+      };
+    })()`);
+    assert.equal(writingStrokePreserved.strokeCount, 1, 'Feedback click-selection must preserve drawn Writing canvas strokes');
+    assert.ok(writingStrokePreserved.regionText.length > 0);
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+
+    // 26g. Verify embed=1 excludes Feedback button and overlay completely
+    await browser.send('Page.navigate', { url: `${baseUrl}/?embed=1&design=pencil-workbench&grade=1&mode=reading` });
+    await browser.waitForSelector('[data-testid="embed-header"]');
+    const embedExclusion = await browser.evaluate(`({
+      hasFeedbackBtn: Boolean(document.querySelector('[data-testid="feedback-trigger-btn"]')),
+      overlayInstance: window.__KANJI_APP__.getFeedbackOverlay(),
+    })`);
+    assert.equal(embedExclusion.hasFeedbackBtn, false, 'embed=1 must not render feedback-trigger-btn');
+    assert.equal(embedExclusion.overlayInstance, null, 'embed=1 must not instantiate feedbackOverlay');
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
