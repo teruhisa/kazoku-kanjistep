@@ -144,6 +144,7 @@ function sanitizeAttempt(rawAttempt) {
     return {
       hintVisible: false,
       usedHint: false,
+      choiceHintVisible: false,
       gaveUp: false,
       skipped: false,
       status: 'pending',
@@ -160,6 +161,7 @@ function sanitizeAttempt(rawAttempt) {
   return {
     hintVisible: Boolean(rawAttempt.hintVisible),
     usedHint: Boolean(rawAttempt.usedHint),
+    choiceHintVisible: Boolean(rawAttempt.choiceHintVisible),
     gaveUp: Boolean(rawAttempt.gaveUp),
     skipped: Boolean(rawAttempt.skipped),
     status,

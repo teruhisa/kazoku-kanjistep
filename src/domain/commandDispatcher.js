@@ -8,6 +8,7 @@
 
 import { clampElementaryGrade, isValidElementaryGrade } from './curriculum.js';
 import {
+  activateChoiceHint,
   activateHint,
   advanceToNextItem,
   createInitialAppState,
@@ -57,6 +58,8 @@ export function applyCommand(state, command, payload = {}) {
     }
     case 'activate_hint':
       return activateHint(state);
+    case 'activate_choice_hint':
+      return activateChoiceHint(state);
     case 'submit_reading':
       return submitReadingAnswer(state, payload.answer ?? '');
     case 'submit_writing':

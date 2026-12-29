@@ -85,6 +85,7 @@ function createFreshItemAttempt() {
   return {
     hintVisible: false,
     usedHint: false,
+    choiceHintVisible: false,
     gaveUp: false,
     skipped: false,
     status: 'pending', // 'pending' | 'correct' | 'incorrect' | 'gave_up'
@@ -149,9 +150,38 @@ export function getCurrentSessionItem(state) {
   return getItemById(itemId);
 }
 
+function logFirstHintForAttempt(state, item, nowIso) {
+  const attempt = state.session.attempt;
+  const alreadyHinted = Boolean(attempt.usedHint || attempt.choiceHintVisible);
+  const alreadyResolved = attempt.status === 'correct' || attempt.status === 'gave_up';
+
+  if (alreadyHinted || alreadyResolved) {
+    return {
+      learningBank: state.learningBank,
+      hintedCount: state.session.hintedCount,
+      recordedInBank: attempt.recordedInBank,
+      didLogHint: false,
+    };
+  }
+
+  return {
+    learningBank: recordLearningEvent(state.learningBank, {
+      itemId: item.id,
+      mode: state.mode,
+      grade: item.grade,
+      outcome: 'hint_used',
+      nowIso,
+    }),
+    hintedCount: state.session.hintedCount + 1,
+    recordedInBank: true,
+    didLogHint: true,
+  };
+}
+
 /**
  * Activates English Hint Mode for the current item and logs `hint_used` to the Learning Bank
- * so the item is queued for later reinforcement learning.
+ * at most once per unresolved attempt so the item is queued for later reinforcement learning.
+ * If the item is already resolved (`correct` or `gave_up`), reveals the translation without penalty.
  */
 export function activateHint(state, nowIso = new Date().toISOString()) {
   const item = getCurrentSessionItem(state);
@@ -160,30 +190,50 @@ export function activateHint(state, nowIso = new Date().toISOString()) {
   const attempt = state.session.attempt;
   if (attempt.hintVisible) return state;
 
-  let nextBank = state.learningBank;
-  let hintedCount = state.session.hintedCount;
-  if (!attempt.usedHint) {
-    nextBank = recordLearningEvent(nextBank, {
-      itemId: item.id,
-      mode: state.mode,
-      grade: item.grade,
-      outcome: 'hint_used',
-      nowIso,
-    });
-    hintedCount += 1;
-  }
+  const alreadyResolved = attempt.status === 'correct' || attempt.status === 'gave_up';
+  const hintLog = logFirstHintForAttempt(state, item, nowIso);
 
   return {
     ...state,
-    learningBank: nextBank,
+    learningBank: hintLog.learningBank,
     session: {
       ...state.session,
-      hintedCount,
+      hintedCount: hintLog.hintedCount,
       attempt: {
         ...attempt,
         hintVisible: true,
-        usedHint: true,
-        recordedInBank: true,
+        usedHint: attempt.usedHint || !alreadyResolved,
+        recordedInBank: hintLog.recordedInBank,
+      },
+    },
+  };
+}
+
+/**
+ * Activates 4-Choice Hint Mode for Reading items and logs `hint_used` to the Learning Bank
+ * at most once per unresolved attempt. Remains independent from English Hint Mode (`activateHint`).
+ */
+export function activateChoiceHint(state, nowIso = new Date().toISOString()) {
+  const item = getCurrentSessionItem(state);
+  if (!item || state.mode !== 'reading') return state;
+
+  const attempt = state.session.attempt;
+  if (attempt.choiceHintVisible || attempt.status === 'correct' || attempt.status === 'gave_up') {
+    return state;
+  }
+
+  const hintLog = logFirstHintForAttempt(state, item, nowIso);
+
+  return {
+    ...state,
+    learningBank: hintLog.learningBank,
+    session: {
+      ...state.session,
+      hintedCount: hintLog.hintedCount,
+      attempt: {
+        ...attempt,
+        choiceHintVisible: true,
+        recordedInBank: hintLog.recordedInBank,
       },
     },
   };
@@ -199,12 +249,13 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
   const isCorrect = normalized === expected;
 
   const attempt = state.session.attempt;
+  const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
   let nextBank = state.learningBank;
   let nextMastered = state.masteredIds;
   let cleanCorrectCount = state.session.cleanCorrectCount;
 
   if (isCorrect) {
-    if (attempt.usedHint || attempt.status === 'incorrect') {
+    if (usedAnyHint || attempt.status === 'incorrect') {
       nextBank = recordLearningEvent(nextBank, {
         itemId: item.id,
         mode: 'reading',
@@ -235,13 +286,13 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
           ...attempt,
           status: 'correct',
           submittedReading: rawAnswer,
-          feedbackJa: attempt.usedHint
+          feedbackJa: usedAnyHint
             ? `せいかい！「${prompt.expectedReading}」（ヒントを使ったので復習バンクに記録しました）`
             : `はなまる！せいかい！「${prompt.expectedReading}」`,
-          feedbackEn: attempt.usedHint
+          feedbackEn: usedAnyHint
             ? `Correct! "${prompt.expectedReading}" (Saved to Learning Bank because Hint Mode was used.)`
             : `Great job! "${prompt.expectedReading}" — ${item.vocabMeaningEn}`,
-          recordedInBank: attempt.usedHint || attempt.recordedInBank,
+          recordedInBank: usedAnyHint || attempt.recordedInBank,
         },
       },
     };
@@ -265,8 +316,8 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
         status: 'incorrect',
         submittedReading: rawAnswer,
         recordedInBank: true,
-        feedbackJa: 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
-        feedbackEn: 'Not quite! Try again, use the English Hint, or tap Give Up to see the reading.',
+        feedbackJa: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
+        feedbackEn: 'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
       },
     },
   };

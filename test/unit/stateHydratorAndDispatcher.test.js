@@ -58,6 +58,7 @@ test('hydrateLearnerState sanitizes out-of-range grades, unknown items, invalid 
         status: 'bogus-status',
         hintVisible: true,
         usedHint: true,
+        choiceHintVisible: true,
         submittedReading: 'がっこう',
       },
     },
@@ -81,6 +82,7 @@ test('hydrateLearnerState sanitizes out-of-range grades, unknown items, invalid 
   assert.equal(hydrated.session.completedCount, 0);
   assert.equal(hydrated.session.attempt.status, 'pending');
   assert.equal(hydrated.session.attempt.hintVisible, true);
+  assert.equal(hydrated.session.attempt.choiceHintVisible, true);
 });
 
 test('applyCommand handles grade validation, mode switching, design switching, preferences, reset, and unknown commands', () => {
@@ -89,6 +91,12 @@ test('applyCommand handles grade validation, mode switching, design switching, p
   state = applyCommand(state, 'select_grade', { grade: 4 });
   assert.equal(state.grade, 4);
   assert.equal(state.mode, 'reading');
+
+  // QA-001: activate_choice_hint works in Reading Mode and keeps English hint independent
+  state = applyCommand(state, 'activate_choice_hint');
+  assert.equal(state.session.attempt.choiceHintVisible, true);
+  assert.equal(state.session.attempt.hintVisible, false);
+  assert.equal(Object.keys(state.learningBank).length, 1);
 
   assert.throws(
     () => applyCommand(state, 'select_grade', { grade: 7 }),
@@ -109,7 +117,7 @@ test('applyCommand handles grade validation, mode switching, design switching, p
   assert.equal(state.pencilOnly, true);
 
   state = applyCommand(state, 'activate_hint');
-  assert.equal(Object.keys(state.learningBank).length, 1);
+  assert.equal(Object.keys(state.learningBank).length, 2);
 
   state = applyCommand(state, 'reset_progress');
   assert.equal(Object.keys(state.learningBank).length, 0);

@@ -156,6 +156,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // Verify out-of-grade kanji have <ruby><rt> furigana (毎日, 元気, 行 are G2 in G1!) while target 学校 has NO furigana
+    // QA-001: Also verify Reading Mode is typing-first with NO upfront multiple-choice options!
     const readingAudit = await browser.evaluate(`(() => {
       const rubies = [...document.querySelectorAll('[data-testid="sentence-display"] ruby[data-out-of-grade="true"]')];
       const target = document.querySelector('[data-testid="reading-target"]');
@@ -165,21 +166,93 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         rubyTexts: rubies.map(r => r.textContent),
         targetText: target?.textContent?.trim(),
         targetHasRuby: Boolean(target?.querySelector('rt')),
+        hasUpfrontChoices: Boolean(document.querySelector('[data-testid="reading-choices"]')),
+        hasTypingInput: Boolean(document.querySelector('[data-testid="reading-text-input"]')),
+        hasEnglishHintBtn: Boolean(document.querySelector('[data-testid="hint-btn"]')),
+        hasChoiceHintBtn: Boolean(document.querySelector('[data-testid="choice-hint-btn"]')),
       };
     })()`);
     assert.equal(readingAudit.design, 'kokugo-notebook');
     assert.ok(readingAudit.rubyCount >= 3, `Expected >= 3 out-of-grade rubies in G1 sentence, got ${readingAudit.rubyCount}`);
     assert.equal(readingAudit.targetText, '学校');
     assert.equal(readingAudit.targetHasRuby, false);
+    assert.equal(readingAudit.hasUpfrontChoices, false, 'QA-001: Initial Reading card must NOT show multiple-choice options up front');
+    assert.equal(readingAudit.hasTypingInput, true);
+    assert.equal(readingAudit.hasEnglishHintBtn, true);
+    assert.equal(readingAudit.hasChoiceHintBtn, true);
 
-    // 2. Activate English Hint Mode in Reading -> check translation appears & Learning Bank increments to 1
-    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    // 2. Type partial reading draft, then activate English Hint -> draft preserved, Learning Bank = 1, choices STILL hidden
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'がっ';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="hint-btn"]').click();
+    })()`);
     await browser.waitForSelector('[data-testid="english-hint-panel"]');
     const hintText = await browser.evaluate(`document.querySelector('[data-testid="english-hint-sentence"]').textContent`);
     assert.match(hintText, /go to school/i);
     const bankCount1 = await browser.evaluate(`document.querySelector('[data-testid="learning-bank-count"]').textContent.trim()`);
     assert.equal(bankCount1, '1');
+    const draftAfterEnglishHint = await browser.evaluate(`document.querySelector('[data-testid="reading-text-input"]').value`);
+    assert.equal(draftAfterEnglishHint, 'がっ', 'QA-001: English Hint click must preserve in-progress reading draft');
+    const choicesAfterEnglishHint = await browser.evaluate(`Boolean(document.querySelector('[data-testid="reading-choices"]'))`);
+    assert.equal(choicesAfterEnglishHint, false, 'QA-001: English Hint must stay independent from 4-Choice Hint');
+
+    // 2b. QA-001: Activate 4-Choice Hint -> draft still preserved, reveals 4 options, no duplicate bank note, single hintCount
+    await browser.evaluate(`document.querySelector('[data-testid="choice-hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-choices"]');
+    const choiceHintAudit = await browser.evaluate(`(() => {
+      const choiceBtns = [...document.querySelectorAll('[data-testid="reading-choices"] button')];
+      const choicePanel = document.querySelector('[data-testid="choice-hint-panel"]');
+      const state = window.__KANJI_APP__.getState();
+      return {
+        choiceCount: choiceBtns.length,
+        choiceHintBtnDisabled: document.querySelector('[data-testid="choice-hint-btn"]').disabled,
+        draftValue: document.querySelector('[data-testid="reading-text-input"]').value,
+        hasDuplicateBankNoteInChoicePanel: Boolean(choicePanel?.querySelector('.choice-hint-bank-note')),
+        bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+        entryHintCount: state.learningBank.entries[0]?.hintCount,
+      };
+    })()`);
+    assert.equal(choiceHintAudit.choiceCount, 4);
+    assert.equal(choiceHintAudit.choiceHintBtnDisabled, true);
+    assert.equal(choiceHintAudit.draftValue, 'がっ', 'QA-001: 4-Choice Hint click must preserve in-progress reading draft');
+    assert.equal(choiceHintAudit.hasDuplicateBankNoteInChoicePanel, false, 'Should not repeat Saved to Learning Bank note when English Hint panel is already shown');
+    assert.equal(choiceHintAudit.bankCount, '1');
+    assert.equal(choiceHintAudit.entryHintCount, 1, 'Using both hints on one card must not double-count hintCount');
     await browser.saveShot('01-reading-notebook-hint.png');
+
+    await browser.evaluate(`document.querySelector('[data-testid="reading-choice-がっこう"]').click()`);
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+    const afterChoiceAnswer = await browser.evaluate(`(() => ({
+      feedbackEn: document.querySelector('[data-testid="attempt-feedback"]')?.textContent || '',
+      bankCount: document.querySelector('[data-testid="learning-bank-count"]')?.textContent?.trim() || '',
+    }))()`);
+    assert.match(afterChoiceAnswer.feedbackEn, /Learning Bank/i);
+    assert.equal(afterChoiceAnswer.bankCount, '1');
+
+    // 2c. QA-001: Advance to next Reading card (先生) -> choices hidden & draft cleared; typing cleanly masters without adding to Learning Bank
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await sleep(150);
+    const cleanTypingAudit = await browser.evaluate(`(() => {
+      const hasChoicesBefore = Boolean(document.querySelector('[data-testid="reading-choices"]'));
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      const initialDraftOnNextCard = input.value;
+      input.value = 'せんせい';
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+      return {
+        hasChoicesBefore,
+        initialDraftOnNextCard,
+        hasChoicesAfter: Boolean(document.querySelector('[data-testid="reading-choices"]')),
+        status: window.__KANJI_APP__.getState().card.attempt.status,
+        bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+      };
+    })()`);
+    assert.equal(cleanTypingAudit.hasChoicesBefore, false);
+    assert.equal(cleanTypingAudit.initialDraftOnNextCard, '');
+    assert.equal(cleanTypingAudit.hasChoicesAfter, false);
+    assert.equal(cleanTypingAudit.status, 'correct');
+    assert.equal(cleanTypingAudit.bankCount, '1', 'Clean typed reading answer must not add item to Learning Bank');
 
     // 3. Switch to Design B (Pencil Workbench) & Writing Mode -> test 4x4 dotted canvases + synthetic Apple Pencil stroke drawing
     await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);

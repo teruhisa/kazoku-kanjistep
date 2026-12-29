@@ -90,7 +90,9 @@ export function buildSduiPayload(state) {
         ? {
             targetSurface: readingPrompt.targetSurface,
             expectedReading: readingPrompt.expectedReading,
-            choices: buildReadingChoices(item),
+            choiceHintVisible: Boolean(attempt.choiceHintVisible),
+            choiceHintButtonLabel: attempt.choiceHintVisible ? '4-Choice Hint Shown' : 'Hint (4 Choices)',
+            choices: attempt.choiceHintVisible ? buildReadingChoices(item) : [],
             submittedReading: attempt.submittedReading,
           }
         : null,
@@ -118,6 +120,7 @@ export function buildSduiPayload(state) {
         status: attempt.status,
         gaveUp: attempt.gaveUp,
         usedHint: attempt.usedHint,
+        choiceHintVisible: Boolean(attempt.choiceHintVisible),
         recordedInBank: attempt.recordedInBank,
         feedbackJa: attempt.feedbackJa,
         feedbackEn: attempt.feedbackEn,

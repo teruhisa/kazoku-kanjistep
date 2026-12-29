@@ -45,6 +45,8 @@ let activePads = []; // KanjiCanvasPad[]
 let activeAnimators = []; // KanjiStrokeAnimator[]
 let padSessionKey = null; // `${mode}:${itemId}` to preserve strokes on Hint/feedback!
 let cachedBoxStrokes = []; // preserved raw stroke arrays across in-item re-renders
+let readingDraftKey = null; // `${mode}:${itemId}` to preserve typed reading on Hint/re-render
+let cachedReadingDraft = '';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -139,6 +141,18 @@ function teardownInteractiveWidgets() {
 function snapshotCurrentPadStrokes() {
   if (activePads.length === 0) return;
   cachedBoxStrokes = activePads.map((pad) => pad.strokes.map((s) => s.map((pt) => ({ ...pt }))));
+}
+
+function snapshotReadingDraft() {
+  const input = rootEl.querySelector('[data-testid="reading-text-input"]');
+  if (input && !input.disabled) {
+    cachedReadingDraft = input.value;
+  }
+}
+
+function clearReadingDraft() {
+  readingDraftKey = null;
+  cachedReadingDraft = '';
 }
 
 function renderTopbar(payload, designSlug) {
@@ -334,14 +348,16 @@ function renderReadingStage(payload) {
   const ex = card.readingExercise;
   const attempt = card.attempt;
   const locked = attempt.canAdvance;
+  const showChoices = Boolean(ex.choiceHintVisible) && Array.isArray(ex.choices) && ex.choices.length > 0;
 
-  const choicesHtml = ex.choices
-    .map((choice) => {
-      let cls = 'choice-btn';
-      if (attempt.status === 'correct' && choice === ex.expectedReading) cls += ' correct';
-      else if (attempt.status === 'gave_up' && choice === ex.expectedReading) cls += ' correct';
-      else if (attempt.status === 'incorrect' && choice === ex.submittedReading) cls += ' wrong';
-      return `
+  const choicesHtml = showChoices
+    ? ex.choices
+        .map((choice) => {
+          let cls = 'choice-btn';
+          if (attempt.status === 'correct' && choice === ex.expectedReading) cls += ' correct';
+          else if (attempt.status === 'gave_up' && choice === ex.expectedReading) cls += ' correct';
+          else if (attempt.status === 'incorrect' && choice === ex.submittedReading) cls += ' wrong';
+          return `
         <button type="button"
           class="${cls}"
           data-action="choose-reading"
@@ -350,8 +366,11 @@ function renderReadingStage(payload) {
           ${locked ? 'disabled' : ''}>
           ${escapeHtml(choice)}
         </button>`;
-    })
-    .join('');
+        })
+        .join('')
+    : '';
+
+  const inputValue = locked ? ex.submittedReading || '' : cachedReadingDraft;
 
   return `
     <main class="practice-stage reading-layout">
@@ -371,27 +390,47 @@ function renderReadingStage(payload) {
         ${renderHintPanel(card)}
         ${renderFeedbackBanner(attempt)}
 
-        <div class="reading-choices" data-testid="reading-choices">
-          ${choicesHtml}
-        </div>
-
-        <form class="reading-input-row" data-action="reading-form">
-          <input type="text"
-            class="reading-input"
-            name="reading"
-            placeholder="Or type the reading in hiragana (ひらがな)…"
-            autocomplete="off"
-            data-testid="reading-text-input"
-            ${locked ? 'disabled' : ''} />
-          <button type="submit" class="btn btn-primary" data-testid="reading-submit-btn" ${locked ? 'disabled' : ''}>
-            Check
-          </button>
+        <form class="reading-input-block" data-action="reading-form">
+          <label class="reading-input-label" for="reading-text-input">
+            Type the reading in hiragana (ひらがな)
+          </label>
+          <div class="reading-input-row">
+            <input type="text"
+              id="reading-text-input"
+              class="reading-input"
+              name="reading"
+              value="${escapeHtml(inputValue)}"
+              placeholder="ひらがなで入力…"
+              autocomplete="off"
+              data-testid="reading-text-input"
+              ${locked ? 'disabled' : ''} />
+            <button type="submit" class="btn btn-primary" data-testid="reading-submit-btn" ${locked ? 'disabled' : ''}>
+              Check
+            </button>
+          </div>
         </form>
+
+        ${
+          showChoices
+            ? `<div class="choice-hint-section" data-testid="choice-hint-panel">
+                 <div class="choice-hint-header">
+                   <span>🎯 4-Choice Hint Mode</span>
+                   ${card.hint.visible ? '' : '<span class="choice-hint-bank-note">★ Saved to Learning Bank</span>'}
+                 </div>
+                 <div class="reading-choices" data-testid="reading-choices">
+                   ${choicesHtml}
+                 </div>
+               </div>`
+            : ''
+        }
 
         <div class="action-bar">
           <div class="action-group">
             <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" ${card.hint.visible ? 'disabled' : ''}>
               💡 ${escapeHtml(card.hint.buttonLabel)}
+            </button>
+            <button type="button" class="btn btn-hint" data-action="activate-choice-hint" data-testid="choice-hint-btn" ${ex.choiceHintVisible || locked ? 'disabled' : ''}>
+              🎯 ${escapeHtml(ex.choiceHintButtonLabel)}
             </button>
             <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
               🏳️ Give Up (Show Reading)
@@ -560,7 +599,7 @@ function renderSessionComplete(payload) {
       </p>
       <div class="complete-stats">
         <div class="stat-pill"><strong>${sp.cleanCorrectCount}</strong><span>Clean Recalls</span></div>
-        <div class="stat-pill"><strong>${sp.hintedCount}</strong><span>English Hints Used</span></div>
+        <div class="stat-pill"><strong>${sp.hintedCount}</strong><span>Hints Used</span></div>
         <div class="stat-pill"><strong>${sp.giveUpCount}</strong><span>Give-Ups</span></div>
         <div class="stat-pill"><strong>${sp.skipCount}</strong><span>Skipped</span></div>
       </div>
@@ -586,7 +625,7 @@ function renderLearningBankDrawer(payload) {
 
   const itemsHtml =
     entries.length === 0
-      ? `<p style="color:var(--ink-muted);margin:6px 0;">Your Learning Bank is currently clear! Items where you use <strong>English Hint</strong>, <strong>Give Up</strong>, or <strong>Skip</strong> will appear here for reinforcement learning.</p>`
+      ? `<p style="color:var(--ink-muted);margin:6px 0;">Your Learning Bank is currently clear! Items where you use <strong>English Hint</strong>, <strong>4-Choice Hint</strong>, <strong>Give Up</strong>, or <strong>Skip</strong> will appear here for reinforcement learning.</p>`
       : `<div class="bank-list">
           ${entries
             .map((e) => {
@@ -715,6 +754,7 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       cachedBoxStrokes = [];
       padSessionKey = null;
+      clearReadingDraft();
       dispatchCommand('select_grade', { grade: Number(btn.dataset.grade) });
     });
   });
@@ -723,6 +763,7 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       cachedBoxStrokes = [];
       padSessionKey = null;
+      clearReadingDraft();
       dispatchCommand('set_mode', { mode: btn.dataset.mode });
     });
   });
@@ -730,6 +771,7 @@ function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="switch-design"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
       dispatchCommand('set_design_candidate', { designCandidate: btn.dataset.designSlug });
     });
   });
@@ -737,6 +779,7 @@ function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="toggle-bank"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
       bankDrawerOpen = !bankDrawerOpen;
       render(currentPayload);
       if (bankDrawerOpen) {
@@ -750,6 +793,7 @@ function wireEvents(payload) {
       bankDrawerOpen = false;
       cachedBoxStrokes = [];
       padSessionKey = null;
+      clearReadingDraft();
       dispatchCommand('start_reinforcement', { mode: btn.dataset.mode || payload.preferences.mode });
     });
   });
@@ -758,6 +802,7 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       cachedBoxStrokes = [];
       padSessionKey = null;
+      clearReadingDraft();
       dispatchCommand('start_session', { source: 'curriculum' });
     });
   });
@@ -765,13 +810,22 @@ function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="activate-hint"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
       dispatchCommand('activate_hint');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="activate-choice-hint"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      snapshotReadingDraft();
+      dispatchCommand('activate_choice_hint');
     });
   });
 
   rootEl.querySelectorAll('[data-action="give-up"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       snapshotCurrentPadStrokes();
+      clearReadingDraft();
       dispatchCommand('give_up');
     });
   });
@@ -780,6 +834,7 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       cachedBoxStrokes = [];
       padSessionKey = null;
+      clearReadingDraft();
       dispatchCommand('skip_item');
     });
   });
@@ -788,15 +843,24 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       cachedBoxStrokes = [];
       padSessionKey = null;
+      clearReadingDraft();
       dispatchCommand('next_item');
     });
   });
 
   rootEl.querySelectorAll('[data-action="choose-reading"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      snapshotReadingDraft();
       dispatchCommand('submit_reading', { answer: btn.dataset.reading });
     });
   });
+
+  const readingInput = rootEl.querySelector('[data-testid="reading-text-input"]');
+  if (readingInput) {
+    readingInput.addEventListener('input', () => {
+      cachedReadingDraft = readingInput.value;
+    });
+  }
 
   const readingForm = rootEl.querySelector('[data-action="reading-form"]');
   if (readingForm) {
@@ -804,6 +868,7 @@ function wireEvents(payload) {
       e.preventDefault();
       const input = readingForm.querySelector('input[name="reading"]');
       if (input && input.value.trim()) {
+        cachedReadingDraft = input.value.trim();
         dispatchCommand('submit_reading', { answer: input.value.trim() });
       }
     });
@@ -879,6 +944,19 @@ function render(payload) {
     traceOverlayOn = false;
   }
 
+  const isReadingCard = Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'reading';
+  if (!isReadingCard) {
+    clearReadingDraft();
+  } else {
+    const nextReadingKey = `${payload.card.mode}:${payload.card.itemId}`;
+    if (readingDraftKey !== nextReadingKey) {
+      readingDraftKey = nextReadingKey;
+      cachedReadingDraft = '';
+    } else if (payload.card.attempt.canAdvance) {
+      cachedReadingDraft = '';
+    }
+  }
+
   const designSlug = getEffectiveDesignSlug(payload);
   document.body.dataset.design = designSlug;
   document.body.dataset.hand = payload.preferences.handPreference || 'right';
@@ -924,6 +1002,7 @@ initStateStore()
     if (!ISOLATED_MODE) {
       stateStore.subscribeCrossTab((nextState) => {
         snapshotCurrentPadStrokes();
+        snapshotReadingDraft();
         render(buildSduiPayload(nextState));
       });
     }

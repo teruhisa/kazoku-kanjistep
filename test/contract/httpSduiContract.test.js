@@ -67,6 +67,9 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     assert.equal(initial.preferences.grade, 1);
     assert.equal(initial.preferences.mode, 'reading');
     assert.ok(initial.card.sentence.stats.outOfGradeCount >= 1);
+    assert.equal(initial.card.readingExercise.choiceHintVisible, false);
+    assert.equal(initial.card.readingExercise.choiceHintButtonLabel, 'Hint (4 Choices)');
+    assert.deepEqual(initial.card.readingExercise.choices, []);
     assert.ok(initial.clientState && initial.clientState.session);
 
     let clientState = initial.clientState;
@@ -79,7 +82,23 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     });
     assert.equal(badGradeRes.status, 400);
 
-    // 5. Hint Mode in Reading adds to Learning Bank (stateless, threaded via clientState)
+    // 5a. 4-Choice Hint Mode in Reading reveals 4 choices & adds to Learning Bank independently of English Hint
+    const choiceHinted = await (
+      await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: clientState, command: 'activate_choice_hint' }),
+      })
+    ).json();
+    clientState = choiceHinted.clientState;
+    assert.equal(choiceHinted.card.readingExercise.choiceHintVisible, true);
+    assert.equal(choiceHinted.card.readingExercise.choiceHintButtonLabel, '4-Choice Hint Shown');
+    assert.equal(choiceHinted.card.readingExercise.choices.length, 4);
+    assert.equal(choiceHinted.card.hint.visible, false);
+    assert.equal(choiceHinted.learningBank.allGrades.readingCount, 1);
+    assert.equal(choiceHinted.learningBank.entries[0].hintCount, 1);
+
+    // 5b. English Hint Mode in Reading works independently alongside 4-Choice Hint without double-counting hintCount
     const hinted = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -90,7 +109,9 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     clientState = hinted.clientState;
     assert.equal(hinted.card.hint.visible, true);
     assert.ok(hinted.card.hint.sentenceEn.length > 5);
+    assert.equal(hinted.card.readingExercise.choiceHintVisible, true);
     assert.equal(hinted.learningBank.allGrades.readingCount, 1);
+    assert.equal(hinted.learningBank.entries[0].hintCount, 1);
 
     // Verify server itself remains strictly stateless (fresh GET /api/state has 0 bank entries)
     const freshCheck = await (await fetch(`${srv.baseUrl}/api/state`)).json();

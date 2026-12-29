@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getStrokeDataForChar } from '../../src/domain/curriculum.js';
+import { getReadingPromptForItem, getStrokeDataForChar } from '../../src/domain/curriculum.js';
 import {
   createEmptyLearningBank,
   getActiveBankEntries,
@@ -8,6 +8,7 @@ import {
   recordLearningEvent,
 } from '../../src/domain/reinforcementEngine.js';
 import {
+  activateChoiceHint,
   activateHint,
   advanceToNextItem,
   createInitialAppState,
@@ -135,4 +136,78 @@ test('sessionEngine runs full Reading & Writing flows with Hint, Give Up stroke 
   state = submitWritingAttempt(state, { boxStrokes: [strokesBox0, strokesBox1] });
   assert.equal(state.session.attempt.status, 'correct');
   assert.equal(state.masteredIds[`writing:${w2.id}`], true);
+});
+
+test('QA-001: Reading mode is typing-first with independent 4-Choice Hint that records to Learning Bank', () => {
+  // 1. Clean typed answer without hints masters item and does not add to Learning Bank
+  let state = createInitialAppState({ grade: 1, mode: 'reading' });
+  assert.equal(state.session.attempt.choiceHintVisible, false);
+  assert.equal(state.session.attempt.hintVisible, false);
+  assert.equal(state.session.attempt.usedHint, false);
+
+  state = submitReadingAnswer(state, 'がっこう');
+  assert.equal(state.session.attempt.status, 'correct');
+  assert.equal(state.masteredIds['reading:g1-01'], true);
+  assert.equal(state.session.cleanCorrectCount, 1);
+  assert.equal(getActiveBankEntries(state.learningBank).length, 0);
+
+  // Post-resolution: activating English Hint reveals translation without penalty; 4-Choice Hint stays a no-op
+  state = activateHint(state);
+  assert.equal(state.session.attempt.hintVisible, true);
+  assert.equal(state.session.attempt.usedHint, false);
+  assert.equal(state.session.attempt.recordedInBank, false);
+  assert.equal(state.session.hintedCount, 0);
+  assert.equal(getActiveBankEntries(state.learningBank).length, 0);
+  assert.equal(activateChoiceHint(state), state);
+
+  // 2. Next item: activating 4-Choice Hint reveals choices & logs to Learning Bank, without revealing English Hint
+  state = advanceToNextItem(state);
+  assert.equal(getCurrentSessionItem(state).id, 'g1-02');
+  assert.equal(state.session.attempt.choiceHintVisible, false);
+
+  state = activateChoiceHint(state);
+  assert.equal(state.session.attempt.choiceHintVisible, true);
+  assert.equal(state.session.attempt.recordedInBank, true);
+  assert.equal(state.session.attempt.hintVisible, false);
+  assert.equal(state.session.attempt.usedHint, false);
+  assert.equal(state.session.hintedCount, 1);
+  assert.equal(state.learningBank['reading:g1-02'].hintCount, 1);
+  assert.equal(state.learningBank['reading:g1-02'].status, 'active');
+
+  // Re-activating 4-Choice Hint is idempotent
+  const afterRepeat = activateChoiceHint(state);
+  assert.equal(afterRepeat, state);
+
+  // Activating English Hint on the same item does NOT double-count bank hintCount or session hintedCount
+  state = activateHint(state);
+  assert.equal(state.session.attempt.hintVisible, true);
+  assert.equal(state.session.attempt.choiceHintVisible, true);
+  assert.equal(state.session.hintedCount, 1);
+  assert.equal(state.learningBank['reading:g1-02'].hintCount, 1);
+
+  // 3. Answering correctly after 4-Choice Hint keeps item active in Learning Bank and does not master it
+  state = submitReadingAnswer(state, 'せんせい');
+  assert.equal(state.session.attempt.status, 'correct');
+  assert.equal(state.masteredIds['reading:g1-02'], undefined);
+  assert.equal(state.session.cleanCorrectCount, 1);
+  assert.equal(state.learningBank['reading:g1-02'].status, 'active');
+  assert.equal(state.learningBank['reading:g1-02'].correctCount, 1);
+  assert.equal(state.learningBank['reading:g1-02'].cleanStreak, 0);
+  assert.equal(state.learningBank['reading:g1-02'].lastReason, 'hint_used');
+  assert.match(state.session.attempt.feedbackEn, /Learning Bank/i);
+
+  // 4. 4-Choice Hint alone (without English Hint) also keeps item active on correct answer
+  state = advanceToNextItem(state);
+  const item3 = getCurrentSessionItem(state);
+  assert.equal(item3.id, 'g1-03');
+  state = activateChoiceHint(state);
+  state = submitReadingAnswer(state, getReadingPromptForItem(item3).expectedReading);
+  assert.equal(state.session.attempt.status, 'correct');
+  assert.equal(state.masteredIds['reading:g1-03'], undefined);
+  assert.equal(state.learningBank['reading:g1-03'].status, 'active');
+  assert.match(state.session.attempt.feedbackEn, /Learning Bank/i);
+
+  // 5. activateChoiceHint is a safe no-op in Writing Mode
+  const writingState = startSession(state, { source: 'curriculum', grade: 1, mode: 'writing' });
+  assert.equal(activateChoiceHint(writingState), writingState);
 });
