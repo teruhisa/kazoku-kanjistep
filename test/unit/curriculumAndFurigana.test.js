@@ -342,12 +342,13 @@ test('QA-016: Curriculum items enforce Japanese linguistic and kokugo pedagogy a
   assert.ok(g612.writingSentence.includes('いっく'));
   assert.equal(g612.writingSentence.includes('一首'), false);
 
-  // 3. g1-04 (山川): accepts both やまかわ and さんせん; さんせん is NOT a distractor
+  // 3. g1-04 (山川): accepts やまかわ, さんせん, and やまがわ; neither さんせん nor やまがわ is a distractor
   const g104 = byId.get('g1-04');
   const g104Prompt = getReadingPromptForItem(g104);
   assert.equal(g104Prompt.expectedReading, 'やまかわ');
-  assert.deepEqual(g104Prompt.acceptedReadings, ['やまかわ', 'さんせん']);
+  assert.deepEqual(g104Prompt.acceptedReadings, ['やまかわ', 'さんせん', 'やまがわ']);
   assert.equal(g104Prompt.distractors.includes('さんせん'), false);
+  assert.equal(g104Prompt.distractors.includes('やまがわ'), false);
 
   // 4. g1-05 (青空): intransitive うかぶ takes particle に, not を
   const g105 = byId.get('g1-05');
@@ -380,6 +381,31 @@ test('QA-036: g2-09 (海風) accepts both うみかぜ and かいふう and excl
   assert.equal(payload.card.readingExercise.choices.length, 4);
   assert.equal(payload.card.readingExercise.choices.includes('うみかぜ'), true);
   assert.equal(payload.card.readingExercise.choices.includes('かいふう'), false);
+});
+
+test('QA-042: g1-04 (山川) accepts やまかわ, さんせん, and やまがわ while excluding やまがわ from 4-choice distractors', () => {
+  const g104 = CURRICULUM_ITEMS.find((item) => item.id === 'g1-04');
+  assert.ok(g104);
+  assert.equal(g104.vocab, '山川');
+
+  const prompt = getReadingPromptForItem(g104);
+  assert.equal(prompt.expectedReading, 'やまかわ');
+  assert.deepEqual(prompt.acceptedReadings, ['やまかわ', 'さんせん', 'やまがわ']);
+  assert.deepEqual(prompt.distractors, ['やません', 'かわやま', 'さんかわ']);
+  assert.equal(prompt.distractors.includes('やまがわ'), false);
+  assert.equal(prompt.distractors.includes('さんせん'), false);
+
+  let state = createInitialAppState({ grade: 1, mode: 'reading' });
+  while (state.session.queueItemIds[state.session.currentIndex] !== 'g1-04') {
+    state = advanceToNextItem(state);
+  }
+  const payload = buildSduiPayload(activateChoiceHint(state));
+  assert.equal(payload.card.itemId, 'g1-04');
+  assert.equal(payload.card.readingExercise.choices.length, 4);
+  assert.equal(payload.card.readingExercise.choices.includes('やまかわ'), true);
+  assert.equal(payload.card.readingExercise.choices.includes('やまがわ'), false);
+  assert.equal(payload.card.readingExercise.choices.includes('さんせん'), false);
+  assert.equal(payload.card.readingExercise.choices.includes('やません'), true);
 });
 
 test('QA-037: g4-06 (沖縄) accurately describes 三線 as a traditional instrument (楽器) with valid Grade 4 furigana and zero target leaks', () => {

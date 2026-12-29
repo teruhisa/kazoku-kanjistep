@@ -692,6 +692,59 @@ test('QA-036: g2-09 (海風) accepts うみかぜ/umikaze and かいふう/kaifu
   assert.equal(wrongRes.session.attempt.status, 'incorrect');
 });
 
+test('QA-042: g1-04 (山川) accepts やまかわ, さんせん, and やまがわ/yamagawa/ヤマガワ, rejects やません, and excludes やまがわ from 4-choice distractors', () => {
+  let baseState = createInitialAppState({ grade: 1, mode: 'reading' });
+  while (getCurrentSessionItem(baseState)?.id !== 'g1-04') {
+    baseState = advanceToNextItem(baseState);
+  }
+  const g104 = getCurrentSessionItem(baseState);
+  assert.equal(g104.vocab, '山川');
+
+  // 4-Choice Hint must include やまかわ and やません, and MUST NOT include やまがわ or さんせん
+  const choiceHinted = activateChoiceHint(baseState);
+  const payload = buildSduiPayload(choiceHinted);
+  const choices = payload.card.readingExercise.choices;
+  assert.equal(choices.length, 4);
+  assert.equal(choices.includes('やまかわ'), true);
+  assert.equal(choices.includes('やまがわ'), false);
+  assert.equal(choices.includes('さんせん'), false);
+  assert.equal(choices.includes('やません'), true);
+
+  // Primary reading やまかわ and alternate さんせん remain accepted cleanly
+  const primaryRes = submitReadingAnswer(baseState, 'やまかわ');
+  assert.equal(primaryRes.session.attempt.status, 'correct');
+  assert.equal(primaryRes.session.cleanCorrectCount, 1);
+  assert.equal(getActiveBankEntries(primaryRes.learningBank).length, 0);
+
+  const sansenRes = submitReadingAnswer(baseState, 'さんせん');
+  assert.equal(sansenRes.session.attempt.status, 'correct');
+  assert.equal(sansenRes.session.cleanCorrectCount, 1);
+  assert.equal(getActiveBankEntries(sansenRes.learningBank).length, 0);
+
+  // Valid dictionary reading やまがわ (hiragana, romaji, katakana) is accepted cleanly without Learning Bank penalty
+  const yamagawaHiraganaRes = submitReadingAnswer(baseState, 'やまがわ');
+  assert.equal(yamagawaHiraganaRes.session.attempt.status, 'correct');
+  assert.equal(yamagawaHiraganaRes.session.cleanCorrectCount, 1);
+  assert.equal(getActiveBankEntries(yamagawaHiraganaRes.learningBank).length, 0);
+  assert.match(yamagawaHiraganaRes.session.attempt.feedbackJa, /やまがわ/);
+  assert.match(yamagawaHiraganaRes.session.attempt.feedbackJa, /やまかわ/);
+
+  const yamagawaRomajiRes = submitReadingAnswer(baseState, 'yamagawa');
+  assert.equal(yamagawaRomajiRes.session.attempt.status, 'correct');
+  assert.equal(yamagawaRomajiRes.session.cleanCorrectCount, 1);
+  assert.equal(getActiveBankEntries(yamagawaRomajiRes.learningBank).length, 0);
+
+  const yamagawaKatakanaRes = submitReadingAnswer(baseState, 'ヤマガワ');
+  assert.equal(yamagawaKatakanaRes.session.attempt.status, 'correct');
+  assert.equal(yamagawaKatakanaRes.session.cleanCorrectCount, 1);
+  assert.equal(getActiveBankEntries(yamagawaKatakanaRes.learningBank).length, 0);
+
+  // Unambiguously invalid distractor reading やません is rejected
+  const wrongRes = submitReadingAnswer(baseState, 'やません');
+  assert.equal(wrongRes.session.attempt.status, 'incorrect');
+  assert.equal(wrongRes.learningBank['reading:g1-04'].wrongCount, 1);
+});
+
 test('QA-019: blank/partial writing guard avoids Learning Bank penalty, retry-then-correct logs correct_after_retry, and selfApproved cannot bypass pending evaluation', () => {
   const sampleLine = [[{ x: 20, y: 20 }, { x: 80, y: 80 }]];
   const gakuStrokes = getStrokeDataForChar('学').strokes.map((s) => parseSvgPathToPoints(s.d));
