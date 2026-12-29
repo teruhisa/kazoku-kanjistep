@@ -393,3 +393,152 @@ test('QA-041: KanjiStrokeAnimator speed toggle button exposes accurate aria-pres
     animator.destroy();
   });
 });
+
+test('QA-048: KanjiStrokeAnimator disables Prev at step 0, enables both at middle steps, and disables Next at final step N', () => {
+  withMockDocument(() => {
+    const container = createMockElement('div');
+    const animator = new KanjiStrokeAnimator(container, SAMPLE_STROKE_DATA, { autoPlay: false });
+    const prevBtn = animator.cardEl.querySelector('[data-action="prev"]');
+    const nextBtn = animator.cardEl.querySelector('[data-action="next"]');
+
+    // Step 0 (start boundary)
+    assert.equal(animator.currentStep, 0);
+    assert.equal(prevBtn.disabled, true);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    // Step 1 (middle step via manual next click)
+    nextBtn.click();
+    assert.equal(animator.currentStep, 1);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    // Step 2 (middle step via manual next click)
+    nextBtn.click();
+    assert.equal(animator.currentStep, 2);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    // Step 3 (final step N = 3)
+    nextBtn.click();
+    assert.equal(animator.currentStep, 3);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(nextBtn.disabled, true);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'true');
+
+    // Stepping back from N to N - 1 re-enables Next
+    prevBtn.click();
+    assert.equal(animator.currentStep, 2);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    // resetToStart() returns to step 0 and re-disables Prev
+    animator.resetToStart();
+    assert.equal(animator.currentStep, 0);
+    assert.equal(prevBtn.disabled, true);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    animator.destroy();
+  });
+});
+
+test('QA-048: KanjiStrokeAnimator disables both Prev and Next when strokes array is empty', () => {
+  withMockDocument(() => {
+    const emptyData = { char: '？', strokes: [] };
+    const container = createMockElement('div');
+    const animator = new KanjiStrokeAnimator(container, emptyData, { autoPlay: false });
+    const prevBtn = animator.cardEl.querySelector('[data-action="prev"]');
+    const nextBtn = animator.cardEl.querySelector('[data-action="next"]');
+
+    assert.equal(animator.currentStep, 0);
+    assert.equal(prevBtn.disabled, true);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(nextBtn.disabled, true);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'true');
+
+    let completed = false;
+    animator.play({
+      onComplete: () => {
+        completed = true;
+      },
+    });
+    assert.equal(completed, true);
+    assert.equal(prevBtn.disabled, true);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(nextBtn.disabled, true);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'true');
+
+    animator.destroy();
+  });
+});
+
+test('QA-048: KanjiStrokeAnimator.play() dynamically updates Prev/Next disabled states from 0 through N and on Replay', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  withMockDocument(() => {
+    const container = createMockElement('div');
+    const animator = new KanjiStrokeAnimator(container, SAMPLE_STROKE_DATA, { autoPlay: false });
+    const prevBtn = animator.cardEl.querySelector('[data-action="prev"]');
+    const nextBtn = animator.cardEl.querySelector('[data-action="next"]');
+    const replayBtn = animator.cardEl.querySelector('[data-action="replay"]');
+
+    animator.play();
+
+    // Immediately after play() starts at step 0: Prev disabled, Next enabled
+    assert.equal(animator.currentStep, 0);
+    assert.equal(prevBtn.disabled, true);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    // Step 1 (80ms): both enabled
+    t.mock.timers.tick(80);
+    assert.equal(animator.currentStep, 1);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    // Step 2 (+620ms): both enabled
+    t.mock.timers.tick(620);
+    assert.equal(animator.currentStep, 2);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    // Step 3 (+620ms, final step N): Prev enabled, Next disabled
+    t.mock.timers.tick(620);
+    assert.equal(animator.currentStep, 3);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'false');
+    assert.equal(nextBtn.disabled, true);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'true');
+
+    // Complete final stroke (+480ms): states remain Prev enabled, Next disabled
+    t.mock.timers.tick(480);
+    assert.equal(animator.playing, false);
+    assert.equal(prevBtn.disabled, false);
+    assert.equal(nextBtn.disabled, true);
+
+    // Clicking Replay resets to step 0: Prev disabled, Next enabled
+    replayBtn.click();
+    assert.equal(animator.currentStep, 0);
+    assert.equal(prevBtn.disabled, true);
+    assert.equal(prevBtn.getAttribute('aria-disabled'), 'true');
+    assert.equal(nextBtn.disabled, false);
+    assert.equal(nextBtn.getAttribute('aria-disabled'), 'false');
+
+    animator.destroy();
+  });
+});

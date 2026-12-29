@@ -1226,6 +1226,11 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   color: #fff;
 }
 
+.mini-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* Feedback Banner + Hanamaru Stamp */
 .feedback-banner {
   display: flex;

@@ -37,6 +37,8 @@ export class KanjiStrokeAnimator {
     this.playing = false;
     this.slowMode = false;
     this.cardEl = null;
+    this.prevBtn = null;
+    this.nextBtn = null;
     this.onManualInteract = typeof onManualInteract === 'function' ? onManualInteract : null;
     this._timerId = null;
     this._onComplete = null;
@@ -160,16 +162,19 @@ export class KanjiStrokeAnimator {
       <button type="button" class="mini-btn" data-action="speed" title="Toggle slow speed" aria-pressed="false">1× Speed</button>
     `;
 
+    this.prevBtn = controls.querySelector('[data-action="prev"]');
+    this.nextBtn = controls.querySelector('[data-action="next"]');
+
     controls.querySelector('[data-action="replay"]').addEventListener('click', () => {
       if (this.onManualInteract) this.onManualInteract(this);
       this.play();
     });
-    controls.querySelector('[data-action="prev"]').addEventListener('click', () => {
+    this.prevBtn.addEventListener('click', () => {
       if (this.onManualInteract) this.onManualInteract(this);
       this.stop();
       this.setStep(Math.max(0, this.currentStep - 1));
     });
-    controls.querySelector('[data-action="next"]').addEventListener('click', () => {
+    this.nextBtn.addEventListener('click', () => {
       if (this.onManualInteract) this.onManualInteract(this);
       this.stop();
       this.setStep(Math.min(this.strokes.length, this.currentStep + 1));
@@ -217,6 +222,20 @@ export class KanjiStrokeAnimator {
     this.setActiveHighlight(false);
   }
 
+  _syncNavButtons() {
+    const atStart = this.currentStep <= 0;
+    const atEnd = this.currentStep >= this.strokes.length;
+
+    if (this.prevBtn) {
+      this.prevBtn.disabled = atStart;
+      this.prevBtn.setAttribute('aria-disabled', atStart ? 'true' : 'false');
+    }
+    if (this.nextBtn) {
+      this.nextBtn.disabled = atEnd;
+      this.nextBtn.setAttribute('aria-disabled', atEnd ? 'true' : 'false');
+    }
+  }
+
   setStep(stepCount, animateLast = false) {
     const clamped = Math.max(0, Math.min(this.strokes.length, stepCount));
     this.currentStep = clamped;
@@ -253,11 +272,14 @@ export class KanjiStrokeAnimator {
     if (this.stepLabelEl) {
       this.stepLabelEl.textContent = `${clamped} / ${this.strokes.length}`;
     }
+
+    this._syncNavButtons();
   }
 
   play({ onComplete = null } = {}) {
     this.stop();
     if (this.strokes.length === 0) {
+      this._syncNavButtons();
       if (typeof onComplete === 'function') onComplete();
       return;
     }
