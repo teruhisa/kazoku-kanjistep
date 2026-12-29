@@ -20,7 +20,7 @@ import {
   tokenizeSentenceForGrade,
 } from '../../src/domain/furiganaTokenizer.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
-import { advanceToNextItem, createInitialAppState } from '../../src/domain/sessionEngine.js';
+import { activateChoiceHint, advanceToNextItem, createInitialAppState } from '../../src/domain/sessionEngine.js';
 
 test('MEXT 2020 dataset covers exact 1,026 elementary kanji (Grades 1–6) and excludes middle school', () => {
   const meta = getMextDatasetMeta();
@@ -358,6 +358,28 @@ test('QA-016: Curriculum items enforce Japanese linguistic and kokugo pedagogy a
   const g611 = byId.get('g6-11');
   assert.ok(g611.writingSentence.includes('だれが{犯人|はんにん}かを[[{推理|すいり}]]しました。'));
   assert.equal(g611.writingSentence.includes('{犯人|はんにん}のだれかを'), false);
+});
+
+test('QA-036: g2-09 (海風) accepts both うみかぜ and かいふう and excludes かいふう from distractors', () => {
+  const g209 = CURRICULUM_ITEMS.find((item) => item.id === 'g2-09');
+  assert.ok(g209);
+  assert.equal(g209.vocab, '海風');
+
+  const prompt = getReadingPromptForItem(g209);
+  assert.equal(prompt.expectedReading, 'うみかぜ');
+  assert.deepEqual(prompt.acceptedReadings, ['うみかぜ', 'かいふう']);
+  assert.deepEqual(prompt.distractors, ['かいかぜ', 'うみふう', 'やまかぜ']);
+  assert.equal(prompt.distractors.includes('かいふう'), false);
+
+  let state = createInitialAppState({ grade: 2, mode: 'reading' });
+  while (state.session.queueItemIds[state.session.currentIndex] !== 'g2-09') {
+    state = advanceToNextItem(state);
+  }
+  const payload = buildSduiPayload(activateChoiceHint(state));
+  assert.equal(payload.card.itemId, 'g2-09');
+  assert.equal(payload.card.readingExercise.choices.length, 4);
+  assert.equal(payload.card.readingExercise.choices.includes('うみかぜ'), true);
+  assert.equal(payload.card.readingExercise.choices.includes('かいふう'), false);
 });
 
 test('QA-018: Writing sentences never leak target kanji outside [[...]] target spans across all 72 items', () => {

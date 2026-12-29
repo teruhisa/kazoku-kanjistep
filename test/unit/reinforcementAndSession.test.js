@@ -649,6 +649,49 @@ test('QA-016: g1-04 (山川) accepts both やまかわ and さんせん while ex
   assert.equal(wrongRes.session.attempt.status, 'incorrect');
 });
 
+test('QA-036: g2-09 (海風) accepts うみかぜ/umikaze and かいふう/kaifuu while excluding かいふう from 4-choice distractors', () => {
+  let baseState = createInitialAppState({ grade: 2, mode: 'reading' });
+  while (getCurrentSessionItem(baseState)?.id !== 'g2-09') {
+    baseState = advanceToNextItem(baseState);
+  }
+  const g209 = getCurrentSessionItem(baseState);
+  assert.equal(g209.vocab, '海風');
+
+  // 4-Choice Hint must include うみかぜ and MUST NOT include かいふう as a distractor
+  const choiceHinted = activateChoiceHint(baseState);
+  const payload = buildSduiPayload(choiceHinted);
+  const choices = payload.card.readingExercise.choices;
+  assert.equal(choices.length, 4);
+  assert.equal(choices.includes('うみかぜ'), true);
+  assert.equal(choices.includes('かいふう'), false);
+  assert.equal(choices.includes('かいかぜ'), true);
+
+  // Primary reading うみかぜ (hiragana and romaji) is accepted cleanly
+  const primaryRes = submitReadingAnswer(baseState, 'うみかぜ');
+  assert.equal(primaryRes.session.attempt.status, 'correct');
+  assert.equal(primaryRes.session.cleanCorrectCount, 1);
+
+  const primaryRomajiRes = submitReadingAnswer(baseState, 'umikaze');
+  assert.equal(primaryRomajiRes.session.attempt.status, 'correct');
+
+  // Valid dictionary alternate reading かいふう (hiragana, romaji, katakana) is also accepted cleanly
+  const altHiraganaRes = submitReadingAnswer(baseState, 'かいふう');
+  assert.equal(altHiraganaRes.session.attempt.status, 'correct');
+  assert.equal(altHiraganaRes.session.cleanCorrectCount, 1);
+  assert.match(altHiraganaRes.session.attempt.feedbackJa, /かいふう/);
+  assert.match(altHiraganaRes.session.attempt.feedbackJa, /うみかぜ/);
+
+  const altRomajiRes = submitReadingAnswer(baseState, 'kaifuu');
+  assert.equal(altRomajiRes.session.attempt.status, 'correct');
+
+  const altKatakanaRes = submitReadingAnswer(baseState, 'カイフウ');
+  assert.equal(altKatakanaRes.session.attempt.status, 'correct');
+
+  // Non-valid distractor readings are rejected
+  const wrongRes = submitReadingAnswer(baseState, 'かいかぜ');
+  assert.equal(wrongRes.session.attempt.status, 'incorrect');
+});
+
 test('QA-019: blank/partial writing guard avoids Learning Bank penalty, retry-then-correct logs correct_after_retry, and selfApproved cannot bypass pending evaluation', () => {
   const sampleLine = [[{ x: 20, y: 20 }, { x: 80, y: 80 }]];
   const gakuStrokes = getStrokeDataForChar('学').strokes.map((s) => parseSvgPathToPoints(s.d));
