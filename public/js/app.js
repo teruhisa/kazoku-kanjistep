@@ -381,7 +381,7 @@ function teardownInteractiveWidgets() {
 
 function snapshotCurrentPadStrokes() {
   if (activePads.length === 0) return;
-  cachedBoxStrokes = activePads.map((pad) => pad.strokes.map((s) => s.map((pt) => ({ ...pt }))));
+  cachedBoxStrokes = activePads.map((pad) => (pad ? pad.getStrokesSnapshot() : []));
 }
 
 function snapshotReadingDraft() {
@@ -1144,9 +1144,9 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
     });
 
     if (preserveStrokes && Array.isArray(cachedBoxStrokes[idx])) {
-      pad.strokes = cachedBoxStrokes[idx].map((s) => s.map((pt) => ({ ...pt })));
+      const restoredCount = pad.restoreStrokes(cachedBoxStrokes[idx]);
       if (counterEl) {
-        counterEl.textContent = `${pad.strokes.length} stroke${pad.strokes.length === 1 ? '' : 's'}`;
+        counterEl.textContent = `${restoredCount} stroke${restoredCount === 1 ? '' : 's'}`;
       }
     }
 
@@ -1372,9 +1372,13 @@ function wireEvents(payload) {
         syncCheckWritingButtonState();
         return;
       }
+      const boxStrokes = activePads.map((pad) => (pad ? pad.getNormalizedStrokes() : []));
+      if (boxStrokes.length === 0 || boxStrokes.some((strokes) => strokes.length === 0)) {
+        syncCheckWritingButtonState();
+        return;
+      }
       teacherOverlayHidden = false;
       snapshotCurrentPadStrokes();
-      const boxStrokes = activePads.map((pad) => pad.getNormalizedStrokes());
       dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
     });
   }
@@ -1386,8 +1390,12 @@ function wireEvents(payload) {
         syncCheckWritingButtonState();
         return;
       }
+      const boxStrokes = activePads.map((pad) => (pad ? pad.getNormalizedStrokes() : []));
+      if (boxStrokes.length === 0 || boxStrokes.some((strokes) => strokes.length === 0)) {
+        syncCheckWritingButtonState();
+        return;
+      }
       snapshotCurrentPadStrokes();
-      const boxStrokes = activePads.map((pad) => pad.getNormalizedStrokes());
       dispatchCommand('submit_writing', { boxStrokes, selfApproved: true });
     });
   }

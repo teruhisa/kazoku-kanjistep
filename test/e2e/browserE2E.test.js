@@ -4340,6 +4340,106 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       'QA-043 Scenario 3: Cross-tab localStorage.clear() must clear stale reading draft'
     );
 
+    // QA-044: Resting pointerdown (without pointermove/pointerup) on Box 1 + Hint re-render
+    // must NOT trap a 1-point stroke or enable Check My Kanji prematurely; completing Box 1 then grades cleanly!
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('reset_progress');
+      window.__KANJI_APP__.dispatchCommand('select_grade', { grade: 1 });
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'writing' });
+    })()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-1"]');
+    await sleep(80);
+
+    const qa044Audit = await browser.evaluate(`(() => {
+      const mkEvent = (canvas, type, pt, pointerId = 1) => {
+        const rect = canvas.getBoundingClientRect();
+        return new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId,
+          pointerType: 'pen',
+          pressure: 0.65,
+          button: 0,
+          clientX: rect.left + (pt.x / 100) * rect.width,
+          clientY: rect.top + (pt.y / 100) * rect.height,
+        });
+      };
+
+      const c0 = document.querySelector('[data-testid="kanji-canvas-0"]');
+      const c1 = document.querySelector('[data-testid="kanji-canvas-1"]');
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]');
+
+      // Draw a completed stroke on Box 0
+      c0.dispatchEvent(mkEvent(c0, 'pointerdown', { x: 20, y: 25 }, 1));
+      c0.dispatchEvent(mkEvent(c0, 'pointermove', { x: 80, y: 25 }, 1));
+      c0.dispatchEvent(mkEvent(c0, 'pointerup', { x: 80, y: 25 }, 1));
+
+      // Rest Apple Pencil on Box 1 (pointerdown ONLY, no pointermove/pointerup)
+      c1.dispatchEvent(mkEvent(c1, 'pointerdown', { x: 50, y: 50 }, 2));
+      const beforeHint = {
+        box0Counter: document.querySelector('[data-stroke-counter="0"]')?.textContent?.trim(),
+        box1Counter: document.querySelector('[data-stroke-counter="1"]')?.textContent?.trim(),
+        pad1Count: window.__KANJI_APP__.getPads()[1]?.getStrokeCount(),
+        checkDisabled: checkBtn.disabled,
+      };
+
+      // Tap Hint with other hand while pen is still resting down -> triggers full re-render
+      document.querySelector('[data-testid="hint-btn"]').click();
+      const afterHint = {
+        hintVisible: Boolean(document.querySelector('[data-testid="english-hint-panel"]')),
+        box0Counter: document.querySelector('[data-stroke-counter="0"]')?.textContent?.trim(),
+        box1Counter: document.querySelector('[data-stroke-counter="1"]')?.textContent?.trim(),
+        pad0Count: window.__KANJI_APP__.getPads()[0]?.getStrokeCount(),
+        pad1Count: window.__KANJI_APP__.getPads()[1]?.getStrokeCount(),
+        pad1NormalizedLen: window.__KANJI_APP__.getPads()[1]?.getNormalizedStrokes().length,
+        checkDisabled: document.querySelector('[data-testid="check-writing-btn"]').disabled,
+      };
+
+      // Now complete a real stroke on the re-mounted Box 1 -> Check enables and grades cleanly!
+      const c1After = document.querySelector('[data-testid="kanji-canvas-1"]');
+      c1After.dispatchEvent(mkEvent(c1After, 'pointerdown', { x: 25, y: 40 }, 3));
+      c1After.dispatchEvent(mkEvent(c1After, 'pointermove', { x: 75, y: 40 }, 3));
+      const checkDisabledMidMove = document.querySelector('[data-testid="check-writing-btn"]').disabled;
+      c1After.dispatchEvent(mkEvent(c1After, 'pointerup', { x: 75, y: 40 }, 3));
+
+      const checkDisabledAfterComplete = document.querySelector('[data-testid="check-writing-btn"]').disabled;
+      document.querySelector('[data-testid="check-writing-btn"]').click();
+
+      const stateAfterCheck = window.__KANJI_APP__.getState();
+      return {
+        beforeHint,
+        afterHint,
+        checkDisabledMidMove,
+        checkDisabledAfterComplete,
+        feedbackEn: stateAfterCheck.card.attempt.feedbackEn,
+        boxEvalCount: document.querySelectorAll('[data-testid^="box-eval-"]').length,
+        box1UserStrokeCount: stateAfterCheck.card.writingExercise.boxes[1]?.evaluation?.userStrokeCount ?? null,
+      };
+    })()`);
+
+    assert.equal(qa044Audit.beforeHint.box0Counter, '1 stroke');
+    assert.equal(qa044Audit.beforeHint.box1Counter, '0 strokes', 'QA-044: Resting pointerdown must not increment Box 1 stroke counter');
+    assert.equal(qa044Audit.beforeHint.pad1Count, 0);
+    assert.equal(qa044Audit.beforeHint.checkDisabled, true, 'QA-044: Resting pointerdown must not enable Check My Kanji');
+
+    assert.equal(qa044Audit.afterHint.hintVisible, true);
+    assert.equal(qa044Audit.afterHint.box0Counter, '1 stroke', 'QA-044: Completed Box 0 stroke must survive Hint re-render');
+    assert.equal(qa044Audit.afterHint.box1Counter, '0 strokes', 'QA-044: Mid-stroke Hint re-render must leave Box 1 at 0 strokes');
+    assert.equal(qa044Audit.afterHint.pad0Count, 1);
+    assert.equal(qa044Audit.afterHint.pad1Count, 0);
+    assert.equal(qa044Audit.afterHint.pad1NormalizedLen, 0);
+    assert.equal(qa044Audit.afterHint.checkDisabled, true, 'QA-044: Check My Kanji must remain disabled after Hint re-render');
+
+    assert.equal(qa044Audit.checkDisabledMidMove, false, 'QA-044: Check My Kanji must enable immediately on 2nd point (pointermove)');
+    assert.equal(qa044Audit.checkDisabledAfterComplete, false);
+    assert.doesNotMatch(
+      qa044Audit.feedbackEn || '',
+      /Draw in every character box before checking/i,
+      'QA-044: Completing Box 1 after Hint re-render must grade cleanly without empty-box error'
+    );
+    assert.equal(qa044Audit.boxEvalCount, 2, 'QA-044: Both boxes must receive grading badges');
+    assert.equal(qa044Audit.box1UserStrokeCount, 1);
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

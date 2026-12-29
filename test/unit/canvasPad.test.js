@@ -404,9 +404,11 @@ test('QA-013: Resting palm touch promoted to Apple Pencil cancels touch stroke a
 
     // Apple Pencil arrives while palm touch is still down -> touch stroke is discarded, pen promoted
     listeners.get('pointerdown')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 48, clientY: 48 }));
-    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.getStrokeCount(), 0, 'QA-044: Unmoved 1-point pen pointerdown must not count as gradable yet');
+    assert.equal(pad.activeStroke?.length, 1);
     assert.equal(pad.activePointerId, 1);
     assert.equal(pad.activePointerType, 'pen');
+    assert.equal(changes[changes.length - 1].strokeCount, 0, 'Discarding a 2-point touch stroke on pen promotion must emit strokeCount: 0');
     assert.ok(capturedPointers.includes(2));
     assert.ok(releasedPointers.includes(2), 'Cancelled touch pointer capture must be released safely');
     assert.ok(capturedPointers.includes(1));
@@ -453,11 +455,13 @@ test('QA-013: pointercancel discards active stroke cleanly without creating a 2-
 
     // Single-point tap cancelled via pointercancel must discard completely (never extend to 2-point dot)
     listeners.get('pointerdown')(createPointerEvent({ pointerId: 5, pointerType: 'touch', clientX: 120, clientY: 120 }));
-    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.getStrokeCount(), 0, 'QA-044: 1-point pointerdown must not count as a gradable stroke');
+    assert.equal(pad.activeStroke?.length, 1);
     assert.equal(pad.activePointerId, 5);
 
     listeners.get('pointercancel')(createPointerEvent({ pointerId: 5, pointerType: 'touch', clientX: 120, clientY: 120 }));
     assert.equal(pad.getStrokeCount(), 0);
+    assert.equal(pad.strokes.length, 0);
     assert.deepEqual(pad.getNormalizedStrokes(), []);
     assert.equal(pad.activeStroke, null);
     assert.equal(pad.activePointerId, null);
@@ -791,5 +795,189 @@ test('QA-020: KanjiCanvasPad keeps ResizeObserver intact alongside window orient
   } finally {
     globalThis.window = prevWindow;
     globalThis.ResizeObserver = prevResizeObserver;
+  }
+});
+
+test('QA-044: pointerdown alone does not count as gradable; pointermove emits immediately at 2nd point; intentional dot tap finalizes on pointerup', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const changes = [];
+    const { canvas, listeners } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas, {
+      pencilOnly: false,
+      onChange: (evt) => changes.push(evt),
+    });
+
+    // 1. pointerdown alone (1 point) reports 0 gradable strokes and does NOT fire onChange
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 48, clientY: 48 }));
+    assert.equal(pad.getStrokeCount(), 0);
+    assert.deepEqual(pad.getNormalizedStrokes(), []);
+    assert.deepEqual(pad.getStrokesSnapshot(), []);
+    assert.equal(changes.length, 0, 'pointerdown alone must not emit onChange');
+
+    // Tiny sub-threshold jitter (< 0.45 normalized units) must still keep stroke count at 0
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 48.5, clientY: 48.5 }));
+    assert.equal(pad.getStrokeCount(), 0);
+    assert.equal(changes.length, 0);
+
+    // 2. Real pointermove adding 2nd point immediately transitions to 1 gradable stroke and fires onChange
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 120, clientY: 48 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(changes.length, 1);
+    assert.deepEqual(changes[0], { strokeCount: 1, lastPointerType: 'pen' });
+    assert.equal(pad.getNormalizedStrokes().length, 1);
+    assert.equal(pad.getNormalizedStrokes()[0].length, 2);
+
+    // Additional move points do not spam redundant onChange events before pointerup
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 192, clientY: 48 }));
+    assert.equal(changes.length, 1);
+    assert.equal(pad.getNormalizedStrokes()[0].length, 3);
+
+    // pointerup completes the stroke cleanly
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 192, clientY: 48 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(changes.length, 2);
+    assert.deepEqual(changes[1], { strokeCount: 1, lastPointerType: 'pen' });
+
+    // 3. Intentional quick dot tap (pointerdown + pointerup without pointermove, e.g. 丶) finalizes to 2 points
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 2, pointerType: 'pen', clientX: 120, clientY: 120 }));
+    assert.equal(pad.getStrokeCount(), 1, 'Pending 2nd stroke 1-point tap must not count until pointerup');
+    assert.equal(changes.length, 2);
+
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 2, pointerType: 'pen', clientX: 120, clientY: 120 }));
+    assert.equal(pad.getStrokeCount(), 2);
+    assert.equal(changes.length, 3);
+    assert.deepEqual(changes[2], { strokeCount: 2, lastPointerType: 'pen' });
+    const normalized = pad.getNormalizedStrokes();
+    assert.equal(normalized.length, 2);
+    assert.equal(normalized[1].length, 2);
+    assert.deepEqual(normalized[1][0], { x: 50, y: 50 });
+    assert.deepEqual(normalized[1][1], { x: 50.6, y: 50.6 });
+
+    // Corner dot tap at (100%, 100%) still produces a non-zero 2-point segment inside [0..100]
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 3, pointerType: 'pen', clientX: 240, clientY: 240 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 3, pointerType: 'pen', clientX: 240, clientY: 240 }));
+    const cornerDot = pad.getNormalizedStrokes()[2];
+    assert.equal(cornerDot.length, 2);
+    assert.deepEqual(cornerDot[0], { x: 100, y: 100 });
+    assert.deepEqual(cornerDot[1], { x: 99.4, y: 99.4 });
+
+    pad.destroy();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('QA-044: mid-stroke re-render (pointerdown -> snapshot/getNormalizedStrokes -> destroy -> restoreStrokes) discards 1-point stroke cleanly', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const env1 = createMockCanvasEnv();
+    const pad1 = new KanjiCanvasPad(env1.canvas);
+
+    // Draw 1 completed stroke first, then rest Apple Pencil on canvas (pointerdown without move/up)
+    env1.listeners.get('pointerdown')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 24, clientY: 48 }));
+    env1.listeners.get('pointermove')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 192, clientY: 48 }));
+    env1.listeners.get('pointerup')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 192, clientY: 48 }));
+
+    env1.listeners.get('pointerdown')(createPointerEvent({ pointerId: 2, pointerType: 'pen', clientX: 120, clientY: 168 }));
+    assert.equal(pad1.getStrokeCount(), 1, 'Only completed stroke counts before pointermove/pointerup');
+
+    const normalizedSnapshot = pad1.getNormalizedStrokes();
+    const rawSnapshot = pad1.getStrokesSnapshot();
+    assert.equal(normalizedSnapshot.length, 1);
+    assert.equal(rawSnapshot.length, 1);
+
+    // Simulate re-render teardown before pointerup
+    pad1.destroy();
+    assert.equal(pad1.strokes.length, 1, 'destroy() must discard unfinalized 1-point activeStroke from internal array');
+    assert.equal(pad1.getStrokeCount(), 1);
+    assert.equal(pad1.activeStroke, null);
+    assert.equal(pad1.activePointerId, null);
+
+    // Mount fresh pad and restore snapshot -> zero trapped 1-point strokes
+    const env2 = createMockCanvasEnv();
+    const pad2 = new KanjiCanvasPad(env2.canvas);
+    const restoredCount = pad2.restoreStrokes(normalizedSnapshot);
+    assert.equal(restoredCount, 1);
+    assert.equal(pad2.getStrokeCount(), 1);
+    assert.equal(pad2.getNormalizedStrokes().length, 1);
+    assert.deepEqual(pad2.getNormalizedStrokes()[0], [
+      { x: 10, y: 20 },
+      { x: 80, y: 20 },
+    ]);
+
+    // Also test empty canvas resting pen-down -> snapshot -> destroy -> restore stays strictly 0
+    const env3 = createMockCanvasEnv();
+    const pad3 = new KanjiCanvasPad(env3.canvas);
+    env3.listeners.get('pointerdown')(createPointerEvent({ pointerId: 3, pointerType: 'pen', clientX: 100, clientY: 100 }));
+    assert.equal(pad3.getStrokeCount(), 0);
+    const emptySnap = pad3.getStrokesSnapshot();
+    assert.deepEqual(emptySnap, []);
+    pad3.destroy();
+    assert.deepEqual(pad3.strokes, []);
+
+    const env4 = createMockCanvasEnv();
+    const pad4 = new KanjiCanvasPad(env4.canvas);
+    assert.equal(pad4.restoreStrokes(emptySnap), 0);
+    assert.equal(pad4.getStrokeCount(), 0);
+    assert.deepEqual(pad4.getNormalizedStrokes(), []);
+
+    pad2.destroy();
+    pad4.destroy();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('QA-044: restoreStrokes(), getStrokeCount(), and getNormalizedStrokes() ignore malformed <2-point and non-finite strokes', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const { canvas } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas);
+
+    const restored = pad.restoreStrokes([
+      [],
+      null,
+      undefined,
+      'not-a-stroke',
+      [{ x: 20, y: 20 }], // 1-point stroke
+      [{ x: 10, y: 10 }, { x: NaN, y: 30 }], // only 1 finite point
+      [{ x: 10, y: 10 }, { x: Infinity, y: 30 }], // only 1 finite point
+      [{ x: 10, y: 10 }, { x: 5000, y: 30 }], // exceeds MAX_COORD_ABS -> only 1 valid point
+      [{ x: 15, y: 25 }, { x: 85, y: 75 }], // valid 2-point stroke without pressure
+      [{ x: 50, y: 10, p: 0.8 }, { x: NaN, y: 50 }, { x: 50, y: 90, p: 0.7 }], // 2 valid points + 1 bad point
+    ]);
+
+    assert.equal(restored, 2);
+    assert.equal(pad.getStrokeCount(), 2);
+    assert.deepEqual(pad.getNormalizedStrokes(), [
+      [
+        { x: 15, y: 25 },
+        { x: 85, y: 75 },
+      ],
+      [
+        { x: 50, y: 10 },
+        { x: 50, y: 90 },
+      ],
+    ]);
+
+    // Default pressure applied when restoring normalized {x, y} points
+    assert.equal(pad.strokes[0][0].p, 0.52);
+    assert.equal(pad.strokes[1][0].p, 0.8);
+
+    // Non-array restoreStrokes clears cleanly
+    assert.equal(pad.restoreStrokes(null), 0);
+    assert.equal(pad.getStrokeCount(), 0);
+    assert.deepEqual(pad.getNormalizedStrokes(), []);
+
+    pad.destroy();
+  } finally {
+    globalThis.window = prevWindow;
   }
 });

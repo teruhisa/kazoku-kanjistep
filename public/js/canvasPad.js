@@ -13,6 +13,60 @@
 
 const DEFAULT_CSS_SIZE = 220;
 const MIN_CSS_SIZE = 120;
+const DEFAULT_PRESSURE = 0.52;
+const MAX_COORD_ABS = 1000;
+
+function isValidStrokePoint(pt) {
+  return (
+    Boolean(pt) &&
+    typeof pt === 'object' &&
+    typeof pt.x === 'number' &&
+    typeof pt.y === 'number' &&
+    Number.isFinite(pt.x) &&
+    Number.isFinite(pt.y) &&
+    Math.abs(pt.x) <= MAX_COORD_ABS &&
+    Math.abs(pt.y) <= MAX_COORD_ABS
+  );
+}
+
+function isGradableStroke(stroke) {
+  if (!Array.isArray(stroke) || stroke.length < 2) return false;
+  let validCount = 0;
+  for (let i = 0; i < stroke.length; i += 1) {
+    if (isValidStrokePoint(stroke[i])) {
+      validCount += 1;
+      if (validCount >= 2) return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeStrokeForPad(stroke) {
+  if (!Array.isArray(stroke) || stroke.length < 2) return null;
+  const clean = [];
+  for (let i = 0; i < stroke.length; i += 1) {
+    const pt = stroke[i];
+    if (!isValidStrokePoint(pt)) continue;
+    const pressure =
+      typeof pt.p === 'number' && Number.isFinite(pt.p) && pt.p > 0 ? pt.p : DEFAULT_PRESSURE;
+    clean.push({
+      x: Math.max(0, Math.min(100, pt.x)),
+      y: Math.max(0, Math.min(100, pt.y)),
+      p: pressure,
+    });
+  }
+  return clean.length >= 2 ? clean : null;
+}
+
+function sanitizeStrokeListForPad(strokes) {
+  if (!Array.isArray(strokes)) return [];
+  const clean = [];
+  for (let i = 0; i < strokes.length; i += 1) {
+    const valid = sanitizeStrokeForPad(strokes[i]);
+    if (valid) clean.push(valid);
+  }
+  return clean;
+}
 
 export class KanjiCanvasPad {
   constructor(
@@ -154,7 +208,9 @@ export class KanjiCanvasPad {
   }
 
   _discardActiveStroke() {
+    let removedGradable = false;
     if (this.activeStroke) {
+      removedGradable = isGradableStroke(this.activeStroke);
       const idx = this.strokes.lastIndexOf(this.activeStroke);
       if (idx !== -1) {
         this.strokes.splice(idx, 1);
@@ -164,6 +220,7 @@ export class KanjiCanvasPad {
     this.activeStroke = null;
     this.activePointerId = null;
     this.activePointerType = null;
+    return removedGradable;
   }
 
   _handlePointerDown(e) {
@@ -172,10 +229,11 @@ export class KanjiCanvasPad {
       // Palm rejection: ignore finger/palm touches when Apple Pencil-only mode is active
       return;
     }
+    let discardedGradableStroke = false;
     if (this.activePointerId !== null) {
       if (this.activePointerType === 'touch' && e.pointerType === 'pen') {
         // Apple Pencil arriving right after a resting palm touch: cancel touch stroke and promote pen
-        this._discardActiveStroke();
+        discardedGradableStroke = this._discardActiveStroke();
       } else {
         // Ignore secondary touches/pointers so the primary active stroke finishes uninterrupted
         return;
@@ -194,7 +252,9 @@ export class KanjiCanvasPad {
     this.activeStroke = [pt];
     this.strokes.push(this.activeStroke);
     this.redraw();
-    this._emitChange();
+    if (discardedGradableStroke) {
+      this._emitChange();
+    }
   }
 
   _handlePointerMove(e) {
@@ -205,6 +265,9 @@ export class KanjiCanvasPad {
     if (Math.hypot(pt.x - prev.x, pt.y - prev.y) < 0.45) return;
     this.activeStroke.push(pt);
     this.redraw();
+    if (this.activeStroke.length === 2) {
+      this._emitChange();
+    }
   }
 
   _handlePointerUp(e) {
@@ -213,7 +276,9 @@ export class KanjiCanvasPad {
     if (this.activeStroke && this.activeStroke.length === 1) {
       // Ensure tiny taps/dots still register a short 2-point segment
       const p0 = this.activeStroke[0];
-      this.activeStroke.push({ x: Math.min(100, p0.x + 0.6), y: Math.min(100, p0.y + 0.6), p: p0.p });
+      const offsetX = p0.x <= 99.4 ? p0.x + 0.6 : p0.x - 0.6;
+      const offsetY = p0.y <= 99.4 ? p0.y + 0.6 : p0.y - 0.6;
+      this.activeStroke.push({ x: offsetX, y: offsetY, p: p0.p });
     }
     this._releasePointerCaptureSafe(this.activePointerId);
     this.activeStroke = null;
@@ -255,22 +320,54 @@ export class KanjiCanvasPad {
   }
 
   getNormalizedStrokes() {
-    return this.strokes.map((stroke) =>
-      stroke.map((pt) => ({
-        x: Math.round(pt.x * 100) / 100,
-        y: Math.round(pt.y * 100) / 100,
-      }))
-    );
+    const out = [];
+    for (let i = 0; i < this.strokes.length; i += 1) {
+      const stroke = this.strokes[i];
+      if (!Array.isArray(stroke) || stroke.length < 2) continue;
+      const pts = [];
+      for (let j = 0; j < stroke.length; j += 1) {
+        const pt = stroke[j];
+        if (!isValidStrokePoint(pt)) continue;
+        pts.push({
+          x: Math.round(pt.x * 100) / 100,
+          y: Math.round(pt.y * 100) / 100,
+        });
+      }
+      if (pts.length >= 2) {
+        out.push(pts);
+      }
+    }
+    return out;
+  }
+
+  getStrokesSnapshot() {
+    return sanitizeStrokeListForPad(this.strokes);
+  }
+
+  restoreStrokes(strokes) {
+    this._releasePointerCaptureSafe(this.activePointerId);
+    this.activeStroke = null;
+    this.activePointerId = null;
+    this.activePointerType = null;
+    this.strokes = sanitizeStrokeListForPad(strokes);
+    this.redraw();
+    return this.getStrokeCount();
   }
 
   getStrokeCount() {
-    return this.strokes.length;
+    let count = 0;
+    for (let i = 0; i < this.strokes.length; i += 1) {
+      if (isGradableStroke(this.strokes[i])) {
+        count += 1;
+      }
+    }
+    return count;
   }
 
   _emitChange() {
     if (typeof this.onChange === 'function') {
       this.onChange({
-        strokeCount: this.strokes.length,
+        strokeCount: this.getStrokeCount(),
         lastPointerType: this.lastPointerType,
       });
     }
@@ -403,6 +500,12 @@ export class KanjiCanvasPad {
       this._windowResizeTarget.removeEventListener('resize', this._handleViewportResize);
       this._windowResizeTarget.removeEventListener('orientationchange', this._handleViewportResize);
       this._windowResizeTarget = null;
+    }
+    if (this.activeStroke && !isGradableStroke(this.activeStroke)) {
+      const idx = this.strokes.lastIndexOf(this.activeStroke);
+      if (idx !== -1) {
+        this.strokes.splice(idx, 1);
+      }
     }
     this._releasePointerCaptureSafe(this.activePointerId);
     this.activeStroke = null;
