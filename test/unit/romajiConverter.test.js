@@ -29,11 +29,11 @@ const ALL_72_CURRICULUM_ROMAJI = Object.freeze({
   'g2-03': ['jikan', 'zikan', 'jikann'],
   'g2-04': ['haru'], // readingOverride for 春夏 -> 春 (はる)
   'g2-05': ['tosho', 'tosyo'],
-  'g2-06': ['tomo'], // readingOverride for 友だち -> 友 (とも)
+  'g2-06': ['tomo'], // 友 (とも)
   'g2-07': ['kouen', 'kouenn'],
   'g2-08': ['sansuu', 'sannsuu'],
   'g2-09': ['umikaze'],
-  'g2-10': ['hoshi', 'hosi'], // readingOverride for 星光 -> 星 (ほし)
+  'g2-10': ['hoshizora', 'hosizora'], // 星空 (ほしぞら)
   'g2-11': ['shinbun', 'shimbun', 'sinbun', 'simbun'],
   'g2-12': ['yukiguni'],
 
@@ -107,12 +107,13 @@ test('QA-010: romajiToHiragana converts common romaji spellings for ALL 72 curri
     }
   }
 
-  // Also verify base readings for the 3 overridden items (しゅんか, ともだち, ほしひかり)
+  // Also verify base/alternate readings (しゅんか, ともだち, さんせん)
   assert.equal(romajiToHiragana('shunka'), 'しゅんか');
   assert.equal(romajiToHiragana('syunka'), 'しゅんか');
   assert.equal(romajiToHiragana('tomodachi'), 'ともだち');
   assert.equal(romajiToHiragana('tomodati'), 'ともだち');
-  assert.equal(romajiToHiragana('hoshihikari'), 'ほしひかり');
+  assert.equal(romajiToHiragana('sansen'), 'さんせん');
+  assert.equal(romajiToHiragana('sannsen'), 'さんせん');
 });
 
 test('QA-010: handles Hepburn, Kunrei-shiki, Nihon-shiki, yōon, and extended kana', () => {

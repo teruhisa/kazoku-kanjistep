@@ -102,9 +102,13 @@ export function getReadingPromptForItem(item) {
   const expectedReading = item.readingOverride || item.reading;
   const distractors = item.distractorOverride || item.distractorReadings;
   const targetSurface = item.readingTargetOverride || item.vocab;
+  const extraAccepted =
+    !item.readingOverride && Array.isArray(item.acceptedReadings) ? item.acceptedReadings : [];
+  const acceptedReadings = Array.from(new Set([expectedReading, ...extraAccepted].filter(Boolean)));
   return {
     targetSurface,
     expectedReading,
+    acceptedReadings,
     distractors,
   };
 }

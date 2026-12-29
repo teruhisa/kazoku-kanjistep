@@ -214,7 +214,7 @@ test('QA-001: Reading mode is typing-first with independent 4-Choice Hint that r
   assert.equal(activateChoiceHint(writingState), writingState);
 });
 
-test('QA-006: Reading Give Up feedback displays prompt.targetSurface for overridden single-target items (g2-04, g2-10)', () => {
+test('QA-006: Reading Give Up feedback displays prompt.targetSurface for overridden and standard items (g2-04, g2-10)', () => {
   let state = createInitialAppState({ grade: 2, mode: 'reading' });
 
   // Advance to g2-04 (index 3)
@@ -228,14 +228,14 @@ test('QA-006: Reading Give Up feedback displays prompt.targetSurface for overrid
   );
   assert.equal(g204GiveUp.session.attempt.feedbackJa.includes('春夏'), false);
 
-  // Advance to g2-10 (index 9)
+  // Advance to g2-10 (index 9) — now authentic 星空 (ほしぞら)
   while (getCurrentSessionItem(state)?.id !== 'g2-10') {
     state = advanceToNextItem(state);
   }
   const g210GiveUp = giveUpCurrentItem(state);
   assert.equal(
     g210GiveUp.session.attempt.feedbackJa,
-    'こたえは「ほし」（星）。復習バンクに追加しました！'
+    'こたえは「ほしぞら」（星空）。復習バンクに追加しました！'
   );
   assert.equal(g210GiveUp.session.attempt.feedbackJa.includes('星光'), false);
 });
@@ -568,15 +568,15 @@ test('QA-015: Feedback banners and Learning Bank entries use active mode targetS
   assert.match(g206WriteGiveUp.session.attempt.feedbackJa, /「友」/);
   assert.equal(g206WriteGiveUp.session.attempt.feedbackJa.includes('「友だち」'), false);
 
-  // 4. g2-10 Writing Give Up uses "星・光" (star · light / shine), NEVER "星光"
+  // 4. g2-10 Writing Give Up cleanly uses "星空" (starry sky), NEVER "星光"
   let g210Write = createInitialAppState({ grade: 2, mode: 'writing' });
   while (getCurrentSessionItem(g210Write)?.id !== 'g2-10') {
     g210Write = advanceToNextItem(g210Write);
   }
   const g210GiveUp = giveUpCurrentItem(g210Write);
-  assert.match(g210GiveUp.session.attempt.feedbackJa, /「星・光」/);
+  assert.match(g210GiveUp.session.attempt.feedbackJa, /「星空」/);
   assert.equal(g210GiveUp.session.attempt.feedbackJa.includes('星光'), false);
-  assert.match(g210GiveUp.session.attempt.feedbackEn, /"星・光" \(star · light \/ shine\)/);
+  assert.match(g210GiveUp.session.attempt.feedbackEn, /"星空" \(starry sky\)/);
 
   // 5. g1-07 Writing cleanly uses both 森 and 林 ("森林")
   let g107Write = createInitialAppState({ grade: 1, mode: 'writing' });
@@ -587,4 +587,46 @@ test('QA-015: Feedback banners and Learning Bank entries use active mode targetS
   assert.match(g107GiveUp.session.attempt.feedbackJa, /「森林」/);
   const g107Payload = buildSduiPayload(g107GiveUp);
   assert.deepEqual(g107Payload.card.writingExercise.boxes.map((b) => b.char), ['森', '林']);
+});
+
+test('QA-016: g1-04 (山川) accepts both やまかわ and さんせん while excluding さんせん from 4-choice distractors', () => {
+  let baseState = createInitialAppState({ grade: 1, mode: 'reading' });
+  while (getCurrentSessionItem(baseState)?.id !== 'g1-04') {
+    baseState = advanceToNextItem(baseState);
+  }
+  const g104 = getCurrentSessionItem(baseState);
+  assert.equal(g104.vocab, '山川');
+
+  // 4-Choice Hint must include やまかわ and MUST NOT include さんせん as a distractor
+  const choiceHinted = activateChoiceHint(baseState);
+  const payload = buildSduiPayload(choiceHinted);
+  const choices = payload.card.readingExercise.choices;
+  assert.equal(choices.length, 4);
+  assert.equal(choices.includes('やまかわ'), true);
+  assert.equal(choices.includes('さんせん'), false);
+
+  // Primary reading やまかわ (hiragana and romaji) is accepted cleanly
+  const primaryRes = submitReadingAnswer(baseState, 'やまかわ');
+  assert.equal(primaryRes.session.attempt.status, 'correct');
+  assert.equal(primaryRes.session.cleanCorrectCount, 1);
+
+  const primaryRomajiRes = submitReadingAnswer(baseState, 'yamakawa');
+  assert.equal(primaryRomajiRes.session.attempt.status, 'correct');
+
+  // Valid standard alternate reading さんせん (hiragana, katakana, romaji) is also accepted cleanly
+  const altHiraganaRes = submitReadingAnswer(baseState, 'さんせん');
+  assert.equal(altHiraganaRes.session.attempt.status, 'correct');
+  assert.equal(altHiraganaRes.session.cleanCorrectCount, 1);
+  assert.match(altHiraganaRes.session.attempt.feedbackJa, /さんせん/);
+  assert.match(altHiraganaRes.session.attempt.feedbackJa, /やまかわ/);
+
+  const altRomajiRes = submitReadingAnswer(baseState, 'sansen');
+  assert.equal(altRomajiRes.session.attempt.status, 'correct');
+
+  const altKatakanaRes = submitReadingAnswer(baseState, 'サンセン');
+  assert.equal(altKatakanaRes.session.attempt.status, 'correct');
+
+  // Distractor readings are still rejected
+  const wrongRes = submitReadingAnswer(baseState, 'かわやま');
+  assert.equal(wrongRes.session.attempt.status, 'incorrect');
 });

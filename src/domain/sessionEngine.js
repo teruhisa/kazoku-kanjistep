@@ -265,8 +265,15 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
   const prompt = getReadingPromptForItem(item);
   const activeTarget = getActiveTargetForItem(item, 'reading');
   const normalized = normalizeJapaneseReading(rawAnswer);
-  const expected = normalizeJapaneseReading(prompt.expectedReading);
-  const isCorrect = normalized === expected;
+  const acceptedReadings =
+    Array.isArray(prompt.acceptedReadings) && prompt.acceptedReadings.length > 0
+      ? prompt.acceptedReadings
+      : [prompt.expectedReading];
+  const matchedReading =
+    normalized.length > 0
+      ? acceptedReadings.find((reading) => normalizeJapaneseReading(reading) === normalized) || null
+      : null;
+  const isCorrect = Boolean(matchedReading);
 
   const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
   let nextBank = state.learningBank;
@@ -294,6 +301,14 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
       cleanCorrectCount += 1;
     }
 
+    const isAlternateReading = matchedReading !== prompt.expectedReading;
+    const displayReadingJa = isAlternateReading
+      ? `${matchedReading}（${prompt.expectedReading}）`
+      : prompt.expectedReading;
+    const displayReadingEn = isAlternateReading
+      ? `"${matchedReading}" (also "${prompt.expectedReading}")`
+      : `"${prompt.expectedReading}"`;
+
     return {
       ...state,
       learningBank: nextBank,
@@ -306,11 +321,11 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
           status: 'correct',
           submittedReading: rawAnswer,
           feedbackJa: usedAnyHint
-            ? `せいかい！「${prompt.expectedReading}」（ヒントを使ったので復習バンクに記録しました）`
-            : `はなまる！せいかい！「${prompt.expectedReading}」`,
+            ? `せいかい！「${displayReadingJa}」（ヒントを使ったので復習バンクに記録しました）`
+            : `はなまる！せいかい！「${displayReadingJa}」`,
           feedbackEn: usedAnyHint
-            ? `Correct! "${prompt.expectedReading}" (Saved to Learning Bank because Hint Mode was used.)`
-            : `Great job! "${prompt.expectedReading}" — ${activeTarget.targetMeaningEn}`,
+            ? `Correct! ${displayReadingEn} (Saved to Learning Bank because Hint Mode was used.)`
+            : `Great job! ${displayReadingEn} — ${activeTarget.targetMeaningEn}`,
           recordedInBank: usedAnyHint || attempt.recordedInBank,
         },
       },

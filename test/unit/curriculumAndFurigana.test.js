@@ -154,6 +154,13 @@ test('QA-006: Every curriculum reading sentence highlights strictly 1 target mat
       false,
       `${item.id} distractors must not contain expectedReading (${prompt.expectedReading})`
     );
+    for (const accepted of prompt.acceptedReadings) {
+      assert.equal(
+        prompt.distractors.includes(accepted),
+        false,
+        `${item.id} distractors must not contain any acceptedReading (${accepted})`
+      );
+    }
   }
 });
 
@@ -297,14 +304,53 @@ test('QA-015: All 72 items keep mode-derived targetSurface, targetReading, kanji
   assert.equal(g206W.targetMeaningEn, 'friend (in 友だち)');
 
   const g210R = cardsByModeAndId.get('reading:g2-10');
-  assert.equal(g210R.targetSurface, '星');
-  assert.equal(g210R.targetReading, 'ほし');
-  assert.equal(g210R.targetMeaningEn, 'star');
-  assert.deepEqual(g210R.kanjiNotes.map((n) => n.char), ['星']);
+  assert.equal(g210R.targetSurface, '星空');
+  assert.equal(g210R.targetReading, 'ほしぞら');
+  assert.equal(g210R.targetMeaningEn, 'starry sky');
+  assert.deepEqual(g210R.kanjiNotes.map((n) => n.char), ['星', '空']);
 
   const g210W = cardsByModeAndId.get('writing:g2-10');
-  assert.equal(g210W.targetSurface, '星・光');
-  assert.equal(g210W.targetReading, 'ほし・ひかり');
-  assert.equal(g210W.targetMeaningEn, 'star · light / shine');
-  assert.deepEqual(g210W.kanjiNotes.map((n) => n.char), ['星', '光']);
+  assert.equal(g210W.targetSurface, '星空');
+  assert.equal(g210W.targetReading, 'ほしぞら');
+  assert.equal(g210W.targetMeaningEn, 'starry sky');
+  assert.deepEqual(g210W.kanjiNotes.map((n) => n.char), ['星', '空']);
+  assert.deepEqual(g210W.writingExercise.boxes.map((b) => b.char), ['星', '空']);
+});
+
+test('QA-016: Curriculum items enforce Japanese linguistic and kokugo pedagogy accuracy (g2-10, g6-12, g1-04, g1-05, g6-11)', () => {
+  const byId = new Map(CURRICULUM_ITEMS.map((item) => [item.id, item]));
+
+  // 1. g2-10: authentic Grade 2 compound 星空 (ほしぞら) with no overrides
+  const g210 = byId.get('g2-10');
+  assert.equal(g210.vocab, '星空');
+  assert.equal(g210.reading, 'ほしぞら');
+  assert.deepEqual(g210.targetKanji, ['星', '空']);
+  assert.equal(g210.readingTargetOverride, undefined);
+  assert.equal(g210.readingOverride, undefined);
+  assert.equal(g210.distractorOverride, undefined);
+  assert.equal(g210.writingTargetOverride, undefined);
+  assert.ok(getStrokeDataForChar('星')?.strokeCount > 0);
+  assert.ok(getStrokeDataForChar('空')?.strokeCount > 0);
+
+  // 2. g6-12 (俳句): uses authentic haiku counter 一句, never tanka counter 一首
+  const g612 = byId.get('g6-12');
+  assert.ok(g612.writingSentence.includes('{一句|いっく}'));
+  assert.equal(g612.writingSentence.includes('一首'), false);
+
+  // 3. g1-04 (山川): accepts both やまかわ and さんせん; さんせん is NOT a distractor
+  const g104 = byId.get('g1-04');
+  const g104Prompt = getReadingPromptForItem(g104);
+  assert.equal(g104Prompt.expectedReading, 'やまかわ');
+  assert.deepEqual(g104Prompt.acceptedReadings, ['やまかわ', 'さんせん']);
+  assert.equal(g104Prompt.distractors.includes('さんせん'), false);
+
+  // 4. g1-05 (青空): intransitive うかぶ takes particle に, not を
+  const g105 = byId.get('g1-05');
+  assert.ok(g105.writingSentence.includes('[[{青空|あおぞら}]]にゆっくりうかんでいます'));
+  assert.equal(g105.writingSentence.includes('[[{青空|あおぞら}]]を'), false);
+
+  // 5. g6-11 (推理): natural Japanese clause だれが犯人かを推理しました
+  const g611 = byId.get('g6-11');
+  assert.ok(g611.writingSentence.includes('だれが{犯人|はんにん}かを[[{推理|すいり}]]しました。'));
+  assert.equal(g611.writingSentence.includes('{犯人|はんにん}のだれかを'), false);
 });
