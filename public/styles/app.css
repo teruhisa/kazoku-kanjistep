@@ -1249,6 +1249,12 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   color: #991B1B;
 }
 
+.feedback-banner.pending {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+  color: #7C2D12;
+}
+
 .feedback-banner.gave_up {
   background: var(--warn-soft);
   border-color: var(--warn);

@@ -416,6 +416,40 @@ function isTeacherOverlayCurrentlyVisible(writingExercise) {
 }
 
 const EMPTY_BOXES_CHECK_HINT = 'Write in every character box to check';
+const EMPTY_READING_CHECK_HINT = 'Type the reading before checking.';
+
+function syncReadingSubmitButtonState(rawValue) {
+  const submitBtn = rootEl.querySelector('[data-testid="reading-submit-btn"]');
+  if (!submitBtn) return;
+
+  const locked = Boolean(currentPayload?.card?.attempt?.canAdvance);
+  const value =
+    typeof rawValue === 'string'
+      ? rawValue
+      : rootEl.querySelector('[data-testid="reading-text-input"]')?.value || '';
+  const hasReading = value.trim().length > 0;
+  const disabled = locked || !hasReading;
+
+  submitBtn.disabled = disabled;
+  submitBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+  if (!locked && !hasReading) {
+    submitBtn.title = EMPTY_READING_CHECK_HINT;
+  } else {
+    submitBtn.removeAttribute('title');
+  }
+}
+
+function submitReadingFormValue(rawValue) {
+  if (currentPayload?.card?.attempt?.canAdvance) return;
+  const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
+  if (!trimmed) {
+    cachedReadingDraft = '';
+    dispatchCommand('submit_reading', { answer: '' }, { focusTarget: 'reading-input-end' });
+    return;
+  }
+  cachedReadingDraft = trimmed;
+  dispatchCommand('submit_reading', { answer: trimmed }, { focusTarget: 'reading-input-select' });
+}
 
 function getWritingBoxStrokeProgress() {
   const totalBoxes = currentPayload?.card?.writingExercise?.boxes?.length || 0;
@@ -736,7 +770,9 @@ function renderReadingStage(payload) {
     : '';
 
   const inputValue = locked ? ex.submittedReading || '' : cachedReadingDraft;
-  const showRomajiPreview = Boolean(inputValue.trim()) && containsRomaji(inputValue);
+  const hasReadingInput = Boolean(inputValue.trim());
+  const submitDisabled = locked || !hasReadingInput;
+  const showRomajiPreview = hasReadingInput && containsRomaji(inputValue);
   const romajiPreviewKana = showRomajiPreview ? romajiToHiragana(inputValue) : '';
 
   return `
@@ -773,7 +809,11 @@ function renderReadingStage(payload) {
               spellcheck="false"
               data-testid="reading-text-input"
               ${locked ? 'disabled' : ''} />
-            <button type="submit" class="btn btn-primary" data-testid="reading-submit-btn" ${locked ? 'disabled' : ''}>
+            <button type="submit"
+              class="btn btn-primary"
+              data-testid="reading-submit-btn"
+              ${submitDisabled ? 'disabled' : ''}
+              aria-disabled="${submitDisabled ? 'true' : 'false'}"${!locked && !hasReadingInput ? ` title="${EMPTY_READING_CHECK_HINT}"` : ''}>
               Check
             </button>
           </div>
@@ -1333,9 +1373,22 @@ function wireEvents(payload) {
 
   const readingInput = rootEl.querySelector('[data-testid="reading-text-input"]');
   if (readingInput) {
+    syncReadingSubmitButtonState(readingInput.value);
     readingInput.addEventListener('input', () => {
       cachedReadingDraft = readingInput.value;
       updateRomajiPreview(readingInput.value);
+      syncReadingSubmitButtonState(readingInput.value);
+    });
+    readingInput.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Enter') return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (readingInput.disabled || currentPayload?.card?.attempt?.canAdvance) return;
+      if (!readingInput.value.trim()) {
+        e.preventDefault();
+        if (e.repeat) return;
+        submitReadingFormValue('');
+      }
     });
   }
 
@@ -1343,11 +1396,9 @@ function wireEvents(payload) {
   if (readingForm) {
     readingForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (currentPayload?.card?.attempt?.canAdvance) return;
       const input = readingForm.querySelector('input[name="reading"]');
-      if (input && input.value.trim()) {
-        cachedReadingDraft = input.value.trim();
-        dispatchCommand('submit_reading', { answer: input.value.trim() }, { focusTarget: 'reading-input-select' });
-      }
+      submitReadingFormValue(input ? input.value : '');
     });
   }
 

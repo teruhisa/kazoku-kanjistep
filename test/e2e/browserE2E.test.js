@@ -259,6 +259,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const input = document.querySelector('[data-testid="reading-text-input"]');
       const initialDraftOnNextCard = input.value;
       input.value = 'せんせい';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('[data-testid="reading-submit-btn"]').click();
       const skipDisabledAfterCorrect = document.querySelector('[data-testid="skip-btn"]').disabled;
       document.querySelector('[data-testid="hint-btn"]').click();
@@ -4880,6 +4881,223 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         `QA-046 (/prototypes): checked .radio-card border must meet WCAG 1.4.11 >= 3.0:1 (got ${JSON.stringify(r)})`
       );
     }
+
+    // 25. QA-047: Disable Check button until Reading input is non-empty, show non-penalizing bilingual
+    //     validation guidance with focus return on blank/whitespace submit, and preserve IME + Enter-to-advance.
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(100);
+
+    // 25a. Fresh Reading card -> Check starts disabled & aria-disabled="true"
+    const qa047Fresh = await browser.evaluate(`(() => {
+      const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      return {
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+        inputValue: input.value,
+        disabled: btn.disabled,
+        ariaDisabled: btn.getAttribute('aria-disabled'),
+        hasFeedback: Boolean(document.querySelector('[data-testid="attempt-feedback"]')),
+      };
+    })()`);
+    assert.equal(qa047Fresh.itemId, 'g1-01');
+    assert.equal(qa047Fresh.inputValue, '');
+    assert.equal(qa047Fresh.disabled, true, 'QA-047: reading-submit-btn must start disabled on fresh empty Reading card');
+    assert.equal(qa047Fresh.ariaDisabled, 'true');
+    assert.equal(qa047Fresh.hasFeedback, false);
+
+    // 25b. IME composition Enter (isComposing=true / keyCode=229) on empty input must be ignored
+    const qa047ImeIgnored = await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
+      const k229 = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      Object.defineProperty(k229, 'keyCode', { value: 229 });
+      input.dispatchEvent(k229);
+      return {
+        hasFeedback: Boolean(document.querySelector('[data-testid="attempt-feedback"]')),
+        bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+      };
+    })()`);
+    assert.equal(qa047ImeIgnored.hasFeedback, false, 'QA-047: IME composition Enter must not trigger validation feedback');
+    assert.equal(qa047ImeIgnored.bankCount, '0');
+
+    // 25c. Typing whitespace '   ' keeps Check disabled; pressing Enter shows bilingual guidance, status='pending',
+    //      zero Learning Bank penalty, and keeps focus on reading-text-input
+    await browser.evaluate(`document.querySelector('[data-testid="reading-text-input"]').focus()`);
+    await browser.send('Input.insertText', { text: '   ' });
+    await sleep(60);
+
+    const qa047WhitespaceState = await browser.evaluate(`(() => {
+      const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      return {
+        value: input.value,
+        disabled: btn.disabled,
+        ariaDisabled: btn.getAttribute('aria-disabled'),
+      };
+    })()`);
+    assert.equal(qa047WhitespaceState.value, '   ');
+    assert.equal(qa047WhitespaceState.disabled, true, 'QA-047: Check must remain disabled for whitespace-only input');
+    assert.equal(qa047WhitespaceState.ariaDisabled, 'true');
+
+    await pressEnter();
+    const qa047AfterWhitespaceEnter = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+      const fb = document.querySelector('[data-testid="attempt-feedback"]');
+      return {
+        status: state.card.attempt.status,
+        recordedInBank: state.card.attempt.recordedInBank,
+        bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+        feedbackRole: fb?.getAttribute('role') || null,
+        feedbackAriaLive: fb?.getAttribute('aria-live') || null,
+        feedbackJa: fb?.querySelector('.feedback-ja')?.textContent?.trim() || '',
+        feedbackEn: fb?.querySelector('.feedback-en')?.textContent?.trim() || '',
+        inputFocused: document.activeElement === input,
+        inputValue: input.value,
+        btnDisabled: btn.disabled,
+        btnAriaDisabled: btn.getAttribute('aria-disabled'),
+      };
+    })()`);
+    assert.equal(qa047AfterWhitespaceEnter.status, 'pending', 'QA-047: Blank/whitespace Enter must keep attempt status=pending');
+    assert.equal(qa047AfterWhitespaceEnter.recordedInBank, false, 'QA-047: Blank/whitespace Enter must not record in Learning Bank');
+    assert.equal(qa047AfterWhitespaceEnter.bankCount, '0');
+    assert.equal(qa047AfterWhitespaceEnter.feedbackRole, 'status');
+    assert.equal(qa047AfterWhitespaceEnter.feedbackAriaLive, 'polite');
+    assert.equal(qa047AfterWhitespaceEnter.feedbackJa, 'よみかたを入力してからチェックしよう！');
+    assert.equal(qa047AfterWhitespaceEnter.feedbackEn, 'Type the reading before checking.');
+    assert.equal(qa047AfterWhitespaceEnter.inputFocused, true, 'QA-047: Focus must stay on reading-text-input after empty Enter');
+    assert.equal(qa047AfterWhitespaceEnter.inputValue, '');
+    assert.equal(qa047AfterWhitespaceEnter.btnDisabled, true);
+    assert.equal(qa047AfterWhitespaceEnter.btnAriaDisabled, 'true');
+
+    // 25d. Direct reading-form submit while empty (with focus elsewhere) returns focus to reading-text-input without penalty
+    const qa047DirectFormSubmit = await browser.evaluate(`(() => {
+      document.activeElement?.blur();
+      const form = document.querySelector('[data-action="reading-form"]');
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      const state = window.__KANJI_APP__.getState();
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      const fb = document.querySelector('[data-testid="attempt-feedback"]');
+      return {
+        status: state.card.attempt.status,
+        bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+        feedbackJa: fb?.querySelector('.feedback-ja')?.textContent?.trim() || '',
+        feedbackEn: fb?.querySelector('.feedback-en')?.textContent?.trim() || '',
+        inputFocused: document.activeElement === input,
+      };
+    })()`);
+    assert.equal(qa047DirectFormSubmit.status, 'pending');
+    assert.equal(qa047DirectFormSubmit.bankCount, '0');
+    assert.equal(qa047DirectFormSubmit.feedbackJa, 'よみかたを入力してからチェックしよう！');
+    assert.equal(qa047DirectFormSubmit.feedbackEn, 'Type the reading before checking.');
+    assert.equal(qa047DirectFormSubmit.inputFocused, true, 'QA-047: Empty form submit must return focus to reading-text-input');
+
+    // 25e. Typing 'gakkou' immediately enables Check and stays enabled across Hint, 4-Choice Hint, and Drawer toggle
+    await browser.send('Input.insertText', { text: 'gakkou' });
+    await sleep(60);
+
+    const qa047EnabledAndPreserved = await browser.evaluate(`(() => {
+      const readBtn = () => {
+        const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+        const inp = document.querySelector('[data-testid="reading-text-input"]');
+        return {
+          value: inp.value,
+          disabled: btn.disabled,
+          ariaDisabled: btn.getAttribute('aria-disabled'),
+        };
+      };
+      const afterType = readBtn();
+
+      document.querySelector('[data-testid="hint-btn"]').click();
+      const afterEnglishHint = readBtn();
+
+      document.querySelector('[data-testid="choice-hint-btn"]').click();
+      const afterChoiceHint = readBtn();
+
+      document.querySelector('[data-testid="learning-bank-toggle"]').click();
+      document.querySelector('[data-testid="close-learning-bank-btn"]').click();
+      const afterDrawerToggle = readBtn();
+
+      // Clearing back to '' immediately re-disables Check
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const afterClear = readBtn();
+
+      // Replacing with whitespace only also keeps Check disabled
+      input.value = '   ';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const afterSpacesOnly = readBtn();
+
+      return {
+        afterType,
+        afterEnglishHint,
+        afterChoiceHint,
+        afterDrawerToggle,
+        afterClear,
+        afterSpacesOnly,
+      };
+    })()`);
+    assert.deepEqual(qa047EnabledAndPreserved.afterType, { value: 'gakkou', disabled: false, ariaDisabled: 'false' });
+    assert.deepEqual(qa047EnabledAndPreserved.afterEnglishHint, { value: 'gakkou', disabled: false, ariaDisabled: 'false' });
+    assert.deepEqual(qa047EnabledAndPreserved.afterChoiceHint, { value: 'gakkou', disabled: false, ariaDisabled: 'false' });
+    assert.deepEqual(qa047EnabledAndPreserved.afterDrawerToggle, { value: 'gakkou', disabled: false, ariaDisabled: 'false' });
+    assert.deepEqual(qa047EnabledAndPreserved.afterClear, { value: '', disabled: true, ariaDisabled: 'true' });
+    assert.deepEqual(qa047EnabledAndPreserved.afterSpacesOnly, { value: '   ', disabled: true, ariaDisabled: 'true' });
+
+    // 25f. Typing valid answer 'gakkou' and submitting resolves cleanly, disables Check while locked,
+    //      and Enter-to-advance moves to g1-02 with empty input focused and Check disabled again
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.focus();
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await browser.send('Input.insertText', { text: 'gakkou' });
+    await sleep(60);
+    await pressEnter();
+
+    const qa047AfterValidSubmit = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+      return {
+        itemId: state.card.itemId,
+        status: state.card.attempt.status,
+        canAdvance: state.card.attempt.canAdvance,
+        btnDisabled: btn.disabled,
+        btnAriaDisabled: btn.getAttribute('aria-disabled'),
+      };
+    })()`);
+    assert.equal(qa047AfterValidSubmit.itemId, 'g1-01');
+    assert.equal(qa047AfterValidSubmit.status, 'correct');
+    assert.equal(qa047AfterValidSubmit.canAdvance, true);
+    assert.equal(qa047AfterValidSubmit.btnDisabled, true);
+    assert.equal(qa047AfterValidSubmit.btnAriaDisabled, 'true');
+
+    await pressEnter();
+    const qa047AfterEnterAdvance = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+      return {
+        itemId: state.card.itemId,
+        inputFocused: document.activeElement === input,
+        inputValue: input.value,
+        btnDisabled: btn.disabled,
+        btnAriaDisabled: btn.getAttribute('aria-disabled'),
+      };
+    })()`);
+    assert.equal(qa047AfterEnterAdvance.itemId, 'g1-02', 'QA-047: Post-resolution Enter-to-advance must remain intact');
+    assert.equal(qa047AfterEnterAdvance.inputFocused, true);
+    assert.equal(qa047AfterEnterAdvance.inputValue, '');
+    assert.equal(qa047AfterEnterAdvance.btnDisabled, true, 'QA-047: Next fresh Reading card must start with Check disabled');
+    assert.equal(qa047AfterEnterAdvance.btnAriaDisabled, 'true');
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
