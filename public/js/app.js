@@ -649,7 +649,7 @@ function renderWritingStage(payload, designSlug) {
           </div>
         </div>
 
-        <div class="writing-boxes-grid" data-testid="writing-boxes-grid">
+        <div class="writing-boxes-grid" data-box-count="${ex.boxes.length}" data-testid="writing-boxes-grid">
           ${boxesHtml}
         </div>
 

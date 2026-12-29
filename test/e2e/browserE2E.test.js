@@ -254,12 +254,238 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(cleanTypingAudit.status, 'correct');
     assert.equal(cleanTypingAudit.bankCount, '1', 'Clean typed reading answer must not add item to Learning Bank');
 
-    // 3. Switch to Design B (Pencil Workbench) & Writing Mode -> test 4x4 dotted canvases + synthetic Apple Pencil stroke drawing
+    // 3. Switch to Design B (Pencil Workbench) & Writing Mode -> test QA-005 responsive grid + 4x4 dotted canvases + Apple Pencil strokes
     await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
     await sleep(200);
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
     await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
     await sleep(200);
+
+    // 3a. QA-005: Verify iPad Landscape (1024x768) in pencil-workbench keeps 2-char (学校) and 3-char (図書館)
+    //     boxes strictly on ONE horizontal row with square canvases, zero overflow, and Check My Kanji above the fold!
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(150);
+
+    const qa005G1Ipad = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const grid = document.querySelector('[data-testid="writing-boxes-grid"]');
+      const b0 = document.querySelector('[data-testid="writing-box-0"]').getBoundingClientRect();
+      const b1 = document.querySelector('[data-testid="writing-box-1"]').getBoundingClientRect();
+      const c0 = document.querySelector('[data-testid="kanji-canvas-0"]').getBoundingClientRect();
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
+      const pane = document.querySelector('[data-testid="writing-canvas-pane"]');
+      return {
+        boxCountAttr: grid?.dataset?.boxCount,
+        b0: { top: b0.top, right: b0.right, left: b0.left, width: b0.width },
+        b1: { top: b1.top, right: b1.right, left: b1.left, width: b1.width },
+        c0: { width: c0.width, height: c0.height },
+        checkBtnBottom: checkBtn.bottom,
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        paneOverflow: pane.scrollWidth > pane.clientWidth,
+      };
+    })()`);
+    assert.equal(qa005G1Ipad.boxCountAttr, '2');
+    assert.ok(
+      Math.abs(qa005G1Ipad.b0.top - qa005G1Ipad.b1.top) <= 1,
+      `QA-005: G1 学校 boxes must sit strictly side-by-side on one row at 1024x768 (top0=${qa005G1Ipad.b0.top}, top1=${qa005G1Ipad.b1.top})`
+    );
+    assert.ok(
+      qa005G1Ipad.b0.right < qa005G1Ipad.b1.left,
+      `QA-005: G1 box0.right (${qa005G1Ipad.b0.right}) must be strictly left of box1.left (${qa005G1Ipad.b1.left})`
+    );
+    assert.ok(
+      Math.abs(qa005G1Ipad.c0.width - qa005G1Ipad.c0.height) <= 1,
+      `QA-005: G1 canvas0 must be strictly square (${qa005G1Ipad.c0.width}x${qa005G1Ipad.c0.height})`
+    );
+    assert.ok(
+      qa005G1Ipad.checkBtnBottom <= 768,
+      `QA-005: G1 Check My Kanji must fit above 768px fold on iPad Landscape (bottom=${qa005G1Ipad.checkBtnBottom})`
+    );
+    assert.equal(qa005G1Ipad.docOverflow, false, 'QA-005: G1 must have no horizontal document overflow at 1024x768');
+    assert.equal(qa005G1Ipad.paneOverflow, false, 'QA-005: G1 must have no horizontal canvas-pane overflow at 1024x768');
+
+    // Switch to Grade 3 (図書館 — 3 boxes) at 1024x768
+    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-3"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-2"]');
+    await sleep(150);
+
+    const qa005G3Ipad = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const grid = document.querySelector('[data-testid="writing-boxes-grid"]');
+      const boxes = [0, 1, 2].map((i) => document.querySelector('[data-testid="writing-box-' + i + '"]').getBoundingClientRect());
+      const canvases = [0, 1, 2].map((i) => {
+        const el = document.querySelector('[data-testid="kanji-canvas-' + i + '"]');
+        const r = el.getBoundingClientRect();
+        return { cssW: r.width, cssH: r.height, backingW: el.width, backingH: el.height };
+      });
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
+      const pane = document.querySelector('[data-testid="writing-canvas-pane"]');
+      return {
+        vocab: window.__KANJI_APP__.getState().card.vocab,
+        boxCountAttr: grid?.dataset?.boxCount,
+        boxes: boxes.map((b) => ({ top: b.top, left: b.left, right: b.right, width: b.width })),
+        canvases,
+        checkBtnBottom: checkBtn.bottom,
+        docScrollWidth: document.documentElement.scrollWidth,
+        docClientWidth: document.documentElement.clientWidth,
+        paneScrollWidth: pane.scrollWidth,
+        paneClientWidth: pane.clientWidth,
+      };
+    })()`);
+    assert.equal(qa005G3Ipad.vocab, '図書館');
+    assert.equal(qa005G3Ipad.boxCountAttr, '3');
+    assert.ok(
+      Math.abs(qa005G3Ipad.boxes[0].top - qa005G3Ipad.boxes[1].top) <= 1 &&
+        Math.abs(qa005G3Ipad.boxes[1].top - qa005G3Ipad.boxes[2].top) <= 1,
+      `QA-005: G3 図書館 all 3 boxes must sit strictly on ONE horizontal row at 1024x768 (tops=${qa005G3Ipad.boxes.map((b) => b.top).join(',')})`
+    );
+    assert.ok(
+      qa005G3Ipad.boxes[0].right < qa005G3Ipad.boxes[1].left &&
+        qa005G3Ipad.boxes[1].right < qa005G3Ipad.boxes[2].left,
+      'QA-005: G3 図書館 3 boxes must be strictly left-to-right without overlap'
+    );
+    for (const [idx, c] of qa005G3Ipad.canvases.entries()) {
+      assert.ok(
+        Math.abs(c.cssW - c.cssH) <= 1,
+        `QA-005: G3 canvas ${idx} must be strictly square (${c.cssW}x${c.cssH})`
+      );
+      assert.equal(c.backingW, c.backingH, `QA-005: G3 canvas ${idx} backing buffer must be square`);
+    }
+    assert.ok(
+      qa005G3Ipad.docScrollWidth <= qa005G3Ipad.docClientWidth,
+      `QA-005: G3 must have no document horizontal overflow at 1024x768 (${qa005G3Ipad.docScrollWidth} > ${qa005G3Ipad.docClientWidth})`
+    );
+    assert.ok(
+      qa005G3Ipad.paneScrollWidth <= qa005G3Ipad.paneClientWidth,
+      `QA-005: G3 must have no canvas-pane horizontal overflow at 1024x768 (${qa005G3Ipad.paneScrollWidth} > ${qa005G3Ipad.paneClientWidth})`
+    );
+    assert.ok(
+      qa005G3Ipad.checkBtnBottom <= 768,
+      `QA-005: G3 Check My Kanji must fit above 768px fold on iPad Landscape (bottom=${qa005G3Ipad.checkBtnBottom})`
+    );
+
+    // Restore Desktop 1280x920 WITHOUT re-rendering -> verify G3 図書館 stays on 1 row above 920px fold
+    // AND ResizeObserver updates canvas backing buffer live!
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(180);
+
+    const qa005G3Desktop = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const boxes = [0, 1, 2].map((i) => document.querySelector('[data-testid="writing-box-' + i + '"]').getBoundingClientRect());
+      const c0El = document.querySelector('[data-testid="kanji-canvas-0"]');
+      const c0Rect = c0El.getBoundingClientRect();
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
+      return {
+        dpr,
+        tops: boxes.map((b) => b.top),
+        c0CssW: c0Rect.width,
+        c0CssH: c0Rect.height,
+        c0BackingW: c0El.width,
+        c0BackingH: c0El.height,
+        checkBtnBottom: checkBtn.bottom,
+      };
+    })()`);
+    assert.ok(
+      Math.abs(qa005G3Desktop.tops[0] - qa005G3Desktop.tops[1]) <= 1 &&
+        Math.abs(qa005G3Desktop.tops[1] - qa005G3Desktop.tops[2]) <= 1,
+      `QA-005: G3 図書館 all 3 boxes must sit on ONE horizontal row on Desktop 1280x920 (tops=${qa005G3Desktop.tops.join(',')})`
+    );
+    assert.ok(
+      qa005G3Desktop.checkBtnBottom <= 920,
+      `QA-005: G3 Check My Kanji must fit above 920px fold on Desktop (bottom=${qa005G3Desktop.checkBtnBottom})`
+    );
+    assert.ok(
+      qa005G3Desktop.c0BackingW > qa005G3Ipad.canvases[0].backingW,
+      `QA-005: ResizeObserver must grow canvas backing buffer live on 1024x768 -> 1280x920 (${qa005G3Ipad.canvases[0].backingW} -> ${qa005G3Desktop.c0BackingW})`
+    );
+    assert.ok(
+      Math.abs(qa005G3Desktop.c0BackingW - Math.round(qa005G3Desktop.c0CssW * qa005G3Desktop.dpr)) <= qa005G3Desktop.dpr,
+      `QA-005: Desktop backing buffer must match rendered rect*dpr (${qa005G3Desktop.c0BackingW} vs ${Math.round(qa005G3Desktop.c0CssW * qa005G3Desktop.dpr)})`
+    );
+
+    // 3b. QA-005 Mobile (390x844, <=519px): verify single-column stacking, strictly square canvases,
+    //     zero horizontal overflow, AND live ResizeObserver backing-buffer sync!
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(180);
+
+    const qa005Mobile = await browser.evaluate(`(() => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const boxes = [0, 1, 2].map((i) => document.querySelector('[data-testid="writing-box-' + i + '"]').getBoundingClientRect());
+      const canvases = [0, 1, 2].map((i) => {
+        const el = document.querySelector('[data-testid="kanji-canvas-' + i + '"]');
+        const r = el.getBoundingClientRect();
+        return { cssW: r.width, cssH: r.height, backingW: el.width, backingH: el.height };
+      });
+      const pane = document.querySelector('[data-testid="writing-canvas-pane"]');
+      return {
+        dpr,
+        boxes: boxes.map((b) => ({ top: b.top, bottom: b.bottom, left: b.left, width: b.width })),
+        canvases,
+        docScrollWidth: document.documentElement.scrollWidth,
+        docClientWidth: document.documentElement.clientWidth,
+        paneScrollWidth: pane.scrollWidth,
+        paneClientWidth: pane.clientWidth,
+      };
+    })()`);
+    assert.ok(
+      qa005Mobile.boxes[0].bottom < qa005Mobile.boxes[1].top &&
+        qa005Mobile.boxes[1].bottom < qa005Mobile.boxes[2].top,
+      `QA-005: Mobile <=519px must stack boxes cleanly in 1 column (${JSON.stringify(qa005Mobile.boxes)})`
+    );
+    assert.ok(
+      Math.abs(qa005Mobile.boxes[0].left - qa005Mobile.boxes[1].left) <= 1 &&
+        Math.abs(qa005Mobile.boxes[1].left - qa005Mobile.boxes[2].left) <= 1,
+      'QA-005: Stacked mobile boxes must align in a single centered column'
+    );
+    for (const [idx, c] of qa005Mobile.canvases.entries()) {
+      assert.ok(
+        Math.abs(c.cssW - c.cssH) <= 1,
+        `QA-005: Mobile canvas ${idx} must remain strictly square (${c.cssW}x${c.cssH})`
+      );
+      assert.equal(c.backingW, c.backingH, `QA-005: Mobile canvas ${idx} backing buffer must remain square`);
+      assert.equal(
+        c.backingW,
+        Math.round(c.cssW * qa005Mobile.dpr),
+        `QA-005: ResizeObserver must update mobile canvas ${idx} backing buffer live to Math.round(rect.width * dpr)`
+      );
+    }
+    assert.ok(
+      qa005Mobile.docScrollWidth <= qa005Mobile.docClientWidth,
+      `QA-005: Mobile 390x844 must have zero document horizontal overflow (${qa005Mobile.docScrollWidth} > ${qa005Mobile.docClientWidth})`
+    );
+    assert.ok(
+      qa005Mobile.paneScrollWidth <= qa005Mobile.paneClientWidth,
+      `QA-005: Mobile 390x844 must have zero canvas-pane horizontal overflow (${qa005Mobile.paneScrollWidth} > ${qa005Mobile.paneClientWidth})`
+    );
+
+    // Restore Desktop 1280x920 and return cleanly to Grade 1 学校
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(150);
+
+    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-1"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-1"]');
+    await sleep(150);
 
     // Draw free-form Apple Pencil strokes directly on Canvas 0 and Canvas 1
     const drawRes = await browser.evaluate(`(() => {

@@ -204,3 +204,99 @@ test('QA-003: KanjiCanvasPad falls back cleanly when Path2D.addPath is unavailab
     globalThis.Path2D = prevPath2D;
   }
 });
+
+test('QA-005: KanjiCanvasPad.resize() allows square canvases down to 120px with 220px fallback', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 2 };
+
+  try {
+    let mockWidth = 158;
+    const { canvas } = createMockCanvasEnv();
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: mockWidth, height: mockWidth });
+
+    const pad = new KanjiCanvasPad(canvas);
+    assert.equal(pad.cssSize, 158, '3-char box at 158px must not be forced up to 180px');
+    assert.equal(canvas.width, 316);
+    assert.equal(canvas.height, 316);
+
+    mockWidth = 96;
+    pad.resize();
+    assert.equal(pad.cssSize, 120, 'Very small rect must clamp to 120px minimum floor');
+    assert.equal(canvas.width, 240);
+    assert.equal(canvas.height, 240);
+
+    mockWidth = 0;
+    pad.resize();
+    assert.equal(pad.cssSize, 220, 'Zero/unmeasured rect must fall back to 220px');
+    assert.equal(canvas.width, 440);
+    assert.equal(canvas.height, 440);
+
+    pad.destroy();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('QA-005: KanjiCanvasPad attaches live ResizeObserver, updates backing buffer on width change, and disconnects on destroy', () => {
+  const prevWindow = globalThis.window;
+  const prevResizeObserver = globalThis.ResizeObserver;
+  globalThis.window = { devicePixelRatio: 2 };
+
+  const observed = [];
+  let observerCallback = null;
+  let disconnectCalls = 0;
+
+  class MockResizeObserver {
+    constructor(cb) {
+      observerCallback = cb;
+    }
+    observe(target) {
+      observed.push(target);
+    }
+    disconnect() {
+      disconnectCalls += 1;
+    }
+  }
+
+  globalThis.ResizeObserver = MockResizeObserver;
+
+  try {
+    let mockWidth = 165;
+    const { canvas, drawOps } = createMockCanvasEnv();
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: mockWidth, height: mockWidth });
+
+    const pad = new KanjiCanvasPad(canvas);
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0], canvas);
+    assert.equal(canvas.width, 330);
+    assert.equal(canvas.height, 330);
+
+    // Unchanged width callback must not trigger redundant redraw
+    drawOps.length = 0;
+    observerCallback();
+    assert.equal(drawOps.length, 0, 'Unchanged width must skip redundant resize/redraw');
+
+    // Live resize to wider desktop/mobile box updates backing canvas immediately
+    mockWidth = 255;
+    observerCallback();
+    assert.equal(pad.cssSize, 255);
+    assert.equal(canvas.width, 510);
+    assert.equal(canvas.height, 510);
+    assert.ok(drawOps.length > 0, 'Width change must trigger live redraw');
+
+    // Hidden element (width 0) must not reset canvas to fallback
+    mockWidth = 0;
+    drawOps.length = 0;
+    observerCallback();
+    assert.equal(pad.cssSize, 255);
+    assert.equal(canvas.width, 510);
+    assert.equal(drawOps.length, 0);
+
+    // destroy() disconnects ResizeObserver cleanly
+    pad.destroy();
+    assert.equal(disconnectCalls, 1);
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.ResizeObserver = prevResizeObserver;
+  }
+});

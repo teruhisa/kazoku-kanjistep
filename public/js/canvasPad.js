@@ -11,6 +11,9 @@
  *  - Captures normalized [0..100] x [0..100] stroke polylines for evaluation
  */
 
+const DEFAULT_CSS_SIZE = 220;
+const MIN_CSS_SIZE = 120;
+
 export class KanjiCanvasPad {
   constructor(
     canvas,
@@ -48,7 +51,19 @@ export class KanjiCanvasPad {
     this.canvas.addEventListener('pointerup', this._handlePointerUp);
     this.canvas.addEventListener('pointercancel', this._handlePointerUp);
 
+    this._lastObservedWidth = null;
+    this._resizeObserver = null;
     this.resize();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this._resizeObserver = new ResizeObserver(() => {
+        const nextWidth = Math.round(this.canvas.getBoundingClientRect().width || 0);
+        if (nextWidth > 0 && nextWidth !== this._lastObservedWidth) {
+          this.resize();
+        }
+      });
+      this._resizeObserver.observe(this.canvas);
+    }
   }
 
   setOptions({ pencilOnly, gridColor, inkColor, teacherColor, teacherAlpha } = {}) {
@@ -71,7 +86,9 @@ export class KanjiCanvasPad {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const cssSize = Math.max(180, Math.round(rect.width || 240));
+    const measuredWidth = Math.round(rect.width || 0);
+    this._lastObservedWidth = measuredWidth;
+    const cssSize = Math.max(MIN_CSS_SIZE, measuredWidth || DEFAULT_CSS_SIZE);
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     this.cssSize = cssSize;
     this.dpr = dpr;
@@ -82,8 +99,8 @@ export class KanjiCanvasPad {
 
   _getNormalizedPoint(e) {
     const rect = this.canvas.getBoundingClientRect();
-    const width = rect.width || this.cssSize || 240;
-    const height = rect.height || this.cssSize || 240;
+    const width = rect.width || this.cssSize || DEFAULT_CSS_SIZE;
+    const height = rect.height || this.cssSize || DEFAULT_CSS_SIZE;
     const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / width) * 100));
     const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / height) * 100));
     const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.52;
@@ -279,7 +296,7 @@ export class KanjiCanvasPad {
   }
 
   redraw() {
-    const size = this.cssSize || 240;
+    const size = this.cssSize || DEFAULT_CSS_SIZE;
     const ctx = this.ctx;
     ctx.save();
     ctx.setTransform(this.dpr || 1, 0, 0, this.dpr || 1, 0, 0);
@@ -290,6 +307,10 @@ export class KanjiCanvasPad {
   }
 
   destroy() {
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
     this.canvas.removeEventListener('pointerdown', this._handlePointerDown);
     this.canvas.removeEventListener('pointermove', this._handlePointerMove);
     this.canvas.removeEventListener('pointerup', this._handlePointerUp);
