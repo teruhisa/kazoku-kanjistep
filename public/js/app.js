@@ -403,7 +403,7 @@ function renderHintPanel(card) {
         <span>Vocab: ${escapeHtml(card.hint.vocabMeaningEn)}</span>
       </div>
       <p class="hint-sentence-en" data-testid="english-hint-sentence">${escapeHtml(card.hint.sentenceEn)}</p>
-      <p class="hint-vocab-en">Target word: <strong>${escapeHtml(card.mode === 'writing' ? card.reading : card.vocab)}</strong> = ${escapeHtml(card.hint.vocabMeaningEn)}</p>
+      <p class="hint-vocab-en" data-testid="english-hint-target">Target word: <strong>${escapeHtml(card.mode === 'writing' ? card.targetReading : card.targetSurface)}</strong> = ${escapeHtml(card.hint.vocabMeaningEn)}</p>
       ${
         card.attempt.recordedInBank
           ? '<span class="hint-bank-note">★ Saved to Learning Bank so you can practice it again without hints.</span>'
@@ -618,7 +618,7 @@ function renderWritingStage(payload, designSlug) {
           <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
             ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)}
           </span>
-          <span class="furigana-rule-pill">Write Vocab: 「${escapeHtml(card.reading)}」</span>
+          <span class="furigana-rule-pill" data-testid="writing-target-header">Write Vocab: 「${escapeHtml(card.targetReading)}」</span>
         </div>
 
         <div class="sentence-box" data-testid="sentence-display">
@@ -707,7 +707,7 @@ function renderWritingStage(payload, designSlug) {
           ex.showStrokeOrderDemo
             ? `<div class="stroke-demo-section" data-testid="stroke-order-demo">
                  <div class="stroke-demo-title">
-                   <span>🖌️ Stroke-by-Stroke Order Guide (書きじゅん) — ${escapeHtml(card.vocab)}</span>
+                   <span data-testid="stroke-demo-heading">🖌️ Stroke-by-Stroke Order Guide (書きじゅん) — ${escapeHtml(card.targetSurface)}</span>
                    <div class="stroke-demo-title-actions">
                      <span class="stroke-demo-subtitle">Follow kanji in order (1st → 2nd → …)</span>
                      <button type="button" class="mini-btn stroke-replay-all-btn" data-action="replay-all-strokes" data-testid="replay-all-strokes-btn">

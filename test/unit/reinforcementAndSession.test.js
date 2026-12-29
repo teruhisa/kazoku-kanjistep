@@ -520,3 +520,71 @@ test('QA-014: submitWritingAttempt never throws or produces null/NaN scores for 
     assert.equal(serialized.includes('NaN'), false);
   }
 });
+
+test('QA-015: Feedback banners and Learning Bank entries use active mode targetSurface/targetReading/targetMeaningEn', () => {
+  // 1. g2-04 Writing Give Up uses "春・夏" (spring · summer), NEVER mismatched "春夏"
+  let state = createInitialAppState({ grade: 2, mode: 'writing' });
+  while (getCurrentSessionItem(state)?.id !== 'g2-04') {
+    state = advanceToNextItem(state);
+  }
+  const g204WritingGiveUp = giveUpCurrentItem(state);
+  assert.match(g204WritingGiveUp.session.attempt.feedbackJa, /「春・夏」/);
+  assert.equal(g204WritingGiveUp.session.attempt.feedbackJa.includes('春夏'), false);
+  assert.match(g204WritingGiveUp.session.attempt.feedbackEn, /"春・夏" \(spring · summer\)/);
+
+  const g204Payload = buildSduiPayload(g204WritingGiveUp);
+  const g204BankEntry = g204Payload.learningBank.entries.find((e) => e.key === 'writing:g2-04');
+  assert.ok(g204BankEntry);
+  assert.equal(g204BankEntry.vocab, '春・夏');
+  assert.equal(g204BankEntry.reading, 'はる・なつ');
+  assert.equal(g204BankEntry.vocabMeaningEn, 'spring · summer');
+
+  // 2. g2-04 Writing self-approved correct uses "春・夏"
+  const g204Correct = submitWritingAttempt(state, {
+    boxStrokes: [
+      [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
+      [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
+    ],
+    selfApproved: true,
+  });
+  assert.match(g204Correct.session.attempt.feedbackJa, /「春・夏」/);
+  assert.equal(g204Correct.session.attempt.feedbackJa.includes('春夏'), false);
+  assert.match(g204Correct.session.attempt.feedbackEn, /"春・夏" \(spring · summer\)/);
+
+  // 3. g2-06 Reading & Writing cleanly use "友" / "とも" (friend (in 友だち))
+  let g206Read = createInitialAppState({ grade: 2, mode: 'reading' });
+  while (getCurrentSessionItem(g206Read)?.id !== 'g2-06') {
+    g206Read = advanceToNextItem(g206Read);
+  }
+  const g206ReadCorrect = submitReadingAnswer(g206Read, 'とも');
+  assert.equal(g206ReadCorrect.session.attempt.status, 'correct');
+  assert.match(g206ReadCorrect.session.attempt.feedbackEn, /"とも" — friend \(in 友だち\)/);
+
+  let g206Write = createInitialAppState({ grade: 2, mode: 'writing' });
+  while (getCurrentSessionItem(g206Write)?.id !== 'g2-06') {
+    g206Write = advanceToNextItem(g206Write);
+  }
+  const g206WriteGiveUp = giveUpCurrentItem(g206Write);
+  assert.match(g206WriteGiveUp.session.attempt.feedbackJa, /「友」/);
+  assert.equal(g206WriteGiveUp.session.attempt.feedbackJa.includes('「友だち」'), false);
+
+  // 4. g2-10 Writing Give Up uses "星・光" (star · light / shine), NEVER "星光"
+  let g210Write = createInitialAppState({ grade: 2, mode: 'writing' });
+  while (getCurrentSessionItem(g210Write)?.id !== 'g2-10') {
+    g210Write = advanceToNextItem(g210Write);
+  }
+  const g210GiveUp = giveUpCurrentItem(g210Write);
+  assert.match(g210GiveUp.session.attempt.feedbackJa, /「星・光」/);
+  assert.equal(g210GiveUp.session.attempt.feedbackJa.includes('星光'), false);
+  assert.match(g210GiveUp.session.attempt.feedbackEn, /"星・光" \(star · light \/ shine\)/);
+
+  // 5. g1-07 Writing cleanly uses both 森 and 林 ("森林")
+  let g107Write = createInitialAppState({ grade: 1, mode: 'writing' });
+  while (getCurrentSessionItem(g107Write)?.id !== 'g1-07') {
+    g107Write = advanceToNextItem(g107Write);
+  }
+  const g107GiveUp = giveUpCurrentItem(g107Write);
+  assert.match(g107GiveUp.session.attempt.feedbackJa, /「森林」/);
+  const g107Payload = buildSduiPayload(g107GiveUp);
+  assert.deepEqual(g107Payload.card.writingExercise.boxes.map((b) => b.char), ['森', '林']);
+});

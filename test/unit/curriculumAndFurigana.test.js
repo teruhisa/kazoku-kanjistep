@@ -14,6 +14,8 @@ import {
   isValidElementaryGrade,
 } from '../../src/domain/curriculum.js';
 import { tokenizeSentenceForGrade } from '../../src/domain/furiganaTokenizer.js';
+import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
+import { advanceToNextItem, createInitialAppState } from '../../src/domain/sessionEngine.js';
 
 test('MEXT 2020 dataset covers exact 1,026 elementary kanji (Grades 1–6) and excludes middle school', () => {
   const meta = getMextDatasetMeta();
@@ -153,4 +155,156 @@ test('QA-006: Every curriculum reading sentence highlights strictly 1 target mat
       `${item.id} distractors must not contain expectedReading (${prompt.expectedReading})`
     );
   }
+});
+
+test('QA-015: All 72 items keep mode-derived targetSurface, targetReading, kanjiNotes, boxes, and KanjiVG strokes strictly aligned in Reading and Writing', () => {
+  assert.equal(CURRICULUM_ITEMS.length, 72);
+
+  let checkedReading = 0;
+  let checkedWriting = 0;
+  const cardsByModeAndId = new Map();
+
+  for (let grade = 1; grade <= 6; grade += 1) {
+    for (const mode of ['reading', 'writing']) {
+      let state = createInitialAppState({ grade, mode });
+      while (!state.session.finished) {
+        const payload = buildSduiPayload(state);
+        const card = payload.card;
+        assert.ok(card, `Grade ${grade} ${mode} card must exist`);
+        cardsByModeAndId.set(`${mode}:${card.itemId}`, card);
+
+        const item = CURRICULUM_ITEMS.find((it) => it.id === card.itemId);
+        assert.ok(item, `Item ${card.itemId} exists`);
+
+        // Verify every target kanji in item.targetKanji exists in kanjiStrokes.json
+        for (const ch of item.targetKanji) {
+          const strokeObj = getStrokeDataForChar(ch);
+          assert.ok(
+            strokeObj && strokeObj.strokeCount >= 1 && Array.isArray(strokeObj.strokes) && strokeObj.strokes.length === strokeObj.strokeCount,
+            `${item.id}: targetKanji "${ch}" must exist in kanjiStrokes.json with authentic strokes`
+          );
+        }
+
+        if (mode === 'reading') {
+          checkedReading += 1;
+          const ex = card.readingExercise;
+          assert.ok(ex, `${item.id} has readingExercise`);
+          assert.equal(card.targetSurface, ex.targetSurface, `${item.id} Reading targetSurface matches readingExercise`);
+          assert.equal(card.targetReading, ex.expectedReading, `${item.id} Reading targetReading matches readingExercise`);
+          assert.equal(card.hint.targetSurface, ex.targetSurface);
+          assert.equal(card.hint.targetReading, ex.expectedReading);
+
+          const expectedReadingKanji = [...new Set([...card.targetSurface].filter(isKanjiCharacter))];
+          assert.deepEqual(
+            card.kanjiNotes.map((n) => n.char),
+            expectedReadingKanji,
+            `${item.id} Reading kanjiNotes must strictly match active reading target kanji`
+          );
+          for (const ch of expectedReadingKanji) {
+            const strokeObj = getStrokeDataForChar(ch);
+            assert.ok(strokeObj && strokeObj.strokeCount >= 1, `${item.id} Reading target "${ch}" exists in kanjiStrokes.json`);
+          }
+        } else {
+          checkedWriting += 1;
+          const ex = card.writingExercise;
+          assert.ok(ex, `${item.id} has writingExercise`);
+
+          const writingTokens = card.sentence.tokens.filter((t) => t.kind === 'target_writing');
+          assert.ok(writingTokens.length >= 1, `${item.id} has at least 1 target_writing token`);
+
+          const totalSlotCount = writingTokens.reduce((sum, t) => sum + t.slotCount, 0);
+          assert.equal(
+            ex.boxes.length,
+            totalSlotCount,
+            `${item.id} Writing boxes.length (${ex.boxes.length}) must equal sum(target_writing.slotCount) (${totalSlotCount})`
+          );
+          assert.equal(
+            card.kanjiNotes.length,
+            ex.boxes.length,
+            `${item.id} Writing kanjiNotes.length must match boxes.length`
+          );
+          assert.deepEqual(
+            card.kanjiNotes.map((n) => n.char),
+            ex.boxes.map((b) => b.char),
+            `${item.id} Writing kanjiNotes chars must match box chars in order`
+          );
+
+          const expectedWritingReading = writingTokens.map((t) => t.reading).join('・');
+          const expectedWritingSurface = writingTokens.map((t) => t.surface).join('・');
+          assert.equal(
+            card.targetReading,
+            expectedWritingReading,
+            `${item.id} Writing targetReading must match inline target_writing slot readings`
+          );
+          assert.equal(
+            card.targetSurface,
+            expectedWritingSurface,
+            `${item.id} Writing targetSurface must match inline target_writing slot surfaces`
+          );
+          assert.deepEqual(
+            [...card.targetSurface].filter(isKanjiCharacter),
+            ex.boxes.map((b) => b.char),
+            `${item.id} Writing targetSurface kanji must match box characters`
+          );
+
+          for (const box of ex.boxes) {
+            const strokeObj = getStrokeDataForChar(box.char);
+            assert.ok(
+              strokeObj && strokeObj.strokeCount >= 1 && box.strokeCount === strokeObj.strokeCount,
+              `${item.id} Writing box "${box.char}" must exist in kanjiStrokes.json`
+            );
+          }
+        }
+
+        state = advanceToNextItem(state);
+      }
+    }
+  }
+
+  assert.equal(checkedReading, 72);
+  assert.equal(checkedWriting, 72);
+
+  // Explicit regression checks on previously contradictory items (g1-04, g1-07, g2-04, g2-06, g2-10)
+  const g104W = cardsByModeAndId.get('writing:g1-04');
+  assert.equal(g104W.targetSurface, '山川');
+  assert.equal(g104W.targetReading, 'やまかわ');
+  assert.deepEqual(g104W.writingExercise.boxes.map((b) => b.char), ['山', '川']);
+
+  const g107W = cardsByModeAndId.get('writing:g1-07');
+  assert.equal(g107W.targetSurface, '森林');
+  assert.equal(g107W.targetReading, 'しんりん');
+  assert.deepEqual(g107W.writingExercise.boxes.map((b) => b.char), ['森', '林']);
+
+  const g204R = cardsByModeAndId.get('reading:g2-04');
+  assert.equal(g204R.targetSurface, '春');
+  assert.equal(g204R.targetReading, 'はる');
+  assert.equal(g204R.targetMeaningEn, 'spring');
+  assert.deepEqual(g204R.kanjiNotes.map((n) => n.char), ['春']);
+
+  const g204W = cardsByModeAndId.get('writing:g2-04');
+  assert.equal(g204W.targetSurface, '春・夏');
+  assert.equal(g204W.targetReading, 'はる・なつ');
+  assert.equal(g204W.targetMeaningEn, 'spring · summer');
+  assert.deepEqual(g204W.kanjiNotes.map((n) => n.char), ['春', '夏']);
+
+  const g206R = cardsByModeAndId.get('reading:g2-06');
+  assert.equal(g206R.targetSurface, '友');
+  assert.equal(g206R.targetReading, 'とも');
+  assert.equal(g206R.targetMeaningEn, 'friend (in 友だち)');
+  const g206W = cardsByModeAndId.get('writing:g2-06');
+  assert.equal(g206W.targetSurface, '友');
+  assert.equal(g206W.targetReading, 'とも');
+  assert.equal(g206W.targetMeaningEn, 'friend (in 友だち)');
+
+  const g210R = cardsByModeAndId.get('reading:g2-10');
+  assert.equal(g210R.targetSurface, '星');
+  assert.equal(g210R.targetReading, 'ほし');
+  assert.equal(g210R.targetMeaningEn, 'star');
+  assert.deepEqual(g210R.kanjiNotes.map((n) => n.char), ['星']);
+
+  const g210W = cardsByModeAndId.get('writing:g2-10');
+  assert.equal(g210W.targetSurface, '星・光');
+  assert.equal(g210W.targetReading, 'ほし・ひかり');
+  assert.equal(g210W.targetMeaningEn, 'star · light / shine');
+  assert.deepEqual(g210W.kanjiNotes.map((n) => n.char), ['星', '光']);
 });

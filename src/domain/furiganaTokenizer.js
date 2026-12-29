@@ -10,7 +10,14 @@
  *      * Writing mode: replaced by numbered blank slots (one per target kanji) with kana guide.
  */
 
-import { clampElementaryGrade, getMaxKanjiGradeInSpan, isKanjiCharacter } from './curriculum.js';
+import {
+  clampElementaryGrade,
+  getKanjiMextGrade,
+  getMaxKanjiGradeInSpan,
+  getReadingPromptForItem,
+  getWritingTargetsForItem,
+  isKanjiCharacter,
+} from './curriculum.js';
 
 const TOKEN_REGEX = /(\[\[\{[^|}]+\|[^}]+\}\]\]|\{[^|}]+\|[^}]+\})/g;
 
@@ -129,5 +136,94 @@ export function tokenizeSentenceForGrade(
       inGradeCount,
       targetCount,
     },
+  };
+}
+
+/**
+ * Derives mode-specific target surface, reading, meaning, and kanji notes strictly
+ * from the active mode's tokenized target(s) so overrides or multi-slot sentences
+ * never contradict headers, hints, morpheme tiles, stroke titles, or feedback banners.
+ */
+export function getActiveTargetForItem(item, mode = 'reading', preTokenizedTokens = null) {
+  if (!item) return null;
+  const isWriting = mode === 'writing';
+  const noteByChar = new Map((item.kanjiNotes || []).map((note) => [note.char, note]));
+
+  if (!isWriting) {
+    const readingPrompt = getReadingPromptForItem(item);
+    const targetSurface = readingPrompt?.targetSurface || item.vocab;
+    const targetReading = readingPrompt?.expectedReading || item.reading;
+    const activeChars = [...targetSurface].filter((ch) => isKanjiCharacter(ch));
+    const seen = new Set();
+    const kanjiNotes = [];
+
+    for (const ch of activeChars) {
+      if (seen.has(ch)) continue;
+      seen.add(ch);
+      const existing = noteByChar.get(ch);
+      kanjiNotes.push({
+        char: ch,
+        meaningEn: existing?.meaningEn || '',
+        grade: getKanjiMextGrade(ch) ?? item.grade,
+      });
+    }
+
+    const targetMeaningEn =
+      targetSurface === item.vocab
+        ? item.vocabMeaningEn
+        : kanjiNotes
+            .map((n) => n.meaningEn)
+            .filter(Boolean)
+            .join(' · ') || item.vocabMeaningEn;
+
+    return {
+      targetSurface,
+      targetReading,
+      targetMeaningEn,
+      kanjiNotes,
+    };
+  }
+
+  const tokens = Array.isArray(preTokenizedTokens)
+    ? preTokenizedTokens
+    : tokenizeSentenceForGrade(item.writingSentence, {
+        learnerGrade: item.grade,
+        mode: 'writing',
+      }).tokens;
+
+  const writingTokens = tokens.filter((t) => t.kind === 'target_writing');
+  const writingTargets = getWritingTargetsForItem(item);
+
+  const targetSurface =
+    writingTokens.length > 0
+      ? writingTokens.map((t) => t.surface).join('・')
+      : writingTargets.map((t) => t.char).join('') || item.vocab;
+  const targetReading =
+    writingTokens.length > 0
+      ? writingTokens.map((t) => t.reading).join('・')
+      : item.reading;
+
+  const kanjiNotes = writingTargets.map((target) => {
+    const existing = noteByChar.get(target.char);
+    return {
+      char: target.char,
+      meaningEn: existing?.meaningEn || '',
+      grade: target.grade ?? item.grade,
+    };
+  });
+
+  const targetMeaningEn =
+    targetSurface === item.vocab
+      ? item.vocabMeaningEn
+      : kanjiNotes
+          .map((n) => n.meaningEn)
+          .filter(Boolean)
+          .join(' · ') || item.vocabMeaningEn;
+
+  return {
+    targetSurface,
+    targetReading,
+    targetMeaningEn,
+    kanjiNotes,
   };
 }

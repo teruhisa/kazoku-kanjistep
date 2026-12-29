@@ -19,6 +19,7 @@ import {
   getReadingPromptForItem,
   getWritingTargetsForItem,
 } from './curriculum.js';
+import { getActiveTargetForItem } from './furiganaTokenizer.js';
 import {
   createEmptyLearningBank,
   getActiveBankEntries,
@@ -262,6 +263,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
   if (isAttemptResolved(attempt)) return state;
 
   const prompt = getReadingPromptForItem(item);
+  const activeTarget = getActiveTargetForItem(item, 'reading');
   const normalized = normalizeJapaneseReading(rawAnswer);
   const expected = normalizeJapaneseReading(prompt.expectedReading);
   const isCorrect = normalized === expected;
@@ -308,7 +310,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
             : `はなまる！せいかい！「${prompt.expectedReading}」`,
           feedbackEn: usedAnyHint
             ? `Correct! "${prompt.expectedReading}" (Saved to Learning Bank because Hint Mode was used.)`
-            : `Great job! "${prompt.expectedReading}" — ${item.vocabMeaningEn}`,
+            : `Great job! "${prompt.expectedReading}" — ${activeTarget.targetMeaningEn}`,
           recordedInBank: usedAnyHint || attempt.recordedInBank,
         },
       },
@@ -365,6 +367,7 @@ export function submitWritingAttempt(
   const selfApproved = Boolean(safeOptions.selfApproved);
 
   const targets = getWritingTargetsForItem(item);
+  const activeTarget = getActiveTargetForItem(item, 'writing');
   const perBoxResults = targets.map((target, idx) => {
     const strokes = Array.isArray(safeBoxStrokes[idx]) ? safeBoxStrokes[idx] : [];
     const evalResult = evaluateKanjiHandwriting(strokes, target.strokes);
@@ -423,11 +426,11 @@ export function submitWritingAttempt(
             boxes: perBoxResults,
           },
           feedbackJa: attempt.usedHint
-            ? `よく書けました！「${item.vocab}」（ヒントを使ったので復習バンクに記録しました）`
-            : `はなまる！「${item.vocab}」をきれいに書けました！`,
+            ? `よく書けました！「${activeTarget.targetSurface}」（ヒントを使ったので復習バンクに記録しました）`
+            : `はなまる！「${activeTarget.targetSurface}」をきれいに書けました！`,
           feedbackEn: attempt.usedHint
-            ? `Well written! "${item.vocab}" (${item.vocabMeaningEn}) — saved to Learning Bank since Hint Mode was used.`
-            : `Hanamaru! You wrote "${item.vocab}" (${item.vocabMeaningEn}) cleanly!`,
+            ? `Well written! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — saved to Learning Bank since Hint Mode was used.`
+            : `Hanamaru! You wrote "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) cleanly!`,
           recordedInBank: attempt.usedHint || attempt.recordedInBank,
         },
       },
@@ -486,7 +489,7 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
   });
   const giveUpCount = state.session.giveUpCount + 1;
 
-  const prompt = getReadingPromptForItem(item);
+  const activeTarget = getActiveTargetForItem(item, state.mode);
   const isWriting = state.mode === 'writing';
 
   return {
@@ -503,11 +506,11 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
         showStrokeOrderDemo: isWriting,
         recordedInBank: true,
         feedbackJa: isWriting
-          ? `こたえは「${item.vocab}」！書きじゅんアニメを見て、あとで復習バンクでもう一度チャレンジしよう。`
-          : `こたえは「${prompt.expectedReading}」（${prompt.targetSurface}）。復習バンクに追加しました！`,
+          ? `こたえは「${activeTarget.targetSurface}」！書きじゅんアニメを見て、あとで復習バンクでもう一度チャレンジしよう。`
+          : `こたえは「${activeTarget.targetReading}」（${activeTarget.targetSurface}）。復習バンクに追加しました！`,
         feedbackEn: isWriting
-          ? `Answer: "${item.vocab}" (${item.vocabMeaningEn}). Watch the stroke-by-stroke order below — added to your Learning Bank!`
-          : `Answer: "${prompt.expectedReading}" (${item.vocabMeaningEn}). Added to your Learning Bank for reinforcement!`,
+          ? `Answer: "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}). Watch the stroke-by-stroke order below — added to your Learning Bank!`
+          : `Answer: "${activeTarget.targetReading}" (${activeTarget.targetMeaningEn}). Added to your Learning Bank for reinforcement!`,
       },
     },
   };

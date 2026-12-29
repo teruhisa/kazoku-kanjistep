@@ -14,7 +14,7 @@ import {
   getReadingPromptForItem,
   getWritingTargetsForItem,
 } from './curriculum.js';
-import { tokenizeSentenceForGrade } from './furiganaTokenizer.js';
+import { getActiveTargetForItem, tokenizeSentenceForGrade } from './furiganaTokenizer.js';
 import { summarizeLearningBank } from './reinforcementEngine.js';
 import { buildReadingChoices, getCurrentSessionItem } from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
@@ -63,6 +63,7 @@ export function buildSduiPayload(state) {
 
     const readingPrompt = getReadingPromptForItem(item);
     const writingTargets = getWritingTargetsForItem(item);
+    const activeTarget = getActiveTargetForItem(item, state.mode, tokenized.tokens);
 
     card = {
       itemId: item.id,
@@ -71,10 +72,10 @@ export function buildSduiPayload(state) {
       vocab: item.vocab,
       reading: item.reading,
       vocabMeaningEn: item.vocabMeaningEn,
-      kanjiNotes: item.kanjiNotes.map((note) => ({
-        ...note,
-        grade: getWritingTargetsForItem({ targetKanji: [note.char] })[0]?.grade ?? item.grade,
-      })),
+      targetSurface: activeTarget.targetSurface,
+      targetReading: activeTarget.targetReading,
+      targetMeaningEn: activeTarget.targetMeaningEn,
+      kanjiNotes: activeTarget.kanjiNotes,
       sentence: {
         tokens: tokenized.tokens,
         stats: tokenized.stats,
@@ -85,7 +86,9 @@ export function buildSduiPayload(state) {
         visible: attempt.hintVisible,
         usedHint: attempt.usedHint,
         sentenceEn,
-        vocabMeaningEn: item.vocabMeaningEn,
+        vocabMeaningEn: activeTarget.targetMeaningEn,
+        targetSurface: activeTarget.targetSurface,
+        targetReading: activeTarget.targetReading,
         buttonLabel: attempt.hintVisible ? 'English Hint Shown' : 'Hint (English)',
       },
       readingExercise: isReading
@@ -136,11 +139,12 @@ export function buildSduiPayload(state) {
 
   const enrichedBankEntries = bankSummaryAll.entries.map((entry) => {
     const it = getItemById(entry.itemId);
+    const activeTarget = it ? getActiveTargetForItem(it, entry.mode) : null;
     return {
       ...entry,
-      vocab: it?.vocab || entry.itemId,
-      reading: it?.reading || '',
-      vocabMeaningEn: it?.vocabMeaningEn || '',
+      vocab: activeTarget?.targetSurface || it?.vocab || entry.itemId,
+      reading: activeTarget?.targetReading || it?.reading || '',
+      vocabMeaningEn: activeTarget?.targetMeaningEn || it?.vocabMeaningEn || '',
     };
   });
 

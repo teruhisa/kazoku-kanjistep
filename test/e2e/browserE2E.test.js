@@ -1495,6 +1495,67 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa012EmptyTargetFallback.mode, 'reading');
     assert.equal(qa012EmptyTargetFallback.grade, 1);
 
+    // 10. QA-015: Mode-specific target headers, morpheme tiles, English Hints, Stroke Order title,
+    //     and feedback banners match the active sentence target on g2-04 (春 / 春・夏) and g2-06 (友)
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // Switch to Grade 2 Reading, skip 3 items to land on g2-04 (春), open English Hint
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="grade-tab-2"]').click();
+      for (let i = 0; i < 3; i++) document.querySelector('[data-testid="skip-btn"]').click();
+      document.querySelector('[data-testid="hint-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    const qa015G204Read = await browser.evaluate(`(() => ({
+      itemId: window.__KANJI_APP__.getState().card.itemId,
+      morphemeText: document.querySelector('[data-testid="morpheme-tiles"]')?.textContent?.trim() || '',
+      morphemeChipCount: document.querySelectorAll('[data-testid="morpheme-tiles"] .morpheme-chip').length,
+      hintTarget: document.querySelector('[data-testid="english-hint-target"]')?.textContent?.trim() || '',
+    }))()`);
+    assert.equal(qa015G204Read.itemId, 'g2-04');
+    assert.equal(qa015G204Read.morphemeChipCount, 1, 'QA-015: g2-04 Reading morpheme tiles must only show 春');
+    assert.equal(qa015G204Read.morphemeText.includes('夏'), false);
+    assert.equal(qa015G204Read.hintTarget, 'Target word: 春 = spring');
+
+    // Skip 2 items to g2-06 (友), open English Hint, and verify Target word is 友 (NOT 友だち)
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="skip-btn"]').click(); // -> g2-05
+      document.querySelector('[data-testid="skip-btn"]').click(); // -> g2-06
+      document.querySelector('[data-testid="hint-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    const qa015G206Read = await browser.evaluate(`(() => ({
+      itemId: window.__KANJI_APP__.getState().card.itemId,
+      hintTarget: document.querySelector('[data-testid="english-hint-target"]')?.textContent?.trim() || '',
+    }))()`);
+    assert.equal(qa015G206Read.itemId, 'g2-06');
+    assert.equal(qa015G206Read.hintTarget, 'Target word: 友 = friend (in 友だち)');
+
+    // Switch to Grade 2 Writing, skip 3 items to g2-04 (春・夏), Give Up -> verify header, hint, stroke title, feedback
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+      for (let i = 0; i < 3; i++) document.querySelector('[data-testid="skip-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="stroke-order-demo"]');
+    const qa015G204Write = await browser.evaluate(`(() => ({
+      itemId: window.__KANJI_APP__.getState().card.itemId,
+      headerText: document.querySelector('[data-testid="writing-target-header"]')?.textContent?.trim() || '',
+      hintTarget: document.querySelector('[data-testid="english-hint-target"]')?.textContent?.trim() || '',
+      strokeHeading: document.querySelector('[data-testid="stroke-demo-heading"]')?.textContent?.trim() || '',
+      feedbackJa: document.querySelector('[data-testid="attempt-feedback"] .feedback-ja')?.textContent?.trim() || '',
+      boxCount: document.querySelectorAll('[data-testid="writing-boxes-grid"] .writing-box-wrapper').length,
+    }))()`);
+    assert.equal(qa015G204Write.itemId, 'g2-04');
+    assert.equal(qa015G204Write.headerText, 'Write Vocab: 「はる・なつ」');
+    assert.equal(qa015G204Write.hintTarget, 'Target word: はる・なつ = spring · summer');
+    assert.match(qa015G204Write.strokeHeading, /— 春・夏$/);
+    assert.match(qa015G204Write.feedbackJa, /「春・夏」/);
+    assert.equal(qa015G204Write.feedbackJa.includes('春夏'), false);
+    assert.equal(qa015G204Write.boxCount, 2);
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
