@@ -1552,20 +1552,34 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
     padding: 6px 10px;
   }
   .curriculum-bar {
-    gap: 6px 8px;
+    gap: 6px;
     margin-bottom: 8px;
   }
+  .grade-tabs {
+    gap: 4px;
+  }
   .grade-tab {
-    padding: 8px 10px;
+    padding: 6px 7px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .grade-tab .grade-count {
+    font-size: 10.5px;
+  }
+  .mode-bank-group {
+    gap: 6px;
   }
   .mode-segment {
     padding: 2px;
   }
   .mode-btn {
-    padding: 8px 12px;
+    padding: 6px 10px;
+    font-size: 12.5px;
   }
   .bank-trigger-btn {
-    padding: 8px 12px;
+    padding: 6px 10px;
+    gap: 5px;
+    font-size: 12.5px;
   }
   .garden-ribbon {
     padding: 8px 14px;
@@ -1623,6 +1637,38 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   }
   .stroke-demo-svg {
     max-width: 136px;
+  }
+}
+
+@media (min-width: 821px) and (max-width: 1120px) {
+  .grade-tab,
+  .mode-btn,
+  .bank-trigger-btn {
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 821px) and (max-height: 820px) {
+  body[data-design="kokugo-notebook"] .practice-stage.writing-layout,
+  body[data-design="bento-garden"] .practice-stage.writing-layout {
+    grid-template-columns: minmax(280px, 0.85fr) minmax(0, 1.35fr);
+    align-items: start;
+    gap: 12px;
+  }
+  body[data-design="kokugo-notebook"] .practice-stage.writing-layout .prompt-pane,
+  body[data-design="bento-garden"] .practice-stage.writing-layout .prompt-pane {
+    position: sticky;
+    top: 10px;
+  }
+  body[data-design="kokugo-notebook"] .practice-stage.writing-layout .prompt-pane .sentence-jp,
+  body[data-design="bento-garden"] .practice-stage.writing-layout .prompt-pane .sentence-jp {
+    font-size: clamp(19px, 2.2vw, 24px);
+    line-height: 2;
+  }
+  body[data-design="bento-garden"] .garden-ribbon {
+    padding: 5px 12px;
+    margin-bottom: 6px;
+    font-size: 12px;
   }
 }
 

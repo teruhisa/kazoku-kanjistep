@@ -4440,6 +4440,222 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa044Audit.boxEvalCount, 2, 'QA-044: Both boxes must receive grading badges');
     assert.equal(qa044Audit.box1UserStrokeCount, 1);
 
+    // QA-045: On iPad Landscape (1024x768, scrollY = 0), ALL 3 designs (kokugo-notebook,
+    // pencil-workbench, bento-garden) must keep .curriculum-bar on 1 single row AND keep
+    // 1-box (友), 2-box (学校), and 3-box (図書館) square 4x4 writing canvases + Check My Kanji
+    // cleanly above the 768px fold with zero overflow, zero overlap, and >= 44x44px touch targets!
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('reset_progress');
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'writing' });
+    })()`);
+    await sleep(120);
+
+    const qa045Designs = ['kokugo-notebook', 'pencil-workbench', 'bento-garden'];
+    const qa045Cases = [
+      { label: '2-box (学校)', grade: 1, skips: 0, expectedBoxes: 2, expectedVocab: '学校' },
+      { label: '3-box (図書館)', grade: 3, skips: 0, expectedBoxes: 3, expectedVocab: '図書館' },
+      { label: '1-box (友)', grade: 2, skips: 5, expectedBoxes: 1, expectedVocab: '友' },
+    ];
+
+    for (const designSlug of qa045Designs) {
+      await browser.evaluate(
+        `window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: ${JSON.stringify(designSlug)} })`
+      );
+      await browser.waitForSelector(`body[data-design="${designSlug}"]`);
+
+      for (const testCase of qa045Cases) {
+        await browser.evaluate(`(() => {
+          window.__KANJI_APP__.dispatchCommand('select_grade', { grade: ${testCase.grade} });
+          window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'writing' });
+          for (let i = 0; i < ${testCase.skips}; i += 1) {
+            window.__KANJI_APP__.dispatchCommand('skip_item');
+          }
+          window.scrollTo(0, 0);
+        })()`);
+        await browser.waitForSelector(`[data-testid="kanji-canvas-${testCase.expectedBoxes - 1}"]`);
+        await sleep(100);
+
+        const qa045Audit = await browser.evaluate(`(() => {
+          window.scrollTo(0, 0);
+          const currBar = document.querySelector('.curriculum-bar');
+          const currControls = [...currBar.querySelectorAll('.grade-tab, .mode-btn, .bank-trigger-btn')];
+          const currRects = currControls.map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              text: el.textContent.trim().replace(/\\s+/g, ' '),
+              top: r.top,
+              bottom: r.bottom,
+              width: r.width,
+              height: r.height,
+              clipped: el.scrollWidth > el.clientWidth + 1,
+            };
+          });
+          const currRowSpan = Math.max(...currRects.map((r) => r.bottom)) - Math.min(...currRects.map((r) => r.top));
+
+          const frames = [...document.querySelectorAll('.kanji-canvas-frame')].map((el, idx) => {
+            const r = el.getBoundingClientRect();
+            return {
+              idx,
+              width: Math.round(r.width * 100) / 100,
+              height: Math.round(r.height * 100) / 100,
+              top: Math.round(r.top * 100) / 100,
+              bottom: Math.round(r.bottom * 100) / 100,
+            };
+          });
+
+          const checkBtn = document.querySelector('[data-testid="check-writing-btn"]');
+          const checkRect = checkBtn.getBoundingClientRect();
+          const canvasPane = document.querySelector('[data-testid="writing-canvas-pane"]');
+
+          const visibleButtons = [...document.querySelectorAll('button, a.studio-link')].filter((el) => {
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            return cs.display !== 'none' && cs.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+          });
+          const undersizedButtons = visibleButtons
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              return {
+                text: el.textContent.trim().replace(/\\s+/g, ' '),
+                testId: el.dataset.testid || null,
+                width: Math.round(r.width * 100) / 100,
+                height: Math.round(r.height * 100) / 100,
+              };
+            })
+            .filter((b) => b.width < 44 || b.height < 44);
+
+          const overlappingButtons = [];
+          for (let i = 0; i < visibleButtons.length; i += 1) {
+            const a = visibleButtons[i].getBoundingClientRect();
+            for (let j = i + 1; j < visibleButtons.length; j += 1) {
+              const b = visibleButtons[j].getBoundingClientRect();
+              const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+              const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+              if (overlapX > 0.5 && overlapY > 0.5) {
+                overlappingButtons.push({
+                  a: visibleButtons[i].textContent.trim().replace(/\\s+/g, ' '),
+                  b: visibleButtons[j].textContent.trim().replace(/\\s+/g, ' '),
+                });
+              }
+            }
+          }
+
+          return {
+            design: document.body.dataset.design,
+            vocab: window.__KANJI_APP__.getState().card.vocab,
+            currRowSpan: Math.round(currRowSpan * 100) / 100,
+            clippedCurrControls: currRects.filter((c) => c.clipped),
+            frames,
+            checkBtn: {
+              width: Math.round(checkRect.width * 100) / 100,
+              height: Math.round(checkRect.height * 100) / 100,
+              bottom: Math.round(checkRect.bottom * 100) / 100,
+            },
+            docScrollWidth: document.documentElement.scrollWidth,
+            docClientWidth: document.documentElement.clientWidth,
+            paneScrollWidth: canvasPane.scrollWidth,
+            paneClientWidth: canvasPane.clientWidth,
+            undersizedButtons,
+            overlappingButtons,
+          };
+        })()`);
+
+        const ctx = `QA-045 [${designSlug} · ${testCase.label} @ 1024x768]`;
+        assert.equal(qa045Audit.design, designSlug, `${ctx}: Active design must match`);
+        assert.equal(qa045Audit.vocab, testCase.expectedVocab, `${ctx}: Expected vocab ${testCase.expectedVocab}`);
+        assert.ok(
+          qa045Audit.currRowSpan <= 60,
+          `${ctx}: .curriculum-bar must fit on 1 row (max(bottom)-min(top)=${qa045Audit.currRowSpan}px)`
+        );
+        assert.deepEqual(
+          qa045Audit.clippedCurrControls,
+          [],
+          `${ctx}: .curriculum-bar controls must not clip text`
+        );
+        assert.equal(
+          qa045Audit.frames.length,
+          testCase.expectedBoxes,
+          `${ctx}: Expected ${testCase.expectedBoxes} writing canvas frames`
+        );
+        for (const frame of qa045Audit.frames) {
+          assert.ok(
+            Math.abs(frame.width - frame.height) <= 1,
+            `${ctx}: Canvas frame ${frame.idx} must be strictly square (${frame.width}x${frame.height})`
+          );
+          assert.ok(
+            frame.width >= 120 && frame.height >= 120,
+            `${ctx}: Canvas frame ${frame.idx} must be >= 120px (${frame.width}x${frame.height})`
+          );
+          assert.ok(
+            frame.bottom <= 768,
+            `${ctx}: Canvas frame ${frame.idx} must fit above 768px fold (bottom=${frame.bottom})`
+          );
+        }
+        assert.ok(
+          qa045Audit.checkBtn.bottom <= 768,
+          `${ctx}: Check My Kanji must fit above 768px fold (bottom=${qa045Audit.checkBtn.bottom})`
+        );
+        assert.ok(
+          qa045Audit.checkBtn.height >= 44 && qa045Audit.checkBtn.width >= 44,
+          `${ctx}: Check My Kanji must be >= 44x44px (${qa045Audit.checkBtn.width}x${qa045Audit.checkBtn.height})`
+        );
+        assert.ok(
+          qa045Audit.docScrollWidth <= qa045Audit.docClientWidth,
+          `${ctx}: Document must have zero horizontal overflow (${qa045Audit.docScrollWidth} > ${qa045Audit.docClientWidth})`
+        );
+        assert.ok(
+          qa045Audit.paneScrollWidth <= qa045Audit.paneClientWidth,
+          `${ctx}: Canvas pane must have zero horizontal overflow (${qa045Audit.paneScrollWidth} > ${qa045Audit.paneClientWidth})`
+        );
+        assert.deepEqual(
+          qa045Audit.undersizedButtons,
+          [],
+          `${ctx}: All visible interactive controls must remain >= 44x44px`
+        );
+        assert.deepEqual(
+          qa045Audit.overlappingButtons,
+          [],
+          `${ctx}: Visible interactive controls must not overlap`
+        );
+      }
+    }
+
+    // Verify Desktop 1280x920 preserves stacked layout for kokugo-notebook & bento-garden
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(120);
+
+    for (const stackedDesign of ['kokugo-notebook', 'bento-garden']) {
+      await browser.evaluate(
+        `window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: ${JSON.stringify(stackedDesign)} })`
+      );
+      await browser.waitForSelector(`body[data-design="${stackedDesign}"]`);
+      await sleep(80);
+      const desktopStack = await browser.evaluate(`(() => {
+        const prompt = document.querySelector('[data-testid="writing-prompt-pane"]').getBoundingClientRect();
+        const canvas = document.querySelector('[data-testid="writing-canvas-pane"]').getBoundingClientRect();
+        return {
+          promptBottom: prompt.bottom,
+          canvasTop: canvas.top,
+          leftDiff: Math.abs(prompt.left - canvas.left),
+        };
+      })()`);
+      assert.ok(
+        desktopStack.promptBottom <= desktopStack.canvasTop + 1 && desktopStack.leftDiff <= 1,
+        `QA-045: Desktop 1280x920 must preserve stacked layout for ${stackedDesign} (${JSON.stringify(desktopStack)})`
+      );
+    }
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
