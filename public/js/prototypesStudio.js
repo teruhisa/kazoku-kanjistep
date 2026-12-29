@@ -9,7 +9,7 @@
  */
 
 import { createLocalStateStore } from './clientStateStore.js';
-import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../../src/data/designCandidates.js';
+import { DEFAULT_DESIGN_CANDIDATE_SLUG, isFinalistSlug } from '../../src/data/designCandidates.js';
 
 const rootEl = document.getElementById('studio-root');
 const localStore = createLocalStateStore();
@@ -22,6 +22,20 @@ let viewMode = 'single'; // 'single' | 'three-up'
 let selectedChoiceSlug = DEFAULT_DESIGN_CANDIDATE_SLUG;
 let notesDraft = '';
 let saveBanner = null;
+
+function sanitizeSavedSelection(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  if (!isFinalistSlug(raw.candidateSlug)) {
+    return null;
+  }
+  return {
+    candidateSlug: raw.candidateSlug,
+    notes: typeof raw.notes === 'string' ? raw.notes.slice(0, 1000) : '',
+    selectedAt: typeof raw.selectedAt === 'string' ? raw.selectedAt : null,
+  };
+}
 
 function findFinalistBySlug(slug) {
   return (
@@ -47,13 +61,17 @@ async function loadCatalog() {
   const res = await fetch('/api/design-candidates', { cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   catalog = await res.json();
-  const localSelection = localStore.getDesignSelection();
-  if (!catalog.savedSelection && localSelection) {
-    catalog.savedSelection = localSelection;
-    catalog.activeDesignSlug = localSelection.candidateSlug;
-  }
-  const effectiveSelection = catalog.savedSelection || localSelection;
-  selectedChoiceSlug = effectiveSelection?.candidateSlug || catalog.activeDesignSlug || DEFAULT_DESIGN_CANDIDATE_SLUG;
+
+  const serverSelection = sanitizeSavedSelection(catalog.savedSelection);
+  const localSelection = sanitizeSavedSelection(localStore.getDesignSelection());
+  const effectiveSelection = serverSelection || localSelection;
+  const fallbackSlug = isFinalistSlug(catalog.activeDesignSlug)
+    ? catalog.activeDesignSlug
+    : DEFAULT_DESIGN_CANDIDATE_SLUG;
+
+  catalog.savedSelection = effectiveSelection;
+  selectedChoiceSlug = effectiveSelection?.candidateSlug || fallbackSlug;
+  catalog.activeDesignSlug = selectedChoiceSlug;
   previewDesignSlug = selectedChoiceSlug;
   notesDraft = effectiveSelection?.notes || '';
   render();

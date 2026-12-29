@@ -10,7 +10,7 @@ import { parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
 
 async function startTempServer({ initialDesignSelection = null } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-contract-'));
-  if (initialDesignSelection) {
+  if (initialDesignSelection !== null) {
     fs.writeFileSync(
       path.join(tmpDir, 'design-selection.json'),
       JSON.stringify(initialDesignSelection, null, 2),
@@ -527,5 +527,86 @@ test('QA-023: GET /api/kanji-strokes/:char returns HTTP 404 valid JSON for Objec
     assert.equal(validBody.strokeCount, 3);
   } finally {
     await srv.close();
+  }
+});
+
+test('QA-024: Corrupted/eliminated design-selection.json sanitizes cleanly and non-string notes never coerce to [object Object]', async () => {
+  // 1. Corrupted or eliminated design-selection.json payloads must return savedSelection: null
+  //    and activeDesignSlug: DEFAULT_DESIGN_CANDIDATE_SLUG from GET /api/design-candidates
+  const corruptedPayloads = [
+    { label: 'eliminated slug', value: { candidateSlug: 'morpheme-tiles' } },
+    { label: 'empty array', value: [] },
+    { label: 'empty object', value: {} },
+    { label: 'string literal', value: 'str' },
+    { label: 'number literal', value: 123 },
+  ];
+
+  for (const { label, value } of corruptedPayloads) {
+    const srv = await startTempServer({ initialDesignSelection: value });
+    try {
+      const res = await fetch(`${srv.baseUrl}/api/design-candidates`);
+      assert.equal(res.status, 200, `Expected HTTP 200 for corrupted design-selection.json (${label})`);
+      const body = await res.json();
+      assert.equal(body.savedSelection, null, `Expected savedSelection=null for ${label}`);
+      assert.equal(
+        body.activeDesignSlug,
+        DEFAULT_DESIGN_CANDIDATE_SLUG,
+        `Expected activeDesignSlug=${DEFAULT_DESIGN_CANDIDATE_SLUG} for ${label}`
+      );
+    } finally {
+      await srv.close();
+    }
+  }
+
+  // 2. Valid finalist slug with non-string notes/selectedAt on disk sanitizes notes to '' and selectedAt to null
+  const dirtyFieldsSrv = await startTempServer({
+    initialDesignSelection: {
+      candidateSlug: 'bento-garden',
+      notes: { bad: 1 },
+      selectedAt: 99999,
+    },
+  });
+  try {
+    const res = await fetch(`${dirtyFieldsSrv.baseUrl}/api/design-candidates`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body.savedSelection, {
+      candidateSlug: 'bento-garden',
+      notes: '',
+      selectedAt: null,
+    });
+    assert.equal(body.activeDesignSlug, 'bento-garden');
+  } finally {
+    await dirtyFieldsSrv.close();
+  }
+
+  // 3. POST /api/design-selection with non-string notes: { bad: 1 } stores notes: '' (NOT "[object Object]")
+  const postSrv = await startTempServer();
+  try {
+    const postRes = await fetch(`${postSrv.baseUrl}/api/design-selection`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        candidateSlug: 'kokugo-notebook',
+        notes: { bad: 1 },
+      }),
+    });
+    assert.equal(postRes.status, 200);
+    const postBody = await postRes.json();
+    assert.equal(postBody.ok, true);
+    assert.equal(postBody.selection.candidateSlug, 'kokugo-notebook');
+    assert.equal(postBody.selection.notes, '');
+    assert.notEqual(postBody.selection.notes, '[object Object]');
+
+    const persisted = JSON.parse(fs.readFileSync(path.join(postSrv.tmpDir, 'design-selection.json'), 'utf8'));
+    assert.equal(persisted.notes, '');
+
+    const getRes = await fetch(`${postSrv.baseUrl}/api/design-candidates`);
+    assert.equal(getRes.status, 200);
+    const getBody = await getRes.json();
+    assert.equal(getBody.savedSelection.candidateSlug, 'kokugo-notebook');
+    assert.equal(getBody.savedSelection.notes, '');
+  } finally {
+    await postSrv.close();
   }
 });
