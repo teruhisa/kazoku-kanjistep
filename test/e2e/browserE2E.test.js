@@ -418,14 +418,15 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     );
     assert.equal(qa009LeftPortrait.docOverflow, false, 'QA-009: iPad Portrait Left-Hand Layout must have no horizontal overflow');
 
-    // Restore Right-Hand Layout & iPad Landscape (1024x768) cleanly
-    await browser.evaluate(`document.querySelector('[data-testid="swap-hand-btn"]').click()`);
+    // Restore iPad Landscape (1024x768) & Right-Hand Layout cleanly
     await browser.send('Emulation.setDeviceMetricsOverride', {
       width: 1024,
       height: 768,
       deviceScaleFactor: 2,
       mobile: false,
     });
+    await sleep(100);
+    await browser.evaluate(`document.querySelector('[data-testid="swap-hand-btn"]').click()`);
     await sleep(150);
 
     const qa009RestoredRight = await browser.evaluate(`(() => {
@@ -2895,6 +2896,117 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       nativeVirtualKeyCode: 27,
     });
     await sleep(80);
+
+    // 16. QA-033: Hide landscape-only Left/Right-Hand pane swap button ([data-testid="swap-hand-btn"])
+    //     on stacked portrait/mobile viewports (@media (max-width: 820px)), while keeping it visible
+    //     and >= 44x44px on Landscape (1024x768).
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="design-switch-B"]').click();
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="swap-hand-btn"]');
+    await sleep(120);
+
+    const measureSwapHandBtn = async () =>
+      browser.evaluate(`(() => {
+        const btn = document.querySelector('[data-testid="swap-hand-btn"]');
+        const pencilBtn = document.querySelector('[data-testid="pencil-only-toggle"]');
+        const btnRect = btn ? btn.getBoundingClientRect() : null;
+        const pencilRect = pencilBtn ? pencilBtn.getBoundingClientRect() : null;
+        return {
+          exists: Boolean(btn),
+          display: btn ? getComputedStyle(btn).display : null,
+          width: btnRect ? Math.round(btnRect.width * 100) / 100 : 0,
+          height: btnRect ? Math.round(btnRect.height * 100) / 100 : 0,
+          pencilDisplay: pencilBtn ? getComputedStyle(pencilBtn).display : null,
+          pencilWidth: pencilRect ? Math.round(pencilRect.width * 100) / 100 : 0,
+          pencilHeight: pencilRect ? Math.round(pencilRect.height * 100) / 100 : 0,
+        };
+      })()`);
+
+    const qa033Landscape = await measureSwapHandBtn();
+    assert.equal(qa033Landscape.exists, true, 'QA-033: swap-hand-btn must exist in Design B Writing Mode');
+    assert.notEqual(
+      qa033Landscape.display,
+      'none',
+      `QA-033: swap-hand-btn must be visible at 1024x768 iPad Landscape (display=${qa033Landscape.display})`
+    );
+    assert.ok(
+      qa033Landscape.width >= 44 && qa033Landscape.height >= 44,
+      `QA-033: swap-hand-btn must be >= 44x44px at 1024x768 iPad Landscape (got ${qa033Landscape.width}x${qa033Landscape.height})`
+    );
+
+    // Resize to 768x1024 iPad Portrait -> swap-hand-btn must hide cleanly
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 768,
+      height: 1024,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(120);
+
+    const qa033Portrait = await measureSwapHandBtn();
+    assert.equal(qa033Portrait.exists, true);
+    assert.equal(
+      qa033Portrait.display,
+      'none',
+      `QA-033: swap-hand-btn must have display: none at 768x1024 iPad Portrait (got ${qa033Portrait.display})`
+    );
+    assert.equal(
+      qa033Portrait.width,
+      0,
+      `QA-033: swap-hand-btn must have width === 0 at 768x1024 iPad Portrait (got ${qa033Portrait.width})`
+    );
+    assert.equal(qa033Portrait.height, 0);
+    assert.notEqual(qa033Portrait.pencilDisplay, 'none', 'QA-033: pencil-only-toggle must stay visible on iPad Portrait');
+    assert.ok(qa033Portrait.pencilWidth >= 44 && qa033Portrait.pencilHeight >= 44);
+
+    // Resize to 390x844 Mobile -> swap-hand-btn must remain hidden cleanly
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(120);
+
+    const qa033Mobile = await measureSwapHandBtn();
+    assert.equal(qa033Mobile.exists, true);
+    assert.equal(
+      qa033Mobile.display,
+      'none',
+      `QA-033: swap-hand-btn must have display: none at 390x844 Mobile (got ${qa033Mobile.display})`
+    );
+    assert.equal(
+      qa033Mobile.width,
+      0,
+      `QA-033: swap-hand-btn must have width === 0 at 390x844 Mobile (got ${qa033Mobile.width})`
+    );
+    assert.equal(qa033Mobile.height, 0);
+    assert.notEqual(qa033Mobile.pencilDisplay, 'none', 'QA-033: pencil-only-toggle must stay visible on Mobile');
+    assert.ok(qa033Mobile.pencilWidth >= 44 && qa033Mobile.pencilHeight >= 44);
+
+    // Restore 1024x768 iPad Landscape -> swap-hand-btn reappears cleanly >= 44x44px
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(120);
+
+    const qa033RestoredLandscape = await measureSwapHandBtn();
+    assert.notEqual(qa033RestoredLandscape.display, 'none', 'QA-033: swap-hand-btn must reappear at 1024x768 Landscape');
+    assert.ok(
+      qa033RestoredLandscape.width >= 44 && qa033RestoredLandscape.height >= 44,
+      `QA-033: restored swap-hand-btn must be >= 44x44px at 1024x768 Landscape (got ${qa033RestoredLandscape.width}x${qa033RestoredLandscape.height})`
+    );
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
