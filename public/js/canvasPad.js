@@ -7,18 +7,30 @@
  *  - Full Pointer Events (`pointerdown/move/up/cancel`) with `touch-action: none`
  *  - Apple Pencil pressure sensitivity (`e.pressure`) & optional Pencil-only palm rejection
  *  - Smooth quadratic midpoint curve interpolation
- *  - Optional faint KanjiVG ghost trace overlay when reviewing after Give Up
+ *  - Optional faint KanjiVG teacher overlay painted behind learner strokes when grading or after Give Up
  *  - Captures normalized [0..100] x [0..100] stroke polylines for evaluation
  */
 
 export class KanjiCanvasPad {
-  constructor(canvas, { onChange = null, pencilOnly = false, gridColor = '#3A7D7C', inkColor = '#1E2430' } = {}) {
+  constructor(
+    canvas,
+    {
+      onChange = null,
+      pencilOnly = false,
+      gridColor = '#3A7D7C',
+      inkColor = '#1E2430',
+      teacherColor = '#C94A38',
+      teacherAlpha = 0.28,
+    } = {}
+  ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onChange = onChange;
     this.pencilOnly = Boolean(pencilOnly);
     this.gridColor = gridColor;
     this.inkColor = inkColor;
+    this.teacherColor = teacherColor;
+    this.teacherAlpha = typeof teacherAlpha === 'number' ? teacherAlpha : 0.28;
 
     this.strokes = []; // Array<Array<{x, y, p}>> in [0..100] coords
     this.activeStroke = null;
@@ -39,16 +51,22 @@ export class KanjiCanvasPad {
     this.resize();
   }
 
-  setOptions({ pencilOnly, gridColor, inkColor } = {}) {
+  setOptions({ pencilOnly, gridColor, inkColor, teacherColor, teacherAlpha } = {}) {
     if (typeof pencilOnly === 'boolean') this.pencilOnly = pencilOnly;
     if (gridColor) this.gridColor = gridColor;
     if (inkColor) this.inkColor = inkColor;
+    if (teacherColor) this.teacherColor = teacherColor;
+    if (typeof teacherAlpha === 'number') this.teacherAlpha = teacherAlpha;
     this.redraw();
   }
 
   setGhostStrokes(strokeObjects) {
     this.ghostStrokePaths = Array.isArray(strokeObjects) && strokeObjects.length > 0 ? strokeObjects : null;
     this.redraw();
+  }
+
+  hasGhostStrokes() {
+    return Array.isArray(this.ghostStrokePaths) && this.ghostStrokePaths.length > 0;
   }
 
   resize() {
@@ -183,21 +201,37 @@ export class KanjiCanvasPad {
   }
 
   _drawGhostKanji(ctx, size) {
-    if (!this.ghostStrokePaths || typeof Path2D === 'undefined') return;
+    if (!this.hasGhostStrokes() || typeof Path2D === 'undefined') return;
     ctx.save();
     const scale = size / 109;
     ctx.scale(scale, scale);
-    ctx.strokeStyle = this.gridColor;
-    ctx.globalAlpha = 0.22;
-    ctx.lineWidth = 4.6;
+    ctx.strokeStyle = this.teacherColor;
+    ctx.globalAlpha = this.teacherAlpha;
+    ctx.lineWidth = 4.8;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const s of this.ghostStrokePaths) {
-      try {
-        const p2d = new Path2D(s.d);
-        ctx.stroke(p2d);
-      } catch {
-        // ignore invalid SVG path
+
+    const combined = new Path2D();
+    if (typeof combined.addPath === 'function') {
+      let addedAny = false;
+      for (const s of this.ghostStrokePaths) {
+        try {
+          combined.addPath(new Path2D(s.d));
+          addedAny = true;
+        } catch {
+          // ignore invalid SVG path
+        }
+      }
+      if (addedAny) {
+        ctx.stroke(combined);
+      }
+    } else {
+      for (const s of this.ghostStrokePaths) {
+        try {
+          ctx.stroke(new Path2D(s.d));
+        } catch {
+          // ignore invalid SVG path
+        }
       }
     }
     ctx.restore();

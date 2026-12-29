@@ -287,13 +287,101 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         canvas0Size: [c0.width, c0.height],
         pad0Strokes: pads[0].getStrokeCount(),
         pad1Strokes: pads[1].getStrokeCount(),
+        hasGhostBeforeCheck: pads.some((p) => p.hasGhostStrokes()),
+        hasToggleBeforeCheck: Boolean(document.querySelector('[data-testid="trace-ghost-toggle"]')),
+        hasLegendBeforeCheck: Boolean(document.querySelector('[data-testid="box-teacher-legend-0"]')),
       };
     })()`);
     assert.equal(drawRes.design, 'pencil-workbench');
     assert.equal(drawRes.canvas0Size[0], drawRes.canvas0Size[1], '4x4 kanji canvas must be strictly square');
     assert.equal(drawRes.pad0Strokes, 3);
     assert.equal(drawRes.pad1Strokes, 2);
+    assert.equal(drawRes.hasGhostBeforeCheck, false, 'QA-003: Teacher overlay must be hidden before Check My Kanji');
+    assert.equal(drawRes.hasToggleBeforeCheck, false, 'QA-003: Teacher Guide toggle must be hidden before grading');
+    assert.equal(drawRes.hasLegendBeforeCheck, false, 'QA-003: Teacher legend must be hidden before grading');
     await browser.saveShot('02-writing-pencil-workbench.png');
+
+    // 3b. QA-003: Click Check My Kanji -> faded teacher kanji appears behind learner strokes + toggle & legend work cleanly!
+    await browser.evaluate(`document.querySelector('[data-testid="check-writing-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="trace-ghost-toggle"]');
+    const afterGradeAudit = await browser.evaluate(`(() => {
+      const pads = window.__KANJI_APP__.getPads();
+      const toggleBtn = document.querySelector('[data-testid="trace-ghost-toggle"]');
+      const legend0 = document.querySelector('[data-testid="box-teacher-legend-0"]');
+      const legend1 = document.querySelector('[data-testid="box-teacher-legend-1"]');
+      return {
+        allPadsHaveGhost: pads.length === 2 && pads.every((p) => p.hasGhostStrokes()),
+        pad0StrokesPreserved: pads[0].getStrokeCount(),
+        pad1StrokesPreserved: pads[1].getStrokeCount(),
+        toggleVisible: Boolean(toggleBtn),
+        toggleText: toggleBtn?.textContent?.trim() || '',
+        togglePressed: toggleBtn?.getAttribute('aria-pressed'),
+        legend0Text: legend0?.textContent?.trim() || '',
+        legend1Visible: Boolean(legend1),
+      };
+    })()`);
+    assert.equal(afterGradeAudit.allPadsHaveGhost, true, 'QA-003: All writing pads must display faded teacher kanji after Check My Kanji');
+    assert.equal(afterGradeAudit.pad0StrokesPreserved, 3, 'QA-003: Learner strokes must remain painted on top after grading');
+    assert.equal(afterGradeAudit.pad1StrokesPreserved, 2);
+    assert.equal(afterGradeAudit.toggleVisible, true, 'QA-003: trace-ghost-toggle button must appear after grading');
+    assert.match(afterGradeAudit.toggleText, /Hide Teacher Guide/);
+    assert.equal(afterGradeAudit.togglePressed, 'true');
+    assert.match(afterGradeAudit.legend0Text, /Teacher style behind your ink/);
+    assert.equal(afterGradeAudit.legend1Visible, true);
+
+    // Toggle Teacher Guide OFF -> ghost strokes & legend hide cleanly in-place while learner strokes stay
+    await browser.evaluate(`document.querySelector('[data-testid="trace-ghost-toggle"]').click()`);
+    const afterToggleOff = await browser.evaluate(`(() => {
+      const pads = window.__KANJI_APP__.getPads();
+      const toggleBtn = document.querySelector('[data-testid="trace-ghost-toggle"]');
+      const legend0 = document.querySelector('[data-testid="box-teacher-legend-0"]');
+      return {
+        allPadsClearedGhost: pads.length === 2 && pads.every((p) => !p.hasGhostStrokes()),
+        pad0Strokes: pads[0].getStrokeCount(),
+        pad1Strokes: pads[1].getStrokeCount(),
+        toggleText: toggleBtn?.textContent?.trim() || '',
+        togglePressed: toggleBtn?.getAttribute('aria-pressed'),
+        legendHidden: Boolean(legend0 && legend0.hidden && getComputedStyle(legend0).display === 'none'),
+      };
+    })()`);
+    assert.equal(afterToggleOff.allPadsClearedGhost, true, 'QA-003: Clicking Hide Teacher Guide must remove ghost overlay');
+    assert.equal(afterToggleOff.pad0Strokes, 3);
+    assert.equal(afterToggleOff.pad1Strokes, 2);
+    assert.match(afterToggleOff.toggleText, /Show Teacher Guide/);
+    assert.equal(afterToggleOff.togglePressed, 'false');
+    assert.equal(afterToggleOff.legendHidden, true, 'QA-003: Legend must hide visually when Teacher Guide is hidden');
+
+    // Toggle Teacher Guide back ON -> ghost strokes & legend reappear cleanly in-place
+    await browser.evaluate(`document.querySelector('[data-testid="trace-ghost-toggle"]').click()`);
+    const afterToggleOn = await browser.evaluate(`(() => {
+      const pads = window.__KANJI_APP__.getPads();
+      const toggleBtn = document.querySelector('[data-testid="trace-ghost-toggle"]');
+      const legend0 = document.querySelector('[data-testid="box-teacher-legend-0"]');
+      return {
+        allPadsHaveGhost: pads.length === 2 && pads.every((p) => p.hasGhostStrokes()),
+        toggleText: toggleBtn?.textContent?.trim() || '',
+        togglePressed: toggleBtn?.getAttribute('aria-pressed'),
+        legendVisible: Boolean(legend0 && !legend0.hidden && getComputedStyle(legend0).display !== 'none'),
+      };
+    })()`);
+    assert.equal(afterToggleOn.allPadsHaveGhost, true, 'QA-003: Clicking Show Teacher Guide must restore ghost overlay');
+    assert.match(afterToggleOn.toggleText, /Hide Teacher Guide/);
+    assert.equal(afterToggleOn.togglePressed, 'true');
+    assert.equal(afterToggleOn.legendVisible, true);
+
+    // Clear Box 0 for retry -> user strokes clear cleanly while Box 1 & teacher guide toggle stay clean
+    await browser.evaluate(`document.querySelector('[data-action="clear-box"][data-box-index="0"]').click()`);
+    const afterClearBox0 = await browser.evaluate(`(() => {
+      const pads = window.__KANJI_APP__.getPads();
+      return {
+        pad0Strokes: pads[0].getStrokeCount(),
+        pad1Strokes: pads[1].getStrokeCount(),
+        pad0HasGhost: pads[0].hasGhostStrokes(),
+      };
+    })()`);
+    assert.equal(afterClearBox0.pad0Strokes, 0, 'QA-003: Clearing box 0 must clear user strokes');
+    assert.equal(afterClearBox0.pad1Strokes, 2);
+    assert.equal(afterClearBox0.pad0HasGhost, true, 'QA-003: Clearing box 0 keeps teacher guide available until toggled off');
 
     // 4. Click Give Up in Writing Mode -> verify QA-002 sequential Stroke-by-Stroke KanjiVG animator + English Hint + Bank = 2
     await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
@@ -398,6 +486,41 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(manualCancelAudit.box1Step, 1);
     assert.equal(manualCancelAudit.box0PlayingClass, false);
     assert.equal(manualCancelAudit.box1PlayingClass, false);
+
+    // 4d-ii. QA-003: Toggling Teacher Guide after Give Up updates canvas in-place WITHOUT tearing down/restarting KanjiStrokeAnimator!
+    const giveUpToggleAudit = await browser.evaluate(`(() => {
+      const animsBefore = window.__KANJI_APP__.getAnimators();
+      const anim0Ref = animsBefore[0];
+      const anim1Ref = animsBefore[1];
+      const slowBtn = document.querySelector('[data-testid="stroke-animator-校"] [data-action="speed"]');
+      slowBtn.click(); // switch box 1 to 0.5x Slow
+      const slowModeBefore = anim1Ref.slowMode;
+
+      // Toggle Teacher Guide OFF then ON
+      const toggleBtn = document.querySelector('[data-testid="trace-ghost-toggle"]');
+      toggleBtn.click();
+      const ghostsWhileHidden = window.__KANJI_APP__.getPads().map((p) => p.hasGhostStrokes());
+      toggleBtn.click();
+      const ghostsAfterRestore = window.__KANJI_APP__.getPads().map((p) => p.hasGhostStrokes());
+
+      const animsAfter = window.__KANJI_APP__.getAnimators();
+      return {
+        sameAnim0Ref: animsAfter[0] === anim0Ref,
+        sameAnim1Ref: animsAfter[1] === anim1Ref,
+        box0PlayingAfter: Boolean(animsAfter[0]?.playing),
+        box1StepAfter: animsAfter[1]?.currentStep,
+        box1SlowModePreserved: slowModeBefore === true && animsAfter[1]?.slowMode === true,
+        ghostsWhileHidden,
+        ghostsAfterRestore,
+      };
+    })()`);
+    assert.equal(giveUpToggleAudit.sameAnim0Ref, true, 'QA-003: Toggling Teacher Guide must not destroy KanjiStrokeAnimator 0');
+    assert.equal(giveUpToggleAudit.sameAnim1Ref, true, 'QA-003: Toggling Teacher Guide must not destroy KanjiStrokeAnimator 1');
+    assert.equal(giveUpToggleAudit.box0PlayingAfter, false, 'QA-003: Toggling Teacher Guide must not restart Give Up animation');
+    assert.equal(giveUpToggleAudit.box1StepAfter, 1, 'QA-003: Manual step position must be preserved across Teacher Guide toggle');
+    assert.equal(giveUpToggleAudit.box1SlowModePreserved, true, 'QA-003: 0.5x Slow speed selection must be preserved across toggle');
+    assert.deepEqual(giveUpToggleAudit.ghostsWhileHidden, [false, false]);
+    assert.deepEqual(giveUpToggleAudit.ghostsAfterRestore, [true, true]);
 
     // 4e. QA-002: Verify iPad Landscape (1024x768) sticky prompt-pane + side-by-side non-clipping stroke cards
     await browser.send('Emulation.setDeviceMetricsOverride', {
@@ -539,24 +662,28 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const c0 = doc.querySelector('[data-testid="kanji-canvas-0"]');
       drawStroke(c0, [{x:20,y:20},{x:80,y:80}]);
 
-      // Click Check My Kanji inside Writing iframe
+      // Click Check My Kanji inside Writing iframe (only box 0 drawn, box 1 left blank)
       doc.querySelector('[data-testid="check-writing-btn"]').click();
       const afterCheckMode = win.__KANJI_APP__.getState().preferences.mode;
       const hasWritingPaneAfterCheck = Boolean(doc.querySelector('[data-testid="writing-canvas-pane"]'));
       const hasFeedbackAfterCheck = Boolean(doc.querySelector('[data-testid="attempt-feedback"]'));
+      const iframePadsAfterCheck = win.__KANJI_APP__.getPads().map((p) => p.hasGhostStrokes());
 
-      // Click Give Up inside Writing iframe
+      // Click Give Up inside Writing iframe -> reveals teacher overlay on ALL boxes including previously blank box 1
       doc.querySelector('[data-testid="giveup-btn"]').click();
       const afterGiveUpMode = win.__KANJI_APP__.getState().preferences.mode;
       const hasStrokeDemoAfterGiveUp = Boolean(doc.querySelector('[data-testid="stroke-order-demo"]'));
+      const iframePadsAfterGiveUp = win.__KANJI_APP__.getPads().map((p) => p.hasGhostStrokes());
 
       return {
         isIsolated: win.__KANJI_APP__.isIsolated(),
         afterCheckMode,
         hasWritingPaneAfterCheck,
         hasFeedbackAfterCheck,
+        iframePadsAfterCheck,
         afterGiveUpMode,
         hasStrokeDemoAfterGiveUp,
+        iframePadsAfterGiveUp,
         localStorageAfterIframe: window.localStorage.getItem('jyouyou_kanji_learner.state.v1'),
       };
     })()`);
@@ -565,8 +692,18 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa007Check.afterCheckMode, 'writing', 'QA-007: Writing iframe must NOT snap back to Reading Mode on Check');
     assert.equal(qa007Check.hasWritingPaneAfterCheck, true);
     assert.equal(qa007Check.hasFeedbackAfterCheck, true);
+    assert.deepEqual(
+      qa007Check.iframePadsAfterCheck,
+      [true, false],
+      'QA-003: Drawn box 0 must show teacher overlay on Check while blank box 1 must NOT spoil the kanji'
+    );
     assert.equal(qa007Check.afterGiveUpMode, 'writing', 'QA-007: Writing iframe must NOT snap back to Reading Mode on Give Up');
     assert.equal(qa007Check.hasStrokeDemoAfterGiveUp, true);
+    assert.deepEqual(
+      qa007Check.iframePadsAfterGiveUp,
+      [true, true],
+      'QA-003: Give Up must show teacher overlay on all boxes including blank ones'
+    );
     assert.equal(
       qa007Check.localStorageAfterIframe,
       localStorageBeforePrototypes,

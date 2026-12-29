@@ -40,7 +40,7 @@ const rootEl = document.getElementById('app');
 let stateStore = null;
 let currentPayload = null;
 let bankDrawerOpen = false;
-let traceOverlayOn = false;
+let teacherOverlayHidden = false;
 let activePads = []; // KanjiCanvasPad[]
 let activeAnimators = []; // KanjiStrokeAnimator[]
 let strokeSequenceTimerId = null;
@@ -200,6 +200,48 @@ function snapshotReadingDraft() {
 function clearReadingDraft() {
   readingDraftKey = null;
   cachedReadingDraft = '';
+}
+
+function resetWritingCardState() {
+  cachedBoxStrokes = [];
+  padSessionKey = null;
+  teacherOverlayHidden = false;
+}
+
+function shouldShowTeacherOverlayForBox(box) {
+  return Boolean(box?.showTeacherOverlay) && !teacherOverlayHidden;
+}
+
+function isAnyTeacherOverlayAvailable(writingExercise) {
+  return Boolean(writingExercise?.boxes?.some((box) => box.showTeacherOverlay));
+}
+
+function isTeacherOverlayCurrentlyVisible(writingExercise) {
+  if (!writingExercise?.boxes?.length) return false;
+  return writingExercise.boxes.some((box) => shouldShowTeacherOverlayForBox(box));
+}
+
+function syncTeacherOverlayInPlace(writingExercise) {
+  if (!writingExercise?.boxes) return;
+  const teacherOverlayVisible = isTeacherOverlayCurrentlyVisible(writingExercise);
+
+  writingExercise.boxes.forEach((box, idx) => {
+    const showBox = shouldShowTeacherOverlayForBox(box);
+    activePads[idx]?.setGhostStrokes(
+      showBox && box?.strokeData?.strokes ? box.strokeData.strokes : null
+    );
+    const legendEl = rootEl.querySelector(`[data-testid="box-teacher-legend-${box.boxIndex}"]`);
+    if (legendEl) {
+      legendEl.hidden = !showBox;
+    }
+  });
+
+  const traceToggle = rootEl.querySelector('[data-action="toggle-trace"]');
+  if (traceToggle) {
+    traceToggle.classList.toggle('active', teacherOverlayVisible);
+    traceToggle.setAttribute('aria-pressed', teacherOverlayVisible ? 'true' : 'false');
+    traceToggle.textContent = `👻 ${teacherOverlayVisible ? 'Hide Teacher Guide' : 'Show Teacher Guide'}`;
+  }
 }
 
 function renderTopbar(payload, designSlug) {
@@ -503,6 +545,8 @@ function renderWritingStage(payload, designSlug) {
   const ex = card.writingExercise;
   const attempt = card.attempt;
   const locked = attempt.canAdvance;
+  const hasTeacherOverlay = isAnyTeacherOverlayAvailable(ex);
+  const teacherOverlayVisible = isTeacherOverlayCurrentlyVisible(ex);
 
   const boxesHtml = ex.boxes
     .map((box) => {
@@ -510,6 +554,13 @@ function renderWritingStage(payload, designSlug) {
         ? `<span class="box-eval-badge ${box.evaluation.passed ? 'passed' : 'retry'}" data-testid="box-eval-${box.boxIndex}">
              ${box.evaluation.passed ? `✓ ${box.evaluation.score}%` : `${box.evaluation.score}% (${box.evaluation.userStrokeCount}/${box.evaluation.expectedStrokeCount}画)`}
            </span>`
+        : '';
+      const showBoxTeacherOverlay = shouldShowTeacherOverlayForBox(box);
+      const teacherLegend = box.showTeacherOverlay
+        ? `<div class="box-teacher-legend" data-testid="box-teacher-legend-${box.boxIndex}"${showBoxTeacherOverlay ? '' : ' hidden'}>
+             <span class="teacher-ink-dot" aria-hidden="true"></span>
+             <span>Teacher style behind your ink</span>
+           </div>`
         : '';
       return `
         <div class="writing-box-wrapper" data-testid="writing-box-${box.boxIndex}">
@@ -521,6 +572,7 @@ function renderWritingStage(payload, designSlug) {
             <canvas class="kanji-canvas" data-canvas-index="${box.boxIndex}" data-testid="kanji-canvas-${box.boxIndex}"></canvas>
             ${evalBadge}
           </div>
+          ${teacherLegend}
           <div class="box-mini-actions">
             <button type="button" class="mini-btn" data-action="undo-box" data-box-index="${box.boxIndex}">↶ Undo</button>
             <button type="button" class="mini-btn" data-action="clear-box" data-box-index="${box.boxIndex}">✕ Clear</button>
@@ -584,9 +636,13 @@ function renderWritingStage(payload, designSlug) {
               ✎ ${payload.preferences.pencilOnly ? 'Apple Pencil Only (Palm Reject ON)' : 'Pencil + Finger'}
             </button>
             ${
-              ex.showStrokeOrderDemo
-                ? `<button type="button" class="mini-btn ${traceOverlayOn ? 'active' : ''}" data-action="toggle-trace" data-testid="trace-ghost-toggle">
-                     👻 ${traceOverlayOn ? 'Hide Trace Guide' : 'Trace on Grid'}
+              hasTeacherOverlay
+                ? `<button type="button"
+                     class="mini-btn ${teacherOverlayVisible ? 'active' : ''}"
+                     data-action="toggle-trace"
+                     data-testid="trace-ghost-toggle"
+                     aria-pressed="${teacherOverlayVisible ? 'true' : 'false'}">
+                     👻 ${teacherOverlayVisible ? 'Hide Teacher Guide' : 'Show Teacher Guide'}
                    </button>`
                 : ''
             }
@@ -733,20 +789,12 @@ function renderLearningBankDrawer(payload) {
     </section>`;
 }
 
-function mountWritingWidgets(payload) {
+function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
   const card = payload.card;
   if (!card || card.mode !== 'writing' || !card.writingExercise) return;
 
   const gridColor = getComputedStyle(document.body).getPropertyValue('--grid').trim() || '#3A7D7C';
   const inkColor = getComputedStyle(document.body).getPropertyValue('--ink').trim() || '#1E2430';
-
-  const newKey = `${card.mode}:${card.itemId}`;
-  const preserveStrokes = padSessionKey === newKey;
-  if (!preserveStrokes) {
-    cachedBoxStrokes = [];
-    traceOverlayOn = false;
-  }
-  padSessionKey = newKey;
 
   const canvases = rootEl.querySelectorAll('canvas[data-canvas-index]');
   canvases.forEach((canvas) => {
@@ -758,6 +806,8 @@ function mountWritingWidgets(payload) {
       pencilOnly: payload.preferences.pencilOnly,
       gridColor,
       inkColor,
+      teacherColor: '#C94A38',
+      teacherAlpha: 0.28,
       onChange: ({ strokeCount }) => {
         if (counterEl) {
           counterEl.textContent = `${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
@@ -767,14 +817,15 @@ function mountWritingWidgets(payload) {
 
     if (preserveStrokes && Array.isArray(cachedBoxStrokes[idx])) {
       pad.strokes = cachedBoxStrokes[idx].map((s) => s.map((pt) => ({ ...pt })));
-      pad.redraw();
       if (counterEl) {
         counterEl.textContent = `${pad.strokes.length} stroke${pad.strokes.length === 1 ? '' : 's'}`;
       }
     }
 
-    if (traceOverlayOn && box?.strokeData?.strokes) {
+    if (shouldShowTeacherOverlayForBox(box) && box?.strokeData?.strokes) {
       pad.setGhostStrokes(box.strokeData.strokes);
+    } else {
+      pad.redraw();
     }
 
     activePads[idx] = pad;
@@ -807,8 +858,7 @@ function mountWritingWidgets(payload) {
 function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="select-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      cachedBoxStrokes = [];
-      padSessionKey = null;
+      resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('select_grade', { grade: Number(btn.dataset.grade) });
     });
@@ -816,8 +866,7 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="set-mode"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      cachedBoxStrokes = [];
-      padSessionKey = null;
+      resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('set_mode', { mode: btn.dataset.mode });
     });
@@ -846,8 +895,7 @@ function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="start-reinforcement"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       bankDrawerOpen = false;
-      cachedBoxStrokes = [];
-      padSessionKey = null;
+      resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('start_reinforcement', { mode: btn.dataset.mode || payload.preferences.mode });
     });
@@ -855,8 +903,7 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="back-to-curriculum"], [data-action="restart-curriculum"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      cachedBoxStrokes = [];
-      padSessionKey = null;
+      resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('start_session', { source: 'curriculum' });
     });
@@ -879,6 +926,7 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="give-up"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      teacherOverlayHidden = false;
       snapshotCurrentPadStrokes();
       clearReadingDraft();
       dispatchCommand('give_up');
@@ -887,8 +935,7 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="skip-item"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      cachedBoxStrokes = [];
-      padSessionKey = null;
+      resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('skip_item');
     });
@@ -896,8 +943,7 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="next-item"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      cachedBoxStrokes = [];
-      padSessionKey = null;
+      resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('next_item');
     });
@@ -946,6 +992,7 @@ function wireEvents(payload) {
   const checkWritingBtn = rootEl.querySelector('[data-action="check-writing"]');
   if (checkWritingBtn) {
     checkWritingBtn.addEventListener('click', () => {
+      teacherOverlayHidden = false;
       snapshotCurrentPadStrokes();
       const boxStrokes = activePads.map((pad) => pad.getNormalizedStrokes());
       dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
@@ -981,9 +1028,8 @@ function wireEvents(payload) {
   const traceToggle = rootEl.querySelector('[data-action="toggle-trace"]');
   if (traceToggle) {
     traceToggle.addEventListener('click', () => {
-      traceOverlayOn = !traceOverlayOn;
-      snapshotCurrentPadStrokes();
-      render(currentPayload);
+      teacherOverlayHidden = !teacherOverlayHidden;
+      syncTeacherOverlayInPlace(currentPayload?.card?.writingExercise);
     });
   }
 
@@ -1000,10 +1046,18 @@ function render(payload) {
   teardownInteractiveWidgets();
 
   const isWritingCard = Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'writing';
+  let preserveWritingStrokes = false;
   if (!isWritingCard) {
-    padSessionKey = null;
-    cachedBoxStrokes = [];
-    traceOverlayOn = false;
+    resetWritingCardState();
+  } else {
+    const nextWritingKey = `${payload.card.mode}:${payload.card.itemId}`;
+    if (padSessionKey !== nextWritingKey) {
+      padSessionKey = nextWritingKey;
+      cachedBoxStrokes = [];
+      teacherOverlayHidden = false;
+    } else {
+      preserveWritingStrokes = true;
+    }
   }
 
   const isReadingCard = Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'reading';
@@ -1046,7 +1100,7 @@ function render(payload) {
     }
   `;
 
-  mountWritingWidgets(payload);
+  mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
   wireEvents(payload);
 }
 

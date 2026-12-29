@@ -111,6 +111,9 @@ export function buildSduiPayload(state) {
               strokeCount: target.strokes?.strokeCount || 0,
               strokeData: target.strokes,
               revealed: revealTarget,
+              showTeacherOverlay: Boolean(
+                (attempt.writingResult?.boxes?.[idx]?.userStrokeCount > 0) || attempt.showStrokeOrderDemo
+              ),
               evaluation: attempt.writingResult?.boxes?.[idx] || null,
             })),
             showStrokeOrderDemo: attempt.showStrokeOrderDemo,

@@ -117,7 +117,7 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     const freshCheck = await (await fetch(`${srv.baseUrl}/api/state`)).json();
     assert.equal(freshCheck.learningBank.allGrades.readingCount, 0);
 
-    // 6. Switch to Writing Mode -> verify 4x4 dotted square grid spec & KanjiVG strokes
+    // 6. Switch to Writing Mode -> verify 4x4 dotted square grid spec, KanjiVG strokes & showTeacherOverlay=false before grading
     const writing = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -130,8 +130,13 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     assert.equal(writing.card.writingExercise.gridSpec.subdivisions, 4);
     assert.equal(writing.card.writingExercise.gridSpec.lineStyle, 'dotted');
     assert.equal(writing.card.writingExercise.boxes.length, 2); // 学校 -> 2 boxes
+    assert.equal(
+      writing.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false),
+      true,
+      'QA-003: showTeacherOverlay must be false before grading or Give Up'
+    );
 
-    // 7. Give Up in Writing -> shows Stroke-by-Stroke order demo & logs to Learning Bank
+    // 7. Give Up in Writing -> shows Stroke-by-Stroke order demo, enables showTeacherOverlay & logs to Learning Bank
     const gaveUp = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -141,10 +146,15 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     ).json();
     clientState = gaveUp.clientState;
     assert.equal(gaveUp.card.writingExercise.showStrokeOrderDemo, true);
+    assert.equal(
+      gaveUp.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
+      true,
+      'QA-003: showTeacherOverlay must be true after Give Up'
+    );
     assert.equal(gaveUp.card.hint.visible, true);
     assert.equal(gaveUp.learningBank.allGrades.writingCount, 1);
 
-    // 8. Next writing item & submit valid free-form strokes
+    // 8. Next writing item -> verify showTeacherOverlay resets to false, then becomes true on BOTH incorrect and correct submit_writing
     const nextRes = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -153,7 +163,77 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
       })
     ).json();
     clientState = nextRes.clientState;
+    assert.equal(
+      nextRes.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false),
+      true,
+      'QA-003: showTeacherOverlay must reset to false on next writing card'
+    );
 
+    // 8a. Blank boxes on submit_writing must NOT spoil the kanji (showTeacherOverlay stays false for blank boxes)
+    const blankWritten = await (
+      await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: clientState,
+          command: 'submit_writing',
+          payload: { boxStrokes: [[], []] },
+        }),
+      })
+    ).json();
+    clientState = blankWritten.clientState;
+    assert.equal(blankWritten.card.attempt.status, 'incorrect');
+    assert.equal(
+      blankWritten.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false),
+      true,
+      'QA-003: Blank boxes must NOT show teacher overlay before learner draws any strokes'
+    );
+
+    // 8b. Partial strokes (box 0 drawn, box 1 blank) -> ONLY box 0 shows teacher overlay; blank box 1 stays hidden
+    const partialWritten = await (
+      await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: clientState,
+          command: 'submit_writing',
+          payload: {
+            boxStrokes: [[[{ x: 20, y: 20 }, { x: 40, y: 40 }]], []],
+          },
+        }),
+      })
+    ).json();
+    clientState = partialWritten.clientState;
+    assert.equal(partialWritten.card.attempt.status, 'incorrect');
+    assert.equal(partialWritten.card.writingExercise.boxes[0].showTeacherOverlay, true);
+    assert.equal(partialWritten.card.writingExercise.boxes[1].showTeacherOverlay, false);
+
+    // 8c. Incorrect writing attempt with strokes in both boxes -> showTeacherOverlay becomes true for both
+    const wrongWritten = await (
+      await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: clientState,
+          command: 'submit_writing',
+          payload: {
+            boxStrokes: [
+              [[{ x: 20, y: 20 }, { x: 40, y: 40 }]],
+              [[{ x: 20, y: 20 }, { x: 40, y: 40 }]],
+            ],
+          },
+        }),
+      })
+    ).json();
+    clientState = wrongWritten.clientState;
+    assert.equal(wrongWritten.card.attempt.status, 'incorrect');
+    assert.equal(
+      wrongWritten.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
+      true,
+      'QA-003: showTeacherOverlay must be true after incorrect submit_writing on drawn boxes'
+    );
+
+    // 8d. Correct writing attempt -> showTeacherOverlay remains true so learner can compare their strokes with teacher style
     const strokes0 = getStrokeDataForChar('先').strokes.map((s) => parseSvgPathToPoints(s.d));
     const strokes1 = getStrokeDataForChar('生').strokes.map((s) => parseSvgPathToPoints(s.d));
     const written = await (
@@ -168,6 +248,11 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
       })
     ).json();
     assert.equal(written.card.attempt.status, 'correct');
+    assert.equal(
+      written.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
+      true,
+      'QA-003: showTeacherOverlay must be true after correct submit_writing'
+    );
 
     // 9. KanjiVG stroke endpoint
     const strokeRes = await (await fetch(`${srv.baseUrl}/api/kanji-strokes/${encodeURIComponent('学')}`)).json();
