@@ -43,6 +43,8 @@ let bankDrawerOpen = false;
 let traceOverlayOn = false;
 let activePads = []; // KanjiCanvasPad[]
 let activeAnimators = []; // KanjiStrokeAnimator[]
+let strokeSequenceTimerId = null;
+let strokeSequenceToken = 0;
 let padSessionKey = null; // `${mode}:${itemId}` to preserve strokes on Hint/feedback!
 let cachedBoxStrokes = []; // preserved raw stroke arrays across in-item re-renders
 let readingDraftKey = null; // `${mode}:${itemId}` to preserve typed reading on Hint/re-render
@@ -131,7 +133,52 @@ function getEffectiveDesignSlug(payload) {
   return EMBED_MODE && LOCKED_DESIGN ? getCandidateBySlug(LOCKED_DESIGN).slug : payload.designCandidate.slug;
 }
 
+function cancelStrokeSequence(animators = activeAnimators, { stopAnimators = true } = {}) {
+  strokeSequenceToken += 1;
+  if (strokeSequenceTimerId) {
+    clearTimeout(strokeSequenceTimerId);
+    strokeSequenceTimerId = null;
+  }
+  if (stopAnimators && Array.isArray(animators)) {
+    for (const anim of animators) {
+      anim.stop();
+    }
+  }
+}
+
+function playAnimatorsInOrder(animators) {
+  cancelStrokeSequence(animators, { stopAnimators: true });
+  if (!Array.isArray(animators) || animators.length === 0) return;
+
+  const token = strokeSequenceToken;
+  for (const anim of animators) {
+    anim.resetToStart();
+  }
+
+  const playAt = (index) => {
+    if (token !== strokeSequenceToken) return;
+    if (index >= animators.length) return;
+
+    const current = animators[index];
+    current.play({
+      onComplete: () => {
+        if (token !== strokeSequenceToken) return;
+        if (index + 1 < animators.length) {
+          strokeSequenceTimerId = setTimeout(() => {
+            if (token !== strokeSequenceToken) return;
+            strokeSequenceTimerId = null;
+            playAt(index + 1);
+          }, 260);
+        }
+      },
+    });
+  };
+
+  playAt(0);
+}
+
 function teardownInteractiveWidgets() {
+  cancelStrokeSequence(activeAnimators, { stopAnimators: false });
   for (const pad of activePads) pad.destroy();
   activePads = [];
   for (const anim of activeAnimators) anim.destroy();
@@ -577,7 +624,12 @@ function renderWritingStage(payload, designSlug) {
             ? `<div class="stroke-demo-section" data-testid="stroke-order-demo">
                  <div class="stroke-demo-title">
                    <span>🖌️ Stroke-by-Stroke Order Guide (書きじゅん) — ${escapeHtml(card.vocab)}</span>
-                   <span style="font-size:12px;font-weight:600;color:var(--ink-muted);">Follow the numbered start dots in order</span>
+                   <div class="stroke-demo-title-actions">
+                     <span class="stroke-demo-subtitle">Follow kanji in order (1st → 2nd → …)</span>
+                     <button type="button" class="mini-btn stroke-replay-all-btn" data-action="replay-all-strokes" data-testid="replay-all-strokes-btn">
+                       ↻ Replay All in Order
+                     </button>
+                   </div>
                  </div>
                  <div class="stroke-demo-list" id="stroke-demo-list"></div>
                </div>`
@@ -736,14 +788,17 @@ function mountWritingWidgets(payload) {
       for (const box of card.writingExercise.boxes) {
         if (!box.strokeData) continue;
         const slot = document.createElement('div');
+        slot.className = 'stroke-demo-slot';
         demoList.appendChild(slot);
         const animator = new KanjiStrokeAnimator(slot, box.strokeData, {
           accentColor,
           gridColor,
-          autoPlay: true,
+          autoPlay: false,
+          onManualInteract: () => cancelStrokeSequence(activeAnimators, { stopAnimators: true }),
         });
         activeAnimators.push(animator);
       }
+      playAnimatorsInOrder(activeAnimators);
       demoList.closest('.stroke-demo-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }
@@ -931,6 +986,13 @@ function wireEvents(payload) {
       render(currentPayload);
     });
   }
+
+  const replayAllStrokesBtn = rootEl.querySelector('[data-action="replay-all-strokes"]');
+  if (replayAllStrokesBtn) {
+    replayAllStrokesBtn.addEventListener('click', () => {
+      playAnimatorsInOrder(activeAnimators);
+    });
+  }
 }
 
 function render(payload) {
@@ -992,6 +1054,7 @@ function render(payload) {
 window.__KANJI_APP__ = {
   getState: () => currentPayload,
   getPads: () => activePads,
+  getAnimators: () => activeAnimators,
   isIsolated: () => ISOLATED_MODE,
 };
 

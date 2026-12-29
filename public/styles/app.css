@@ -389,6 +389,11 @@ body[data-design="pencil-workbench"] .practice-stage.writing-layout {
   align-items: start;
 }
 
+body[data-design="pencil-workbench"] .practice-stage.writing-layout .prompt-pane {
+  position: sticky;
+  top: 12px;
+}
+
 body[data-design="pencil-workbench"][data-hand="left"] .practice-stage.writing-layout .prompt-pane {
   order: 2;
 }
@@ -808,7 +813,7 @@ body[data-design="pencil-workbench"] .kanji-canvas-frame {
 /* Stroke-by-Stroke Order Demo Panel (Shown on Give Up!) */
 .stroke-demo-section {
   margin-top: 14px;
-  padding: 16px;
+  padding: 14px;
   border-radius: 14px;
   background: var(--bg);
   border: 1.5px solid var(--accent);
@@ -826,23 +831,62 @@ body[data-design="pencil-workbench"] .kanji-canvas-frame {
   gap: 8px;
 }
 
+.stroke-demo-title-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stroke-demo-subtitle {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.stroke-replay-all-btn {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 800;
+  min-height: 36px;
+  touch-action: manipulation;
+}
+
+.stroke-replay-all-btn:hover {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+
 .stroke-demo-list {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 14px;
+  gap: 8px;
+}
+
+.stroke-demo-slot {
+  max-width: 100%;
 }
 
 .stroke-demo-card {
   background: #FFFFFF;
-  border: 1.5px solid var(--border);
+  border: 2px solid var(--border);
   border-radius: 12px;
-  padding: 10px;
-  width: 210px;
+  padding: 8px;
+  width: clamp(148px, 100%, 168px);
+  max-width: 168px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.stroke-demo-card.is-playing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 6px 16px rgba(30, 36, 48, 0.12);
+  transform: translateY(-2px);
 }
 
 .stroke-demo-header {
@@ -854,18 +898,20 @@ body[data-design="pencil-workbench"] .kanji-canvas-frame {
 
 .stroke-demo-char {
   font-family: var(--font-jp);
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 800;
 }
 
 .stroke-demo-meta {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--ink-muted);
 }
 
 .stroke-demo-svg {
-  width: 170px;
-  height: 170px;
+  width: 100%;
+  max-width: 150px;
+  height: auto;
+  aspect-ratio: 1 / 1;
   border: 2px solid var(--grid-border);
   border-radius: 8px;
   background: #fff;
@@ -875,7 +921,17 @@ body[data-design="pencil-workbench"] .kanji-canvas-frame {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+.stroke-demo-controls .mini-btn {
+  min-height: 36px;
+  touch-action: manipulation;
+}
+
+.stroke-demo-controls .mini-btn[data-action="prev"],
+.stroke-demo-controls .mini-btn[data-action="next"] {
+  min-width: 36px;
 }
 
 /* Buttons */
@@ -1126,9 +1182,38 @@ body[data-design="pencil-workbench"] .kanji-canvas-frame {
   color: var(--ink-muted);
 }
 
+@media (pointer: coarse) {
+  .stroke-demo-controls .mini-btn,
+  .stroke-replay-all-btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .stroke-demo-section {
+    padding: 12px;
+  }
+  .stroke-demo-list {
+    gap: 8px;
+  }
+  .stroke-demo-card {
+    width: clamp(148px, 100%, 154px);
+    max-width: 154px;
+    padding: 7px;
+    gap: 6px;
+  }
+  .stroke-demo-svg {
+    max-width: 136px;
+  }
+}
+
 @media (max-width: 820px) {
   body[data-design="pencil-workbench"] .practice-stage.writing-layout {
     grid-template-columns: 1fr;
+  }
+  body[data-design="pencil-workbench"] .practice-stage.writing-layout .prompt-pane {
+    position: static;
   }
   .reading-choices {
     grid-template-columns: 1fr;

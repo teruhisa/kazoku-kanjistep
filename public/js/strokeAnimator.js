@@ -17,7 +17,17 @@ function svgEl(tag, attrs = {}) {
 }
 
 export class KanjiStrokeAnimator {
-  constructor(container, strokeData, { accentColor = '#C94A38', gridColor = '#3A7D7C', autoPlay = true } = {}) {
+  constructor(
+    container,
+    strokeData,
+    {
+      accentColor = '#C94A38',
+      gridColor = '#3A7D7C',
+      autoPlay = true,
+      initialStep = null,
+      onManualInteract = null,
+    } = {}
+  ) {
     this.container = container;
     this.strokeData = strokeData;
     this.accentColor = accentColor;
@@ -26,13 +36,18 @@ export class KanjiStrokeAnimator {
     this.currentStep = 0; // 0..strokes.length
     this.playing = false;
     this.slowMode = false;
+    this.cardEl = null;
+    this.onManualInteract = typeof onManualInteract === 'function' ? onManualInteract : null;
     this._timerId = null;
+    this._onComplete = null;
 
     this._renderShell();
     if (autoPlay && this.strokes.length > 0) {
       this.play();
+    } else if (typeof initialStep === 'number' && Number.isFinite(initialStep)) {
+      this.setStep(initialStep, false);
     } else {
-      this.setStep(this.strokes.length);
+      this.setStep(0, false);
     }
   }
 
@@ -41,6 +56,7 @@ export class KanjiStrokeAnimator {
     const card = document.createElement('div');
     card.className = 'stroke-demo-card';
     card.dataset.testid = `stroke-animator-${this.strokeData?.char || 'unknown'}`;
+    this.cardEl = card;
 
     const header = document.createElement('div');
     header.className = 'stroke-demo-header';
@@ -139,17 +155,22 @@ export class KanjiStrokeAnimator {
     controls.className = 'stroke-demo-controls';
     controls.innerHTML = `
       <button type="button" class="mini-btn" data-action="replay" title="Replay stroke order">↻ Replay</button>
-      <button type="button" class="mini-btn" data-action="prev" title="Previous stroke">◀</button>
-      <button type="button" class="mini-btn" data-action="next" title="Next stroke">▶</button>
+      <button type="button" class="mini-btn" data-action="prev" title="Previous stroke" aria-label="Previous stroke">◀</button>
+      <button type="button" class="mini-btn" data-action="next" title="Next stroke" aria-label="Next stroke">▶</button>
       <button type="button" class="mini-btn" data-action="speed" title="Toggle slow speed">1× Speed</button>
     `;
 
-    controls.querySelector('[data-action="replay"]').addEventListener('click', () => this.play());
+    controls.querySelector('[data-action="replay"]').addEventListener('click', () => {
+      if (this.onManualInteract) this.onManualInteract(this);
+      this.play();
+    });
     controls.querySelector('[data-action="prev"]').addEventListener('click', () => {
+      if (this.onManualInteract) this.onManualInteract(this);
       this.stop();
-      this.setStep(Math.max(1, this.currentStep - 1));
+      this.setStep(Math.max(0, this.currentStep - 1));
     });
     controls.querySelector('[data-action="next"]').addEventListener('click', () => {
+      if (this.onManualInteract) this.onManualInteract(this);
       this.stop();
       this.setStep(Math.min(this.strokes.length, this.currentStep + 1));
     });
@@ -173,12 +194,25 @@ export class KanjiStrokeAnimator {
     });
   }
 
+  setActiveHighlight(isActive) {
+    if (this.cardEl) {
+      this.cardEl.classList.toggle('is-playing', Boolean(isActive));
+    }
+  }
+
+  resetToStart() {
+    this.stop();
+    this.setStep(0, false);
+  }
+
   stop() {
     this.playing = false;
+    this._onComplete = null;
     if (this._timerId) {
       clearTimeout(this._timerId);
       this._timerId = null;
     }
+    this.setActiveHighlight(false);
   }
 
   setStep(stepCount, animateLast = false) {
@@ -219,21 +253,34 @@ export class KanjiStrokeAnimator {
     }
   }
 
-  play() {
+  play({ onComplete = null } = {}) {
     this.stop();
-    if (this.strokes.length === 0) return;
+    if (this.strokes.length === 0) {
+      if (typeof onComplete === 'function') onComplete();
+      return;
+    }
     this.playing = true;
+    this._onComplete = typeof onComplete === 'function' ? onComplete : null;
+    this.setActiveHighlight(true);
     this.setStep(0, false);
 
-    const stepMs = this.slowMode ? 1050 : 620;
     const advance = (nextStep) => {
       if (!this.playing) return;
       this.setStep(nextStep, true);
       if (nextStep < this.strokes.length) {
+        const stepMs = this.slowMode ? 1050 : 620;
         this._timerId = setTimeout(() => advance(nextStep + 1), stepMs);
       } else {
-        this.playing = false;
-        this._timerId = null;
+        const finishMs = this.slowMode ? 900 : 480;
+        this._timerId = setTimeout(() => {
+          if (!this.playing) return;
+          this.playing = false;
+          this._timerId = null;
+          this.setActiveHighlight(false);
+          const cb = this._onComplete;
+          this._onComplete = null;
+          if (cb) cb();
+        }, finishMs);
       }
     };
     this._timerId = setTimeout(() => advance(1), 80);

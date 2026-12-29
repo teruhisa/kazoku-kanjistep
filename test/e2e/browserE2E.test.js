@@ -295,25 +295,160 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(drawRes.pad1Strokes, 2);
     await browser.saveShot('02-writing-pencil-workbench.png');
 
-    // 4. Click Give Up in Writing Mode -> verify Stroke-by-Stroke KanjiVG animator renders + English Hint shown + Bank = 2
+    // 4. Click Give Up in Writing Mode -> verify QA-002 sequential Stroke-by-Stroke KanjiVG animator + English Hint + Bank = 2
     await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
-    await sleep(700); // allow first stroke animation step to draw visibly
+    await sleep(350); // allow first stroke of box 0 (学) to draw while box 1 (校) waits at 0
     const strokeDemoAudit = await browser.evaluate(`(() => {
       const svgs = [...document.querySelectorAll('[data-testid="stroke-order-demo"] svg.stroke-demo-svg')];
       const paths = document.querySelectorAll('[data-testid="stroke-order-demo"] path.stroke-demo-path');
+      const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
+      const animators = window.__KANJI_APP__.getAnimators();
       return {
         svgCount: svgs.length,
         animatedStrokePaths: paths.length,
         hintVisible: Boolean(document.querySelector('[data-testid="english-hint-panel"]')),
         bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+        animatorCount: animators.length,
+        box0Step: animators[0]?.currentStep,
+        box1Step: animators[1]?.currentStep,
+        box0PlayingClass: Boolean(cards[0]?.classList.contains('is-playing')),
+        box1PlayingClass: Boolean(cards[1]?.classList.contains('is-playing')),
+        hasReplayAllBtn: Boolean(document.querySelector('[data-testid="replay-all-strokes-btn"]')),
       };
     })()`);
     assert.equal(strokeDemoAudit.svgCount, 2); // 学校 = 2 animated kanji boxes
     assert.equal(strokeDemoAudit.animatedStrokePaths, 18); // 学(8) + 校(10) = 18 real KanjiVG strokes!
     assert.equal(strokeDemoAudit.hintVisible, true);
     assert.equal(strokeDemoAudit.bankCount, '2');
+    assert.equal(strokeDemoAudit.animatorCount, 2);
+    assert.ok(
+      strokeDemoAudit.box0Step > 0 && strokeDemoAudit.box0Step < 8,
+      `QA-002: Expected box 0 (学) to be mid-animation (1..7), got ${strokeDemoAudit.box0Step}`
+    );
+    assert.equal(
+      strokeDemoAudit.box1Step,
+      0,
+      `QA-002: Box 1 (校) must stay strictly at step 0 while box 0 (学) animates, got ${strokeDemoAudit.box1Step}`
+    );
+    assert.equal(strokeDemoAudit.box0PlayingClass, true, 'QA-002: Box 0 card must show .is-playing highlight');
+    assert.equal(strokeDemoAudit.box1PlayingClass, false, 'QA-002: Box 1 card must not show .is-playing while waiting');
+    assert.equal(strokeDemoAudit.hasReplayAllBtn, true, 'QA-002: Replay All in Order button must exist');
     await browser.saveShot('03-writing-giveup-stroke-order.png');
+
+    // 4b. QA-002: Wait for box 0 (学, 8 strokes) to finish -> box 1 (校) starts advancing sequentially!
+    const handoffDeadline = Date.now() + 9000;
+    let handoffState = null;
+    while (Date.now() < handoffDeadline) {
+      handoffState = await browser.evaluate(`(() => {
+        const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
+        const animators = window.__KANJI_APP__.getAnimators();
+        return {
+          box0Step: animators[0]?.currentStep,
+          box1Step: animators[1]?.currentStep,
+          box0PlayingClass: Boolean(cards[0]?.classList.contains('is-playing')),
+          box1PlayingClass: Boolean(cards[1]?.classList.contains('is-playing')),
+        };
+      })()`);
+      if (handoffState.box0Step === 8 && handoffState.box1Step > 0) break;
+      await sleep(150);
+    }
+    assert.equal(handoffState.box0Step, 8, 'QA-002: Box 0 (学) should finish all 8 strokes before box 1 starts');
+    assert.ok(handoffState.box1Step > 0, `QA-002: Box 1 (校) should begin advancing after box 0 completes, got ${handoffState.box1Step}`);
+    assert.equal(handoffState.box0PlayingClass, false, 'QA-002: Box 0 should clear .is-playing once finished');
+    assert.equal(handoffState.box1PlayingClass, true, 'QA-002: Box 1 should gain .is-playing when its turn starts');
+
+    // 4c. QA-002: Click Replay All in Order -> restarts from box 0 with box 1 strictly reset to 0!
+    await browser.evaluate(`document.querySelector('[data-testid="replay-all-strokes-btn"]').click()`);
+    await sleep(350);
+    const replayAllAudit = await browser.evaluate(`(() => {
+      const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
+      const animators = window.__KANJI_APP__.getAnimators();
+      return {
+        box0Step: animators[0]?.currentStep,
+        box1Step: animators[1]?.currentStep,
+        box0PlayingClass: Boolean(cards[0]?.classList.contains('is-playing')),
+        box1PlayingClass: Boolean(cards[1]?.classList.contains('is-playing')),
+      };
+    })()`);
+    assert.ok(
+      replayAllAudit.box0Step > 0 && replayAllAudit.box0Step < 8,
+      `QA-002: Replay All must restart box 0 animation, got ${replayAllAudit.box0Step}`
+    );
+    assert.equal(replayAllAudit.box1Step, 0, 'QA-002: Replay All must reset box 1 back to step 0');
+    assert.equal(replayAllAudit.box0PlayingClass, true);
+    assert.equal(replayAllAudit.box1PlayingClass, false);
+
+    // 4d. QA-002: Manual single-card step cancels outer sequence cleanly so inspection never fights sequence
+    await browser.evaluate(`(() => {
+      const card1Next = document.querySelector('[data-testid="stroke-animator-校"] [data-action="next"]');
+      card1Next.click();
+    })()`);
+    const manualCancelAudit = await browser.evaluate(`(() => {
+      const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
+      const animators = window.__KANJI_APP__.getAnimators();
+      return {
+        box0Playing: Boolean(animators[0]?.playing),
+        box1Step: animators[1]?.currentStep,
+        box0PlayingClass: Boolean(cards[0]?.classList.contains('is-playing')),
+        box1PlayingClass: Boolean(cards[1]?.classList.contains('is-playing')),
+      };
+    })()`);
+    assert.equal(manualCancelAudit.box0Playing, false);
+    assert.equal(manualCancelAudit.box1Step, 1);
+    assert.equal(manualCancelAudit.box0PlayingClass, false);
+    assert.equal(manualCancelAudit.box1PlayingClass, false);
+
+    // 4e. QA-002: Verify iPad Landscape (1024x768) sticky prompt-pane + side-by-side non-clipping stroke cards
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(150);
+    const ipadLayoutAudit = await browser.evaluate(`(() => {
+      const section = document.querySelector('[data-testid="stroke-order-demo"]');
+      section.scrollIntoView({ behavior: 'instant', block: 'end' });
+      const promptPane = document.querySelector('[data-testid="writing-prompt-pane"]');
+      const promptStyle = getComputedStyle(promptPane);
+      const promptRect = promptPane.getBoundingClientRect();
+      const sectionRect = section.getBoundingClientRect();
+      const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
+      const cardRects = cards.map((c) => c.getBoundingClientRect());
+      return {
+        promptPosition: promptStyle.position,
+        promptTop: promptRect.top,
+        promptBottom: promptRect.bottom,
+        promptWidth: promptRect.width,
+        sectionRight: sectionRect.right,
+        card0Top: cardRects[0]?.top,
+        card1Top: cardRects[1]?.top,
+        card1Right: cardRects[1]?.right,
+      };
+    })()`);
+    assert.equal(ipadLayoutAudit.promptPosition, 'sticky', 'QA-002: Pencil Workbench prompt-pane must be sticky on iPad Landscape');
+    assert.ok(
+      ipadLayoutAudit.promptTop >= 0 && ipadLayoutAudit.promptTop < 768 && ipadLayoutAudit.promptBottom > 100,
+      `QA-002: prompt-pane must remain visible in 1024x768 viewport when scrolled to stroke demo (top=${ipadLayoutAudit.promptTop}, bottom=${ipadLayoutAudit.promptBottom})`
+    );
+    assert.ok(
+      Math.abs(ipadLayoutAudit.card0Top - ipadLayoutAudit.card1Top) <= 2,
+      `QA-002: Stroke demo cards must sit side-by-side on iPad Landscape (top0=${ipadLayoutAudit.card0Top}, top1=${ipadLayoutAudit.card1Top})`
+    );
+    assert.ok(
+      ipadLayoutAudit.card1Right <= ipadLayoutAudit.sectionRight + 1,
+      `QA-002: Stroke demo cards must not clip outside section on iPad Landscape (card1Right=${ipadLayoutAudit.card1Right}, sectionRight=${ipadLayoutAudit.sectionRight})`
+    );
+
+    // Restore desktop viewport for remaining steps
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(100);
 
     // 5. Switch to Design C (Bento Garden) + Grade 6 + Open Learning Bank drawer + Start Reinforcement Session
     await browser.evaluate(`document.querySelector('[data-testid="design-switch-C"]').click()`);
