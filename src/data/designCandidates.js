@@ -283,12 +283,16 @@ export const TOP_THREE_CANDIDATES = Object.freeze(
   DESIGN_CANDIDATES.filter((c) => c.status === 'finalist')
 );
 
+export const DEFAULT_DESIGN_CANDIDATE_SLUG = 'pencil-workbench';
+
 const FINALIST_SLUGS = new Set(TOP_THREE_CANDIDATES.map((c) => c.slug));
+const DEFAULT_DESIGN_CANDIDATE =
+  TOP_THREE_CANDIDATES.find((c) => c.slug === DEFAULT_DESIGN_CANDIDATE_SLUG) || TOP_THREE_CANDIDATES[0];
 
 export function isFinalistSlug(slug) {
   return typeof slug === 'string' && FINALIST_SLUGS.has(slug);
 }
 
 export function getCandidateBySlug(slug) {
-  return TOP_THREE_CANDIDATES.find((c) => c.slug === slug) || TOP_THREE_CANDIDATES[0];
+  return TOP_THREE_CANDIDATES.find((c) => c.slug === slug) || DEFAULT_DESIGN_CANDIDATE;
 }

@@ -8,7 +8,11 @@
  */
 
 import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
-import { getCandidateBySlug, isFinalistSlug } from '../../src/data/designCandidates.js';
+import {
+  DEFAULT_DESIGN_CANDIDATE_SLUG,
+  getCandidateBySlug,
+  isFinalistSlug,
+} from '../../src/data/designCandidates.js';
 
 export const STATE_STORAGE_KEY = 'jyouyou_kanji_learner.state.v1';
 export const DESIGN_SELECTION_STORAGE_KEY = 'jyouyou_kanji_learner.designSelection.v1';
@@ -58,7 +62,7 @@ function sanitizeSelectionRecord(raw) {
 
 export function createLocalStateStore({
   storage = resolveDefaultStorage(),
-  defaultDesignCandidate = 'kokugo-notebook',
+  defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG,
 } = {}) {
   const baseDefaultDesign = getCandidateBySlug(defaultDesignCandidate).slug;
 

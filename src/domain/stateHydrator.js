@@ -9,7 +9,11 @@
 import { clampElementaryGrade, getItemById } from './curriculum.js';
 import { createEmptyLearningBank, makeBankKey } from './reinforcementEngine.js';
 import { createInitialAppState, startSession } from './sessionEngine.js';
-import { getCandidateBySlug, isFinalistSlug } from '../data/designCandidates.js';
+import {
+  DEFAULT_DESIGN_CANDIDATE_SLUG,
+  getCandidateBySlug,
+  isFinalistSlug,
+} from '../data/designCandidates.js';
 
 const VALID_ATTEMPT_STATUSES = new Set(['pending', 'correct', 'incorrect', 'gave_up']);
 const VALID_BANK_REASONS = new Set([
@@ -179,9 +183,12 @@ function sanitizeAttempt(rawAttempt) {
  *
  * @param {unknown} rawState
  * @param {object} [options]
- * @param {string} [options.defaultDesignCandidate='kokugo-notebook']
+ * @param {string} [options.defaultDesignCandidate=DEFAULT_DESIGN_CANDIDATE_SLUG]
  */
-export function hydrateLearnerState(rawState, { defaultDesignCandidate = 'kokugo-notebook' } = {}) {
+export function hydrateLearnerState(
+  rawState,
+  { defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG } = {}
+) {
   const resolvedDefaultDesign = getCandidateBySlug(defaultDesignCandidate).slug;
 
   if (!isPlainObject(rawState)) {

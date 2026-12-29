@@ -14,7 +14,11 @@ import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
-import { getCandidateBySlug } from '../../src/data/designCandidates.js';
+import {
+  DEFAULT_DESIGN_CANDIDATE_SLUG,
+  getCandidateBySlug,
+  isFinalistSlug,
+} from '../../src/data/designCandidates.js';
 
 const HANAMARU_SVG = `
 <svg class="hanamaru-stamp" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -63,23 +67,27 @@ async function initStateStore() {
     const initialState = createInitialAppState({
       grade: INITIAL_GRADE_OVERRIDE ? clampElementaryGrade(INITIAL_GRADE_OVERRIDE) : 1,
       mode: INITIAL_MODE_OVERRIDE === 'writing' ? 'writing' : 'reading',
-      designCandidate: LOCKED_DESIGN ? getCandidateBySlug(LOCKED_DESIGN).slug : 'kokugo-notebook',
+      designCandidate: LOCKED_DESIGN
+        ? getCandidateBySlug(LOCKED_DESIGN).slug
+        : DEFAULT_DESIGN_CANDIDATE_SLUG,
     });
     return createMemoryStateStore(initialState);
   }
 
-  const store = createLocalStateStore();
+  const store = createLocalStateStore({
+    defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+  });
   if (!store.hasSavedState() && !store.getDesignSelection()) {
     try {
       const res = await fetch('/api/design-candidates', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data?.savedSelection?.candidateSlug) {
+        if (isFinalistSlug(data?.savedSelection?.candidateSlug)) {
           store.saveDesignSelection(data.savedSelection);
         }
       }
     } catch {
-      // Offline or server unavailable — continue cleanly with local defaults
+      // Offline or server unavailable — continue cleanly with DEFAULT_DESIGN_CANDIDATE_SLUG
     }
   }
   return store;

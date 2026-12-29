@@ -151,7 +151,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
   const browser = await launchChromeCdp();
 
   try {
-    // 1. Open Main App (Design A — Kokugo Notebook, Grade 1 Reading)
+    // 1. Open Main App (QA-008: fresh startup defaults to chosen finalist Design B — Pencil Workbench, Grade 1 Reading)
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
     await browser.waitForSelector('[data-testid="reading-card"]');
 
@@ -172,7 +172,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         hasChoiceHintBtn: Boolean(document.querySelector('[data-testid="choice-hint-btn"]')),
       };
     })()`);
-    assert.equal(readingAudit.design, 'kokugo-notebook');
+    assert.equal(readingAudit.design, 'pencil-workbench');
     assert.ok(readingAudit.rubyCount >= 3, `Expected >= 3 out-of-grade rubies in G1 sentence, got ${readingAudit.rubyCount}`);
     assert.equal(readingAudit.targetText, '学校');
     assert.equal(readingAudit.targetHasRuby, false);
@@ -963,6 +963,17 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(afterStudioReturn.grade, 6);
     assert.equal(fs.existsSync(path.join(tmpDir, 'learner-state.json')), false);
     assert.equal(fs.existsSync(path.join(tmpDir, 'design-selection.json')), true);
+
+    // 7. QA-008: Fresh browser visit (empty localStorage) seeds design from server design-selection.json (currently kokugo-notebook)
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const seededFreshVisitDesign = await browser.evaluate(`document.body.dataset.design`);
+    assert.equal(
+      seededFreshVisitDesign,
+      'kokugo-notebook',
+      'QA-008: Fresh browser visit must seed active design from server design-selection.json'
+    );
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);

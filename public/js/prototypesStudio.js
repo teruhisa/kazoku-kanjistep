@@ -9,18 +9,27 @@
  */
 
 import { createLocalStateStore } from './clientStateStore.js';
+import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../../src/data/designCandidates.js';
 
 const rootEl = document.getElementById('studio-root');
 const localStore = createLocalStateStore();
 
 let catalog = null;
-let previewDesignSlug = 'kokugo-notebook';
+let previewDesignSlug = DEFAULT_DESIGN_CANDIDATE_SLUG;
 let previewMode = 'writing';
 let previewGrade = 1;
 let viewMode = 'single'; // 'single' | 'three-up'
-let selectedChoiceSlug = 'kokugo-notebook';
+let selectedChoiceSlug = DEFAULT_DESIGN_CANDIDATE_SLUG;
 let notesDraft = '';
 let saveBanner = null;
+
+function findFinalistBySlug(slug) {
+  return (
+    catalog.topThree.find((c) => c.slug === slug) ||
+    catalog.topThree.find((c) => c.slug === DEFAULT_DESIGN_CANDIDATE_SLUG) ||
+    catalog.topThree[0]
+  );
+}
 
 function esc(str) {
   return String(str ?? '')
@@ -44,7 +53,7 @@ async function loadCatalog() {
     catalog.activeDesignSlug = localSelection.candidateSlug;
   }
   const effectiveSelection = catalog.savedSelection || localSelection;
-  selectedChoiceSlug = effectiveSelection?.candidateSlug || catalog.activeDesignSlug || 'kokugo-notebook';
+  selectedChoiceSlug = effectiveSelection?.candidateSlug || catalog.activeDesignSlug || DEFAULT_DESIGN_CANDIDATE_SLUG;
   previewDesignSlug = selectedChoiceSlug;
   notesDraft = effectiveSelection?.notes || '';
   render();
@@ -81,7 +90,7 @@ async function submitDesignSelection() {
       candidateSlug: selectedChoiceSlug,
       notes: notesDraft,
     });
-    const activeDesign = catalog.topThree.find((c) => c.slug === localRecord.candidateSlug) || catalog.topThree[0];
+    const activeDesign = findFinalistBySlug(localRecord.candidateSlug);
     catalog.savedSelection = localRecord;
     catalog.activeDesignSlug = localRecord.candidateSlug;
     saveBanner = {
@@ -141,7 +150,7 @@ function renderTop3Cards() {
 }
 
 function renderLivePreviewSection() {
-  const activeCandidate = catalog.topThree.find((c) => c.slug === previewDesignSlug) || catalog.topThree[0];
+  const activeCandidate = findFinalistBySlug(previewDesignSlug);
 
   const stageHtml =
     viewMode === 'three-up'

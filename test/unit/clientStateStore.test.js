@@ -8,6 +8,7 @@ import {
 } from '../../public/js/clientStateStore.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
+import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../../src/data/designCandidates.js';
 
 function createMockStorage(initialEntries = {}) {
   const map = new Map(Object.entries(initialEntries));
@@ -33,6 +34,7 @@ test('createLocalStateStore persists state in versioned localStorage keys and re
 
   assert.equal(store1.hasSavedState(), false);
   assert.equal(store1.getState().grade, 1);
+  assert.equal(store1.getState().designCandidate, DEFAULT_DESIGN_CANDIDATE_SLUG);
 
   let next = applyCommand(store1.getState(), 'select_grade', { grade: 3 });
   next = applyCommand(next, 'activate_hint');
@@ -214,7 +216,7 @@ test('createLocalStateStore handles SecurityError on globalThis.localStorage get
   });
   assert.equal(notifications.length, 2);
   assert.equal(store.getState().grade, 1);
-  assert.equal(store.getState().designCandidate, 'kokugo-notebook');
+  assert.equal(store.getState().designCandidate, DEFAULT_DESIGN_CANDIDATE_SLUG);
   assert.equal(store.getDesignSelection(), null);
 
   unsub();

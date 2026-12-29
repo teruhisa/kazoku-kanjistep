@@ -3,7 +3,17 @@ import assert from 'node:assert/strict';
 import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
-import { isFinalistSlug } from '../../src/data/designCandidates.js';
+import { DEFAULT_DESIGN_CANDIDATE_SLUG, isFinalistSlug } from '../../src/data/designCandidates.js';
+
+test('QA-008: createInitialAppState and hydrateLearnerState default to canonical finalist (pencil-workbench)', () => {
+  assert.equal(DEFAULT_DESIGN_CANDIDATE_SLUG, 'pencil-workbench');
+  assert.equal(createInitialAppState().designCandidate, 'pencil-workbench');
+  assert.equal(hydrateLearnerState(null).designCandidate, 'pencil-workbench');
+  assert.equal(
+    hydrateLearnerState({ designCandidate: 'nonexistent-theme' }).designCandidate,
+    'pencil-workbench'
+  );
+});
 
 test('hydrateLearnerState falls back cleanly on null, primitives, arrays, and corrupted shapes', () => {
   for (const bad of [null, undefined, 'corrupt', 42, [1, 2, 3], {}]) {

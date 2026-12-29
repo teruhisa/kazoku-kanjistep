@@ -4,11 +4,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAppServer } from '../../src/server/createAppServer.js';
+import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../../src/data/designCandidates.js';
 import { getStrokeDataForChar } from '../../src/domain/curriculum.js';
 import { parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
 
-async function startTempServer() {
+async function startTempServer({ initialDesignSelection = null } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-contract-'));
+  if (initialDesignSelection) {
+    fs.writeFileSync(
+      path.join(tmpDir, 'design-selection.json'),
+      JSON.stringify(initialDesignSelection, null, 2),
+      'utf8'
+    );
+  }
   const { server } = createAppServer({ dataDir: tmpDir });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -31,9 +39,10 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     assert.equal(health.ok, true);
     assert.equal(health.dataset.totalElementaryKanji, 1026);
 
-    // 2. HTML routes return 200 with required DOM markers
+    // 2. HTML routes return 200 with required DOM markers & chosen finalist body attribute (QA-008)
     const mainHtml = await (await fetch(`${srv.baseUrl}/`)).text();
     assert.match(mainHtml, /data-testid="kanji-app-root"/);
+    assert.match(mainHtml, /<body data-design="pencil-workbench" data-hand="right">/);
     const protoHtml = await (await fetch(`${srv.baseUrl}/prototypes`)).text();
     assert.match(protoHtml, /data-testid="prototypes-studio-root"/);
 
@@ -63,6 +72,8 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     // 3. Initial stateless SDUI schema check (returns clientState)
     const initial = await (await fetch(`${srv.baseUrl}/api/state`)).json();
     assert.equal(initial.schemaVersion, 'uibuilder.v1');
+    assert.equal(initial.designCandidate.slug, DEFAULT_DESIGN_CANDIDATE_SLUG);
+    assert.equal(initial.clientState.designCandidate, DEFAULT_DESIGN_CANDIDATE_SLUG);
     assert.equal(initial.grades.length, 6);
     assert.equal(initial.preferences.grade, 1);
     assert.equal(initial.preferences.mode, 'reading');
@@ -283,5 +294,81 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     assert.equal(fs.existsSync(path.join(srv.tmpDir, 'learner-state.json')), false);
   } finally {
     await srv.close();
+  }
+});
+
+test('QA-008: Fresh startup boots as pencil-workbench on empty dataDir or pencil-workbench selection, and honors explicit bento-garden override', async () => {
+  // 1. Empty dataDir -> defaults to pencil-workbench across /api/state, /api/design-candidates, and /api/command
+  const emptySrv = await startTempServer();
+  try {
+    const state = await (await fetch(`${emptySrv.baseUrl}/api/state`)).json();
+    assert.equal(state.designCandidate.slug, 'pencil-workbench');
+    assert.equal(state.clientState.designCandidate, 'pencil-workbench');
+
+    const candidates = await (await fetch(`${emptySrv.baseUrl}/api/design-candidates`)).json();
+    assert.equal(candidates.activeDesignSlug, 'pencil-workbench');
+    assert.equal(candidates.savedSelection, null);
+
+    const cmdRes = await (
+      await fetch(`${emptySrv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'select_grade', payload: { grade: 2 } }),
+      })
+    ).json();
+    assert.equal(cmdRes.designCandidate.slug, 'pencil-workbench');
+    assert.equal(cmdRes.clientState.designCandidate, 'pencil-workbench');
+  } finally {
+    await emptySrv.close();
+  }
+
+  // 2. Explicit design-selection.json with pencil-workbench -> boots as pencil-workbench
+  const pencilSrv = await startTempServer({
+    initialDesignSelection: {
+      candidateSlug: 'pencil-workbench',
+      notes: 'Selected finalist B',
+      selectedAt: '2026-12-29T05:40:22.003Z',
+    },
+  });
+  try {
+    const state = await (await fetch(`${pencilSrv.baseUrl}/api/state`)).json();
+    assert.equal(state.designCandidate.slug, 'pencil-workbench');
+    assert.equal(state.clientState.designCandidate, 'pencil-workbench');
+
+    const candidates = await (await fetch(`${pencilSrv.baseUrl}/api/design-candidates`)).json();
+    assert.equal(candidates.activeDesignSlug, 'pencil-workbench');
+    assert.equal(candidates.savedSelection.candidateSlug, 'pencil-workbench');
+  } finally {
+    await pencilSrv.close();
+  }
+
+  // 3. Explicit design-selection.json with bento-garden -> overrides to bento-garden everywhere
+  const bentoSrv = await startTempServer({
+    initialDesignSelection: {
+      candidateSlug: 'bento-garden',
+      notes: 'Garden override test',
+      selectedAt: '2026-12-29T06:00:00.000Z',
+    },
+  });
+  try {
+    const state = await (await fetch(`${bentoSrv.baseUrl}/api/state`)).json();
+    assert.equal(state.designCandidate.slug, 'bento-garden');
+    assert.equal(state.clientState.designCandidate, 'bento-garden');
+
+    const candidates = await (await fetch(`${bentoSrv.baseUrl}/api/design-candidates`)).json();
+    assert.equal(candidates.activeDesignSlug, 'bento-garden');
+    assert.equal(candidates.savedSelection.candidateSlug, 'bento-garden');
+
+    const cmdRes = await (
+      await fetch(`${bentoSrv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'select_grade', payload: { grade: 3 } }),
+      })
+    ).json();
+    assert.equal(cmdRes.designCandidate.slug, 'bento-garden');
+    assert.equal(cmdRes.clientState.designCandidate, 'bento-garden');
+  } finally {
+    await bentoSrv.close();
   }
 });

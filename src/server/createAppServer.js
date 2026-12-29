@@ -23,8 +23,9 @@ import { hydrateLearnerState } from '../domain/stateHydrator.js';
 import { applyCommand } from '../domain/commandDispatcher.js';
 import { buildSduiPayload } from '../domain/sduiPresenter.js';
 import {
+  DEFAULT_DESIGN_CANDIDATE_SLUG,
   DESIGN_CANDIDATES,
-  getCandidateBySlug,
+  isFinalistSlug,
   SCORING_RUBRIC,
   TOP_THREE_CANDIDATES,
 } from '../data/designCandidates.js';
@@ -164,7 +165,8 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
   const store = new FileStateStore(dataDir);
 
   function getDefaultDesignSlug() {
-    return store.getDesignSelection()?.candidateSlug || TOP_THREE_CANDIDATES[0].slug;
+    const savedSlug = store.getDesignSelection()?.candidateSlug;
+    return isFinalistSlug(savedSlug) ? savedSlug : DEFAULT_DESIGN_CANDIDATE_SLUG;
   }
 
   const server = http.createServer(async (req, res) => {
@@ -190,7 +192,9 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
         if (previewDesign || previewGrade || previewMode) {
           state = { ...state };
           if (previewDesign) {
-            state.designCandidate = getCandidateBySlug(previewDesign).slug;
+            state.designCandidate = isFinalistSlug(previewDesign)
+              ? previewDesign
+              : getDefaultDesignSlug();
           }
           if (previewGrade || previewMode) {
             state = startSession(state, {

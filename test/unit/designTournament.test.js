@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeWeightedScore,
+  DEFAULT_DESIGN_CANDIDATE_SLUG,
   DESIGN_CANDIDATES,
   getCandidateBySlug,
   SCORING_RUBRIC,
@@ -32,6 +33,8 @@ test('10-to-3 Design Tournament contains 10 distinct candidates narrowed cleanly
     }
   }
 
+  assert.equal(DEFAULT_DESIGN_CANDIDATE_SLUG, 'pencil-workbench');
   assert.equal(getCandidateBySlug('pencil-workbench').finalistKey, 'B');
-  assert.equal(getCandidateBySlug('nonexistent').finalistKey, 'A');
+  assert.equal(getCandidateBySlug('nonexistent').slug, DEFAULT_DESIGN_CANDIDATE_SLUG);
+  assert.equal(getCandidateBySlug('nonexistent').finalistKey, 'B');
 });

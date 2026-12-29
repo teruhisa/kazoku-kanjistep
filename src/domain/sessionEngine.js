@@ -25,6 +25,7 @@ import {
   recordLearningEvent,
 } from './reinforcementEngine.js';
 import { evaluateKanjiHandwriting } from './strokeMatcher.js';
+import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../data/designCandidates.js';
 
 export function normalizeJapaneseReading(input) {
   if (typeof input !== 'string') return '';
@@ -59,7 +60,7 @@ export function buildReadingChoices(item) {
 export function createInitialAppState({
   grade = 1,
   mode = 'reading',
-  designCandidate = 'kokugo-notebook',
+  designCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG,
   learningBank = createEmptyLearningBank(),
   masteredIds = {},
   handPreference = 'right',
