@@ -163,9 +163,15 @@ body.embed-mode .app-shell {
   color: var(--ink-muted);
   font-size: 12px;
   font-weight: 700;
-  padding: 5px 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 10px;
   border-radius: var(--radius-pill);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
 }
 
 .design-pill.active {
@@ -177,7 +183,10 @@ body.embed-mode .app-shell {
 .studio-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 6px 12px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
@@ -186,6 +195,7 @@ body.embed-mode .app-shell {
   text-decoration: none;
   font-size: 12px;
   font-weight: 700;
+  touch-action: manipulation;
 }
 
 .studio-link:hover {
@@ -214,13 +224,17 @@ body.embed-mode .app-shell {
   background: var(--surface);
   color: var(--ink);
   border-radius: 12px;
-  padding: 7px 12px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   font-size: 13px;
   font-weight: 700;
+  touch-action: manipulation;
   transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
 }
 
@@ -271,9 +285,15 @@ body.embed-mode .app-shell {
   color: var(--ink-muted);
   font-size: 13px;
   font-weight: 700;
-  padding: 7px 14px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
   border-radius: var(--radius-pill);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
 }
 
 .mode-btn.active {
@@ -285,7 +305,10 @@ body.embed-mode .app-shell {
 .bank-trigger-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 8px 14px;
   border-radius: var(--radius-pill);
   border: 1.5px solid var(--warn);
@@ -294,6 +317,7 @@ body.embed-mode .app-shell {
   font-size: 13px;
   font-weight: 800;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .bank-trigger-btn.empty {
@@ -719,11 +743,17 @@ body[data-design="bento-garden"] .card {
   background: var(--surface);
   color: var(--ink);
   border-radius: 14px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 14px 16px;
   font-family: var(--font-jp);
   font-size: 20px;
   font-weight: 800;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
   transition: transform 0.1s ease, border-color 0.12s ease, background 0.12s ease;
 }
 
@@ -916,6 +946,11 @@ body[data-design="bento-garden"] .card {
   gap: 6px;
 }
 
+.box-mini-actions .mini-btn {
+  padding: 8px 9px;
+  white-space: nowrap;
+}
+
 /* Stroke-by-Stroke Order Demo Panel (Shown on Give Up!) */
 .stroke-demo-section {
   margin-top: 14px;
@@ -955,7 +990,8 @@ body[data-design="bento-garden"] .card {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 800;
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
   touch-action: manipulation;
 }
 
@@ -1031,13 +1067,11 @@ body[data-design="bento-garden"] .card {
 }
 
 .stroke-demo-controls .mini-btn {
-  min-height: 36px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 9px;
+  white-space: nowrap;
   touch-action: manipulation;
-}
-
-.stroke-demo-controls .mini-btn[data-action="prev"],
-.stroke-demo-controls .mini-btn[data-action="next"] {
-  min-width: 36px;
 }
 
 /* Buttons */
@@ -1062,13 +1096,17 @@ body[data-design="bento-garden"] .card {
   background: var(--surface);
   color: var(--ink);
   border-radius: 12px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 10px 16px;
   font-size: 13.5px;
   font-weight: 800;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  touch-action: manipulation;
   transition: transform 0.1s ease, background 0.12s ease;
 }
 
@@ -1110,10 +1148,17 @@ body[data-design="bento-garden"] .card {
   background: var(--surface);
   color: var(--ink);
   border-radius: 8px;
-  padding: 4px 9px;
-  font-size: 11.5px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  font-size: 12px;
   font-weight: 700;
+  line-height: 1.2;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
 }
 
 .mini-btn.active {
@@ -1289,39 +1334,77 @@ body[data-design="bento-garden"] .card {
 }
 
 @media (pointer: coarse) {
+  .design-pill,
+  .studio-link,
+  .grade-tab,
+  .mode-btn,
+  .bank-trigger-btn,
+  .choice-btn,
+  .btn,
+  .mini-btn,
   .stroke-demo-controls .mini-btn,
   .stroke-replay-all-btn {
     min-height: 44px;
     min-width: 44px;
+    touch-action: manipulation;
   }
 }
 
 @media (max-width: 1120px) {
   .app-shell {
-    padding: 12px 16px 32px;
+    padding: 8px 14px 28px;
   }
   .topbar {
-    padding: 10px 14px;
-    margin-bottom: 10px;
+    padding: 6px 12px;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .design-switcher {
+    padding: 2px;
+  }
+  .design-pill {
+    padding: 6px 9px;
+  }
+  .studio-link {
+    padding: 6px 10px;
   }
   .curriculum-bar {
-    gap: 8px;
-    margin-bottom: 10px;
+    gap: 6px 8px;
+    margin-bottom: 8px;
+  }
+  .grade-tab {
+    padding: 8px 10px;
+  }
+  .mode-segment {
+    padding: 2px;
+  }
+  .mode-btn {
+    padding: 8px 12px;
+  }
+  .bank-trigger-btn {
+    padding: 8px 12px;
   }
   .session-strip {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
   }
   .card.canvas-pane {
-    padding: 14px 16px;
+    padding: 12px 14px;
   }
   .writing-toolbar {
+    gap: 6px;
     margin-bottom: 8px;
   }
   .writing-boxes-grid {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
+  }
+  .writing-boxes-grid[data-box-count="2"] .kanji-canvas-frame {
+    max-width: 230px;
   }
   .writing-box-wrapper {
     gap: 6px;
+  }
+  .action-bar {
+    padding-top: 8px;
   }
   .stroke-demo-section {
     padding: 12px;
@@ -1330,8 +1413,8 @@ body[data-design="bento-garden"] .card {
     gap: 8px;
   }
   .stroke-demo-card {
-    width: clamp(148px, 100%, 154px);
-    max-width: 154px;
+    width: clamp(148px, 100%, 158px);
+    max-width: 158px;
     padding: 7px;
     gap: 6px;
   }

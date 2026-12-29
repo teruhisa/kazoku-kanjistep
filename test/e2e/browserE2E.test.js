@@ -207,6 +207,15 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const state = window.__KANJI_APP__.getState();
       return {
         choiceCount: choiceBtns.length,
+        choiceMetrics: choiceBtns.map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            label: el.textContent.trim(),
+            width: Math.round(r.width * 100) / 100,
+            height: Math.round(r.height * 100) / 100,
+            touchAction: getComputedStyle(el).touchAction,
+          };
+        }),
         choiceHintBtnDisabled: document.querySelector('[data-testid="choice-hint-btn"]').disabled,
         draftValue: document.querySelector('[data-testid="reading-text-input"]').value,
         hasDuplicateBankNoteInChoicePanel: Boolean(choicePanel?.querySelector('.choice-hint-bank-note')),
@@ -215,6 +224,13 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
     })()`);
     assert.equal(choiceHintAudit.choiceCount, 4);
+    for (const c of choiceHintAudit.choiceMetrics) {
+      assert.ok(
+        c.width >= 44 && c.height >= 44,
+        `QA-017: Reading .choice-btn ("${c.label}") must be >= 44x44px (got ${c.width}x${c.height})`
+      );
+      assert.equal(c.touchAction, 'manipulation', `QA-017: Reading .choice-btn ("${c.label}") must set touch-action: manipulation`);
+    }
     assert.equal(choiceHintAudit.choiceHintBtnDisabled, true);
     assert.equal(choiceHintAudit.draftValue, 'がっ', 'QA-001: 4-Choice Hint click must preserve in-progress reading draft');
     assert.equal(choiceHintAudit.hasDuplicateBankNoteInChoicePanel, false, 'Should not repeat Saved to Learning Bank note when English Hint panel is already shown');
@@ -443,12 +459,17 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       });
       const checkBtn = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
       const pane = document.querySelector('[data-testid="writing-canvas-pane"]');
+      const boxMiniBtns = [...document.querySelectorAll('[data-action="undo-box"], [data-action="clear-box"]')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { action: el.dataset.action, box: el.dataset.boxIndex, top: r.top, width: r.width, height: r.height };
+      });
       return {
         vocab: window.__KANJI_APP__.getState().card.vocab,
         boxCountAttr: grid?.dataset?.boxCount,
         boxes: boxes.map((b) => ({ top: b.top, left: b.left, right: b.right, width: b.width })),
         canvases,
         checkBtnBottom: checkBtn.bottom,
+        boxMiniBtns,
         docScrollWidth: document.documentElement.scrollWidth,
         docClientWidth: document.documentElement.clientWidth,
         paneScrollWidth: pane.scrollWidth,
@@ -473,6 +494,21 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         `QA-005: G3 canvas ${idx} must be strictly square (${c.cssW}x${c.cssH})`
       );
       assert.equal(c.backingW, c.backingH, `QA-005: G3 canvas ${idx} backing buffer must be square`);
+    }
+    assert.equal(qa005G3Ipad.boxMiniBtns.length, 6, 'QA-017: G3 図書館 must render 3 Undo + 3 Clear buttons');
+    for (const btn of qa005G3Ipad.boxMiniBtns) {
+      assert.ok(
+        btn.height >= 44 && btn.width >= 44,
+        `QA-017: G3 図書館 ${btn.action}[box=${btn.box}] must be >= 44x44px at 1024x768 (got ${btn.width}x${btn.height})`
+      );
+    }
+    for (const boxIdx of ['0', '1', '2']) {
+      const undoBtn = qa005G3Ipad.boxMiniBtns.find((b) => b.box === boxIdx && b.action === 'undo-box');
+      const clearBtn = qa005G3Ipad.boxMiniBtns.find((b) => b.box === boxIdx && b.action === 'clear-box');
+      assert.ok(
+        Math.abs(undoBtn.top - clearBtn.top) <= 1,
+        `QA-017: G3 図書館 box ${boxIdx} Undo & Clear must stay side-by-side on one row at 1024x768 (undoTop=${undoBtn.top}, clearTop=${clearBtn.top})`
+      );
     }
     assert.ok(
       qa005G3Ipad.docScrollWidth <= qa005G3Ipad.docClientWidth,
@@ -910,6 +946,118 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.ok(
       ipadLayoutAudit.card1Right <= ipadLayoutAudit.sectionRight + 1,
       `QA-002: Stroke demo cards must not clip outside section on iPad Landscape (card1Right=${ipadLayoutAudit.card1Right}, sectionRight=${ipadLayoutAudit.sectionRight})`
+    );
+
+    // 4f. QA-017: Explicit iPad Landscape (1024x768) >= 44x44px touch-target audit across ALL interactive
+    //     controls in Writing Mode (including mounted Stroke Animator controls after Give Up)
+    //     AND a zero-blind-spot sweep of EVERY visible button/link inside #app
+    const qa017TouchAudit = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const measure = (el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          tag: el.tagName.toLowerCase(),
+          className: typeof el.className === 'string' ? el.className.trim() : '',
+          testId: el.dataset?.testid || '',
+          label: (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\\s+/g, ' '),
+          width: Math.round(r.width * 100) / 100,
+          height: Math.round(r.height * 100) / 100,
+          touchAction: cs.touchAction,
+          display: cs.display,
+          visibility: cs.visibility,
+        };
+      };
+      const selectors = [
+        '.design-pill',
+        '.studio-link',
+        '.grade-tab',
+        '.mode-btn',
+        '.bank-trigger-btn',
+        '.btn',
+        '[data-action="undo-box"]',
+        '[data-action="clear-box"]',
+        '[data-testid="swap-hand-btn"]',
+        '[data-testid="pencil-only-toggle"]',
+        '[data-testid="trace-ghost-toggle"]',
+        '[data-testid="replay-all-strokes-btn"]',
+        '.stroke-demo-controls .mini-btn',
+      ];
+      const groups = selectors.map((selector) => {
+        const els = [...document.querySelectorAll(selector)];
+        return {
+          selector,
+          count: els.length,
+          items: els.map(measure),
+        };
+      });
+      const allVisibleInteractive = [...document.querySelectorAll('#app button, #app a')]
+        .map(measure)
+        .filter((item) => item.display !== 'none' && item.visibility !== 'hidden' && (item.width > 0 || item.height > 0));
+      const pane = document.querySelector('[data-testid="writing-canvas-pane"]');
+      return {
+        groups,
+        allVisibleInteractive,
+        docScrollWidth: document.documentElement.scrollWidth,
+        docClientWidth: document.documentElement.clientWidth,
+        paneScrollWidth: pane.scrollWidth,
+        paneClientWidth: pane.clientWidth,
+      };
+    })()`);
+    const expectedMinCounts = {
+      '.design-pill': 3,
+      '.studio-link': 1,
+      '.grade-tab': 6,
+      '.mode-btn': 2,
+      '.bank-trigger-btn': 1,
+      '.btn': 4,
+      '[data-action="undo-box"]': 2,
+      '[data-action="clear-box"]': 2,
+      '[data-testid="swap-hand-btn"]': 1,
+      '[data-testid="pencil-only-toggle"]': 1,
+      '[data-testid="trace-ghost-toggle"]': 1,
+      '[data-testid="replay-all-strokes-btn"]': 1,
+      '.stroke-demo-controls .mini-btn': 8,
+    };
+    for (const group of qa017TouchAudit.groups) {
+      assert.ok(
+        group.count >= expectedMinCounts[group.selector],
+        `QA-017: Expected at least ${expectedMinCounts[group.selector]} elements for ${group.selector}, got ${group.count}`
+      );
+      for (const item of group.items) {
+        assert.ok(
+          item.height >= 44 && item.width >= 44,
+          `QA-017: Touch target ${group.selector} ("${item.label}") must be >= 44x44px at 1024x768 (got ${item.width}x${item.height})`
+        );
+        assert.equal(
+          item.touchAction,
+          'manipulation',
+          `QA-017: Touch target ${group.selector} ("${item.label}") must set touch-action: manipulation`
+        );
+      }
+    }
+    assert.ok(
+      qa017TouchAudit.allVisibleInteractive.length >= 34,
+      `QA-017: Expected >= 34 visible interactive button/a controls inside #app at 1024x768, got ${qa017TouchAudit.allVisibleInteractive.length}`
+    );
+    for (const item of qa017TouchAudit.allVisibleInteractive) {
+      assert.ok(
+        item.width >= 44 && item.height >= 44,
+        `QA-017: Visible #app ${item.tag}.${item.className} ("${item.label}") must be >= 44x44px at 1024x768 (got ${item.width}x${item.height})`
+      );
+      assert.equal(
+        item.touchAction,
+        'manipulation',
+        `QA-017: Visible #app ${item.tag}.${item.className} ("${item.label}") must set touch-action: manipulation`
+      );
+    }
+    assert.ok(
+      qa017TouchAudit.docScrollWidth <= qa017TouchAudit.docClientWidth,
+      `QA-017: Writing Mode after Give Up must have zero document horizontal overflow at 1024x768 (${qa017TouchAudit.docScrollWidth} > ${qa017TouchAudit.docClientWidth})`
+    );
+    assert.ok(
+      qa017TouchAudit.paneScrollWidth <= qa017TouchAudit.paneClientWidth,
+      `QA-017: Writing Mode after Give Up must have zero canvas-pane horizontal overflow at 1024x768 (${qa017TouchAudit.paneScrollWidth} > ${qa017TouchAudit.paneClientWidth})`
     );
 
     // Restore desktop viewport for remaining steps
