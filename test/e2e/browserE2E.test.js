@@ -1078,6 +1078,162 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       'QA-008: Fresh browser visit must seed active design from server design-selection.json'
     );
 
+    // 8. QA-010: Romaji-to-Hiragana typing, live preview, focus preservation on retry & hints, and Enter-to-advance
+    const pressEnter = async () => {
+      await browser.send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+        nativeVirtualKeyCode: 13,
+        text: '\r',
+      });
+      await browser.send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+        nativeVirtualKeyCode: 13,
+      });
+      await sleep(120);
+    };
+
+    // 8a. Verify label/placeholder mention romaji without spoiling Card 1 (学校 / がっこう)
+    const qa010PromptMeta = await browser.evaluate(`(() => {
+      const label = document.querySelector('label[for="reading-text-input"]')?.textContent || '';
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      const preview = document.querySelector('[data-testid="romaji-preview"]');
+      return {
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+        label,
+        placeholder: input?.getAttribute('placeholder') || '',
+        previewHiddenInitially: Boolean(preview?.hidden),
+      };
+    })()`);
+    assert.equal(qa010PromptMeta.itemId, 'g1-01');
+    assert.match(qa010PromptMeta.label, /romaji/i, 'QA-010: Reading label must mention romaji');
+    assert.equal(qa010PromptMeta.label.includes('gakkou') || qa010PromptMeta.label.includes('がっこう'), false, 'QA-010: Label must NOT spoil Card 1 answer');
+    assert.match(qa010PromptMeta.placeholder, /romaji/i, 'QA-010: Placeholder must mention romaji');
+    assert.equal(qa010PromptMeta.previewHiddenInitially, true, 'QA-010: Romaji preview must be hidden when input is empty');
+
+    // 8b. Type 'gakkou' -> live preview shows 'がっこう' -> Enter submits & passes -> Enter advances to g1-02 (先生)
+    await browser.evaluate(`document.querySelector('[data-testid="reading-text-input"]').focus()`);
+    await browser.send('Input.insertText', { text: 'gakkou' });
+    await sleep(60);
+
+    const gakkouPreview = await browser.evaluate(`(() => {
+      const preview = document.querySelector('[data-testid="romaji-preview"]');
+      const kana = document.querySelector('[data-testid="romaji-preview-kana"]');
+      return {
+        hidden: Boolean(preview?.hidden),
+        display: preview ? getComputedStyle(preview).display : 'none',
+        previewText: preview?.textContent?.trim() || '',
+        kanaText: kana?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(gakkouPreview.hidden, false, 'QA-010: Typing romaji must reveal live hiragana preview');
+    assert.notEqual(gakkouPreview.display, 'none');
+    assert.equal(gakkouPreview.kanaText, 'がっこう', 'QA-010: Typing gakkou must live-preview がっこう');
+
+    // Press Enter to submit 'gakkou'
+    await pressEnter();
+    const afterGakkouSubmit = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      return {
+        itemId: state.card.itemId,
+        status: state.card.attempt.status,
+        canAdvance: state.card.attempt.canAdvance,
+        bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+      };
+    })()`);
+    assert.equal(afterGakkouSubmit.itemId, 'g1-01');
+    assert.equal(afterGakkouSubmit.status, 'correct', 'QA-010: Submitting romaji gakkou must grade as correct');
+    assert.equal(afterGakkouSubmit.canAdvance, true);
+    assert.equal(afterGakkouSubmit.bankCount, '0', 'QA-010: Clean romaji recall must not add item to Learning Bank');
+
+    // Press Enter again to advance to Card 2 (先生)
+    await pressEnter();
+    const afterEnterAdvance = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      return {
+        itemId: state.card.itemId,
+        inputFocused: document.activeElement === input,
+        inputValue: input?.value || '',
+      };
+    })()`);
+    assert.equal(afterEnterAdvance.itemId, 'g1-02', 'QA-010: Pressing Enter after correct must advance to next card');
+    assert.equal(afterEnterAdvance.inputFocused, true, 'QA-010: Advancing via Enter must focus reading input for next card');
+    assert.equal(afterEnterAdvance.inputValue, '');
+
+    // 8c. Wrong romaji submission preserves focus on reading input for immediate retry
+    await browser.send('Input.insertText', { text: 'saki' });
+    await sleep(60);
+    await pressEnter();
+    const afterWrongRomaji = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      const preview = document.querySelector('[data-testid="romaji-preview-kana"]');
+      return {
+        itemId: state.card.itemId,
+        status: state.card.attempt.status,
+        inputFocused: document.activeElement === input,
+        inputValue: input?.value || '',
+        previewKana: preview?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(afterWrongRomaji.itemId, 'g1-02');
+    assert.equal(afterWrongRomaji.status, 'incorrect');
+    assert.equal(afterWrongRomaji.inputFocused, true, 'QA-010: Wrong romaji submission must preserve focus on reading input');
+    assert.equal(afterWrongRomaji.inputValue, 'saki');
+    assert.equal(afterWrongRomaji.previewKana, 'さき');
+
+    // 8d. Clicking English Hint and 4-Choice Hint preserves focus on reading input too
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await sleep(80);
+    const focusedAfterHint = await browser.evaluate(
+      `document.activeElement === document.querySelector('[data-testid="reading-text-input"]')`
+    );
+    assert.equal(focusedAfterHint, true, 'QA-010: Clicking English Hint must keep reading input focused');
+
+    await browser.evaluate(`document.querySelector('[data-testid="choice-hint-btn"]').click()`);
+    await sleep(80);
+    const focusedAfterChoiceHint = await browser.evaluate(
+      `document.activeElement === document.querySelector('[data-testid="reading-text-input"]')`
+    );
+    assert.equal(focusedAfterChoiceHint, true, 'QA-010: Clicking 4-Choice Hint must keep reading input focused');
+
+    // 8e. Retype 'sensei' directly without clicking back into input -> Enter submits -> Enter advances to g1-03
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.select();
+    })()`);
+    await browser.send('Input.insertText', { text: 'sensei' });
+    await sleep(60);
+    await pressEnter();
+    const afterRetryCorrect = await browser.evaluate(`window.__KANJI_APP__.getState().card.attempt.status`);
+    assert.equal(afterRetryCorrect, 'correct');
+
+    await pressEnter();
+    const card3Id = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
+    assert.equal(card3Id, 'g1-03', 'QA-010: Second Enter must advance cleanly to g1-03 (花火)');
+
+    // 8f. Enter must NOT advance while Learning Bank drawer is open, even when canAdvance is true (gave_up)
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await sleep(80);
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    await pressEnter();
+    const stillCard3WithDrawer = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
+    assert.equal(stillCard3WithDrawer, 'g1-03', 'QA-010: Enter must be ignored while Learning Bank drawer is open');
+
+    // Close drawer, then Enter advances to g1-04 after Give Up
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await sleep(80);
+    await pressEnter();
+    const card4Id = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
+    assert.equal(card4Id, 'g1-04', 'QA-010: Enter must advance after Give Up once drawer is closed');
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

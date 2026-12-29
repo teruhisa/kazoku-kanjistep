@@ -12,6 +12,7 @@ import { KanjiStrokeAnimator } from './strokeAnimator.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
+import { containsRomaji, romajiToHiragana } from '../../src/domain/romajiConverter.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 import {
@@ -93,11 +94,11 @@ async function initStateStore() {
   return store;
 }
 
-function dispatchCommand(command, payload = {}) {
+function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
   if (!stateStore) return;
   const nextState = applyCommand(stateStore.getState(), command, payload);
   const storedState = stateStore.setState(nextState);
-  render(buildSduiPayload(storedState));
+  render(buildSduiPayload(storedState), { focusTarget });
 }
 
 function renderSentenceTokens(tokens) {
@@ -447,13 +448,20 @@ function renderReadingStage(payload) {
   const locked = attempt.canAdvance;
   const showChoices = Boolean(ex.choiceHintVisible) && Array.isArray(ex.choices) && ex.choices.length > 0;
 
+  const normalizedSubmitted = ex.submittedReading ? romajiToHiragana(ex.submittedReading) : '';
+
   const choicesHtml = showChoices
     ? ex.choices
         .map((choice) => {
           let cls = 'choice-btn';
           if (attempt.status === 'correct' && choice === ex.expectedReading) cls += ' correct';
           else if (attempt.status === 'gave_up' && choice === ex.expectedReading) cls += ' correct';
-          else if (attempt.status === 'incorrect' && choice === ex.submittedReading) cls += ' wrong';
+          else if (
+            attempt.status === 'incorrect' &&
+            (choice === ex.submittedReading || (normalizedSubmitted && choice === normalizedSubmitted))
+          ) {
+            cls += ' wrong';
+          }
           return `
         <button type="button"
           class="${cls}"
@@ -468,6 +476,8 @@ function renderReadingStage(payload) {
     : '';
 
   const inputValue = locked ? ex.submittedReading || '' : cachedReadingDraft;
+  const showRomajiPreview = Boolean(inputValue.trim()) && containsRomaji(inputValue);
+  const romajiPreviewKana = showRomajiPreview ? romajiToHiragana(inputValue) : '';
 
   return `
     <main class="practice-stage reading-layout">
@@ -489,7 +499,7 @@ function renderReadingStage(payload) {
 
         <form class="reading-input-block" data-action="reading-form">
           <label class="reading-input-label" for="reading-text-input">
-            Type the reading in hiragana (ひらがな)
+            Type the reading in hiragana or romaji (e.g. sakura → さくら)
           </label>
           <div class="reading-input-row">
             <input type="text"
@@ -497,13 +507,19 @@ function renderReadingStage(payload) {
               class="reading-input"
               name="reading"
               value="${escapeHtml(inputValue)}"
-              placeholder="ひらがなで入力…"
+              placeholder="Hiragana or romaji (ひらがな / romaji)…"
               autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
               data-testid="reading-text-input"
               ${locked ? 'disabled' : ''} />
             <button type="submit" class="btn btn-primary" data-testid="reading-submit-btn" ${locked ? 'disabled' : ''}>
               Check
             </button>
+          </div>
+          <div class="romaji-preview" data-testid="romaji-preview" aria-live="polite"${showRomajiPreview ? '' : ' hidden'}>
+            <span class="romaji-preview-arrow" aria-hidden="true">→</span>
+            <span class="romaji-preview-kana" data-testid="romaji-preview-kana">${escapeHtml(romajiPreviewKana)}</span>
           </div>
         </form>
 
@@ -921,14 +937,14 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       snapshotCurrentPadStrokes();
       snapshotReadingDraft();
-      dispatchCommand('activate_hint');
+      dispatchCommand('activate_hint', {}, { focusTarget: 'reading-input-end' });
     });
   });
 
   rootEl.querySelectorAll('[data-action="activate-choice-hint"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       snapshotReadingDraft();
-      dispatchCommand('activate_choice_hint');
+      dispatchCommand('activate_choice_hint', {}, { focusTarget: 'reading-input-end' });
     });
   });
 
@@ -945,7 +961,7 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       resetWritingCardState();
       clearReadingDraft();
-      dispatchCommand('skip_item');
+      dispatchCommand('skip_item', {}, { focusTarget: 'reading-input-end' });
     });
   });
 
@@ -953,14 +969,14 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       resetWritingCardState();
       clearReadingDraft();
-      dispatchCommand('next_item');
+      dispatchCommand('next_item', {}, { focusTarget: 'reading-input-end' });
     });
   });
 
   rootEl.querySelectorAll('[data-action="choose-reading"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       snapshotReadingDraft();
-      dispatchCommand('submit_reading', { answer: btn.dataset.reading });
+      dispatchCommand('submit_reading', { answer: btn.dataset.reading }, { focusTarget: 'reading-input-end' });
     });
   });
 
@@ -968,6 +984,7 @@ function wireEvents(payload) {
   if (readingInput) {
     readingInput.addEventListener('input', () => {
       cachedReadingDraft = readingInput.value;
+      updateRomajiPreview(readingInput.value);
     });
   }
 
@@ -978,7 +995,7 @@ function wireEvents(payload) {
       const input = readingForm.querySelector('input[name="reading"]');
       if (input && input.value.trim()) {
         cachedReadingDraft = input.value.trim();
-        dispatchCommand('submit_reading', { answer: input.value.trim() });
+        dispatchCommand('submit_reading', { answer: input.value.trim() }, { focusTarget: 'reading-input-select' });
       }
     });
   }
@@ -1049,7 +1066,66 @@ function wireEvents(payload) {
   }
 }
 
-function render(payload) {
+function updateRomajiPreview(rawValue) {
+  const previewEl = rootEl.querySelector('[data-testid="romaji-preview"]');
+  const kanaEl = rootEl.querySelector('[data-testid="romaji-preview-kana"]');
+  if (!previewEl || !kanaEl) return;
+  const trimmed = typeof rawValue === 'string' ? rawValue.trim() : '';
+  if (trimmed && containsRomaji(trimmed)) {
+    kanaEl.textContent = romajiToHiragana(trimmed);
+    previewEl.hidden = false;
+  } else {
+    kanaEl.textContent = '';
+    previewEl.hidden = true;
+  }
+}
+
+function applyPostRenderFocus(payload, focusTarget) {
+  if (!focusTarget) return;
+  if (payload?.card?.mode !== 'reading' || payload?.sessionProgress?.finished) return;
+  const input = rootEl.querySelector('[data-testid="reading-text-input"]');
+  if (!input || input.disabled) return;
+
+  input.focus({ preventScroll: true });
+  if (focusTarget === 'reading-input-select') {
+    input.select();
+  } else if (focusTarget === 'reading-input-end') {
+    const len = input.value.length;
+    input.setSelectionRange(len, len);
+  }
+}
+
+function handleGlobalKeydown(e) {
+  if (e.key !== 'Enter' || e.repeat || e.isComposing || e.keyCode === 229) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (bankDrawerOpen) return;
+
+  const card = currentPayload?.card;
+  if (!card || card.mode !== 'reading' || !card.attempt?.canAdvance) return;
+  if (currentPayload?.sessionProgress?.finished) return;
+
+  const activeEl = document.activeElement;
+  const targetEl = e.target instanceof HTMLElement
+    ? e.target
+    : activeEl instanceof HTMLElement
+      ? activeEl
+      : null;
+  if (
+    targetEl &&
+    targetEl.closest('button, a, input, textarea, select, [contenteditable="true"], [data-testid="learning-bank-drawer"]')
+  ) {
+    return;
+  }
+
+  e.preventDefault();
+  resetWritingCardState();
+  clearReadingDraft();
+  dispatchCommand('next_item', {}, { focusTarget: 'reading-input-end' });
+}
+
+window.addEventListener('keydown', handleGlobalKeydown);
+
+function render(payload, { focusTarget = null } = {}) {
   currentPayload = payload;
   teardownInteractiveWidgets();
 
@@ -1110,6 +1186,7 @@ function render(payload) {
 
   mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
   wireEvents(payload);
+  applyPostRenderFocus(payload, focusTarget);
 }
 
 // Expose safe hook for automated E2E inspection

@@ -6,7 +6,7 @@
  *  - Mode switching (`reading` | `writing`)
  *  - Practice source (`curriculum` | `reinforcement`)
  *  - Hint Mode activation (English sentence + word meaning, automatically logging to Learning Bank)
- *  - Reading answer verification (supports both choice tap and typed hiragana/katakana)
+ *  - Reading answer verification (supports choice tap and typed hiragana/katakana/romaji)
  *  - Writing multi-box free-form verification (against KanjiVG stroke data + optional self-override)
  *  - Give-Up handling (reveals reading OR triggers stroke-by-stroke animation + logs to Learning Bank)
  *  - Skip handling (logs to Learning Bank and advances)
@@ -25,15 +25,13 @@ import {
   recordLearningEvent,
 } from './reinforcementEngine.js';
 import { evaluateKanjiHandwriting } from './strokeMatcher.js';
+import { romajiToHiragana } from './romajiConverter.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../data/designCandidates.js';
 
 export function normalizeJapaneseReading(input) {
   if (typeof input !== 'string') return '';
-  // Trim whitespace, convert Katakana to Hiragana so kids typing either get fair credit
-  return input
-    .trim()
-    .replace(/\s+/g, '')
-    .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+  // Normalize whitespace, Katakana, and Romaji to Hiragana so bilingual learners get fair credit
+  return romajiToHiragana(input);
 }
 
 function deterministicShuffle(list, seedStr) {
