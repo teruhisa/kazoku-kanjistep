@@ -114,6 +114,8 @@ function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
       snapshotReadingDraft();
       render(currentPayload);
     } else {
+      bankDrawerOpen = false;
+      document.body.classList.remove('drawer-open');
       rootEl.innerHTML = renderInlineErrorBanner();
       const dismissBtn = rootEl.querySelector('[data-action="dismiss-inline-error"]');
       if (dismissBtn) {
@@ -145,13 +147,104 @@ function renderInlineErrorBanner() {
     </div>`;
 }
 
-function closeLearningBankDrawer() {
-  if (!bankDrawerOpen) return;
+const DRAWER_FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function getDrawerFocusableElements(drawerEl) {
+  if (!drawerEl) return [];
+  return [...drawerEl.querySelectorAll(DRAWER_FOCUSABLE_SELECTOR)].filter((el) => {
+    if (el.hidden || el.closest('[hidden]')) return false;
+    const style = getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  });
+}
+
+function syncLearningBankModalState() {
+  document.body.classList.toggle('drawer-open', bankDrawerOpen);
+  const backdrop = rootEl.querySelector('[data-testid="learning-bank-backdrop"]');
+  for (const child of rootEl.children) {
+    if (child === backdrop) continue;
+    if (bankDrawerOpen) {
+      child.setAttribute('aria-hidden', 'true');
+      child.inert = true;
+    } else {
+      child.removeAttribute('aria-hidden');
+      child.inert = false;
+    }
+  }
+}
+
+function focusLearningBankDrawer() {
+  const drawerEl = rootEl.querySelector('[data-testid="learning-bank-drawer"]');
+  if (!drawerEl) return;
+  const closeBtn = drawerEl.querySelector('[data-testid="close-learning-bank-btn"]');
+  if (closeBtn && !closeBtn.disabled) {
+    closeBtn.focus({ preventScroll: true });
+    return;
+  }
+  const focusables = getDrawerFocusableElements(drawerEl);
+  if (focusables.length > 0) {
+    focusables[0].focus({ preventScroll: true });
+    return;
+  }
+  drawerEl.focus({ preventScroll: true });
+}
+
+function trapLearningBankTabKey(e) {
+  const drawerEl = rootEl.querySelector('[data-testid="learning-bank-drawer"]');
+  if (!drawerEl) return;
+  const focusables = getDrawerFocusableElements(drawerEl);
+  e.preventDefault();
+  if (focusables.length === 0) {
+    drawerEl.focus({ preventScroll: true });
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  const currentIdx = focusables.indexOf(active);
+  if (currentIdx === -1) {
+    (e.shiftKey ? last : first).focus({ preventScroll: true });
+    return;
+  }
+  const nextIdx = e.shiftKey
+    ? (currentIdx - 1 + focusables.length) % focusables.length
+    : (currentIdx + 1) % focusables.length;
+  focusables[nextIdx].focus({ preventScroll: true });
+}
+
+function openLearningBankDrawer() {
+  if (bankDrawerOpen) return;
+  snapshotCurrentPadStrokes();
+  snapshotReadingDraft();
+  bankDrawerOpen = true;
+  if (currentPayload) {
+    render(currentPayload, { focusTarget: 'learning-bank-drawer' });
+  } else {
+    syncLearningBankModalState();
+  }
+}
+
+function closeLearningBankDrawer({ restoreFocus = true } = {}) {
+  if (!bankDrawerOpen) {
+    document.body.classList.remove('drawer-open');
+    return;
+  }
   snapshotCurrentPadStrokes();
   snapshotReadingDraft();
   bankDrawerOpen = false;
   if (currentPayload) {
-    render(currentPayload);
+    render(currentPayload, {
+      focusTarget: restoreFocus ? 'learning-bank-toggle' : null,
+    });
+  } else {
+    syncLearningBankModalState();
   }
 }
 
@@ -616,7 +709,7 @@ function renderReadingStage(payload) {
   const romajiPreviewKana = showRomajiPreview ? romajiToHiragana(inputValue) : '';
 
   return `
-    <main class="practice-stage reading-layout">
+    <main class="practice-stage reading-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="reading-card">
         <div class="card-eyebrow">
           <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
@@ -744,7 +837,7 @@ function renderWritingStage(payload, designSlug) {
   const showSwap = designSlug === 'pencil-workbench';
 
   return `
-    <main class="practice-stage writing-layout">
+    <main class="practice-stage writing-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="writing-prompt-pane">
         <div class="card-eyebrow">
           <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
@@ -952,7 +1045,8 @@ function renderLearningBankDrawer(payload) {
         data-testid="learning-bank-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Reinforcement Learning Bank">
+        aria-label="Reinforcement Learning Bank"
+        tabindex="-1">
         <div class="bank-drawer-header">
           <div>
             <h2 class="bank-drawer-title">🔁 Reinforcement Learning Bank (苦手ノート)</h2>
@@ -1103,10 +1197,7 @@ function wireEvents(payload) {
       if (bankDrawerOpen) {
         closeLearningBankDrawer();
       } else {
-        snapshotCurrentPadStrokes();
-        snapshotReadingDraft();
-        bankDrawerOpen = true;
-        render(currentPayload);
+        openLearningBankDrawer();
       }
     });
   });
@@ -1134,13 +1225,18 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="start-reinforcement"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const launchedFromDrawer = bankDrawerOpen;
       bankDrawerOpen = false;
       resetWritingCardState();
       clearReadingDraft();
-      dispatchCommand('start_reinforcement', {
-        mode: btn.dataset.mode || payload.preferences.mode,
-        scope: btn.dataset.scope || 'all',
-      });
+      dispatchCommand(
+        'start_reinforcement',
+        {
+          mode: btn.dataset.mode || payload.preferences.mode,
+          scope: btn.dataset.scope || 'all',
+        },
+        { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
+      );
     });
   });
 
@@ -1308,7 +1404,36 @@ function updateRomajiPreview(rawValue) {
 }
 
 function applyPostRenderFocus(payload, focusTarget) {
+  if (bankDrawerOpen) {
+    focusLearningBankDrawer();
+    return;
+  }
+
   if (!focusTarget) return;
+
+  if (focusTarget === 'learning-bank-toggle') {
+    const toggleBtn = rootEl.querySelector('[data-testid="learning-bank-toggle"]');
+    if (toggleBtn) {
+      toggleBtn.focus({ preventScroll: true });
+    }
+    return;
+  }
+
+  if (focusTarget === 'practice-stage') {
+    if (payload?.card?.mode === 'reading' && !payload?.sessionProgress?.finished) {
+      const input = rootEl.querySelector('[data-testid="reading-text-input"]');
+      if (input && !input.disabled) {
+        input.focus({ preventScroll: true });
+        return;
+      }
+    }
+    const stage = rootEl.querySelector('.practice-stage');
+    if (stage) {
+      stage.focus({ preventScroll: true });
+    }
+    return;
+  }
+
   if (payload?.card?.mode !== 'reading' || payload?.sessionProgress?.finished) return;
   const input = rootEl.querySelector('[data-testid="reading-text-input"]');
   if (!input || input.disabled) return;
@@ -1322,8 +1447,25 @@ function applyPostRenderFocus(payload, focusTarget) {
   }
 }
 
+function handleGlobalFocusIn(e) {
+  if (!bankDrawerOpen) return;
+  const drawerEl = rootEl.querySelector('[data-testid="learning-bank-drawer"]');
+  if (!drawerEl) return;
+  if (e.target instanceof Node && !drawerEl.contains(e.target)) {
+    focusLearningBankDrawer();
+  }
+}
+
 function handleGlobalKeydown(e) {
-  if (e.repeat || e.isComposing || e.keyCode === 229) return;
+  if (e.isComposing || e.keyCode === 229) return;
+
+  if (e.key === 'Tab' && bankDrawerOpen) {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    trapLearningBankTabKey(e);
+    return;
+  }
+
+  if (e.repeat) return;
 
   if (e.key === 'Escape') {
     if (bankDrawerOpen) {
@@ -1361,6 +1503,7 @@ function handleGlobalKeydown(e) {
 }
 
 window.addEventListener('keydown', handleGlobalKeydown);
+document.addEventListener('focusin', handleGlobalFocusIn);
 
 function render(payload, { focusTarget = null } = {}) {
   currentPayload = payload;
@@ -1422,6 +1565,7 @@ function render(payload, { focusTarget = null } = {}) {
     }
   `;
 
+  syncLearningBankModalState();
   mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
   wireEvents(payload);
   applyPostRenderFocus(payload, focusTarget);
@@ -1449,5 +1593,7 @@ initStateStore()
     }
   })
   .catch((err) => {
+    bankDrawerOpen = false;
+    document.body.classList.remove('drawer-open');
     rootEl.innerHTML = `<div class="card"><h2>Could not load app</h2><p>${escapeHtml(err.message)}</p></div>`;
   });

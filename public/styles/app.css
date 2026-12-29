@@ -79,6 +79,10 @@ body.embed-mode {
   background: var(--bg);
 }
 
+body.drawer-open {
+  overflow: hidden;
+}
+
 /* Kokugo notebook subtle ruled paper texture for Design A */
 body[data-design="kokugo-notebook"] .app-shell {
   background-image: radial-gradient(rgba(58, 125, 124, 0.06) 1px, transparent 1px);
@@ -413,6 +417,10 @@ body[data-design="bento-garden"] .garden-ribbon {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+}
+
+.practice-stage:focus {
+  outline: none;
 }
 
 /* Design B (Pencil Workbench): True 2-column landscape split with Left/Right Hand swap! */
@@ -1342,6 +1350,15 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   flex-direction: column;
   gap: 14px;
   animation: bankSlideIn 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.bank-drawer:focus {
+  outline: none;
+}
+
+.bank-drawer:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
 }
 
 @keyframes bankBackdropFadeIn {

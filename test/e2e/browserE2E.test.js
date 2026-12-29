@@ -1576,13 +1576,20 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(readingGiveUpSkipDisabled, true, 'QA-011: Reading Skip button must be disabled after Give Up');
     await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
     await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    // Focus drawer container (non-button) so Enter tests global Enter-to-advance suppression rather than activating Close
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-drawer"]').focus()`);
     await pressEnter();
-    const stillCard3WithDrawer = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
-    assert.equal(stillCard3WithDrawer, 'g1-03', 'QA-010: Enter must be ignored while Learning Bank drawer is open');
+    const stillCard3WithDrawer = await browser.evaluate(`(() => ({
+      itemId: window.__KANJI_APP__.getState().card.itemId,
+      drawerStillOpen: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+    }))()`);
+    assert.equal(stillCard3WithDrawer.itemId, 'g1-03', 'QA-010: Enter must be ignored while Learning Bank drawer is open');
+    assert.equal(stillCard3WithDrawer.drawerStillOpen, true, 'QA-010: Drawer remains open when Enter is pressed on drawer surface');
 
-    // Close drawer, then Enter advances to g1-04 after Give Up
-    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    // Close drawer (restoring focus to learning-bank-toggle per QA-040), blur trigger button, then Enter advances to g1-04 after Give Up
+    await browser.evaluate(`document.querySelector('[data-testid="close-learning-bank-btn"]').click()`);
     await sleep(80);
+    await browser.evaluate(`document.activeElement?.blur()`);
     await pressEnter();
     const card4Id = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
     assert.equal(card4Id, 'g1-04', 'QA-010: Enter must advance after Give Up once drawer is closed');
@@ -3489,6 +3496,277 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       assert.equal(narrowAudit.clientWidth, narrowWidth, `QA-039 (${narrowWidth}px embed): expected exact clientWidth`);
       assertReadingRowFits(narrowAudit, `${narrowWidth}px embed`);
     }
+
+    // 20. QA-040: Trap focus, restore trigger focus, and lock background scroll for modal Learning Bank drawer
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="learning-bank-toggle"]');
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(120);
+
+    const dispatchKey = async (key, code, keyCode, modifiers = 0) => {
+      await browser.send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key,
+        code,
+        modifiers,
+        windowsVirtualKeyCode: keyCode,
+        nativeVirtualKeyCode: keyCode,
+      });
+      await browser.send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key,
+        code,
+        modifiers,
+        windowsVirtualKeyCode: keyCode,
+        nativeVirtualKeyCode: keyCode,
+      });
+      await sleep(50);
+    };
+    const pressTab = (shift = false) => dispatchKey('Tab', 'Tab', 9, shift ? 8 : 0);
+    const pressEscape = () => dispatchKey('Escape', 'Escape', 27, 0);
+
+    // 20a. Empty Learning Bank: single focusable button (Close) stays strictly trapped on Tab / Shift+Tab
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    await sleep(80);
+    const qa040EmptyOpen = await browser.evaluate(`(() => {
+      const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
+      const closeBtn = document.querySelector('[data-testid="close-learning-bank-btn"]');
+      const backdrop = document.querySelector('[data-testid="learning-bank-backdrop"]');
+      const siblings = [...document.getElementById('app').children].filter((el) => el !== backdrop);
+      return {
+        activeTestId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+        focusedCloseBtn: document.activeElement === closeBtn,
+        insideDrawer: Boolean(drawer && drawer.contains(document.activeElement)),
+        hasDrawerOpenClass: document.body.classList.contains('drawer-open'),
+        bodyOverflow: getComputedStyle(document.body).overflow,
+        drawerOverflowY: getComputedStyle(drawer).overflowY,
+        allSiblingsHiddenAndInert: siblings.length > 0 && siblings.every((el) => el.getAttribute('aria-hidden') === 'true' && el.inert === true),
+      };
+    })()`);
+    assert.equal(qa040EmptyOpen.focusedCloseBtn, true, 'QA-040: Opening empty Learning Bank must focus close-learning-bank-btn');
+    assert.equal(qa040EmptyOpen.insideDrawer, true);
+    assert.equal(qa040EmptyOpen.hasDrawerOpenClass, true, 'QA-040: Opening drawer must add drawer-open class to body');
+    assert.equal(qa040EmptyOpen.bodyOverflow, 'hidden', 'QA-040: Opening drawer must lock body scroll with overflow: hidden');
+    assert.equal(qa040EmptyOpen.drawerOverflowY, 'auto', 'QA-040: Drawer sheet itself must remain vertically scrollable');
+    assert.equal(qa040EmptyOpen.allSiblingsHiddenAndInert, true, 'QA-040: Underlying app shell siblings must be aria-hidden and inert while modal is open');
+
+    await pressTab(false);
+    const emptyAfterTab = await browser.evaluate(`document.activeElement?.dataset?.testid || document.activeElement?.tagName`);
+    assert.equal(emptyAfterTab, 'close-learning-bank-btn', 'QA-040: Tab on single-button empty drawer must stay trapped on close-learning-bank-btn');
+    await pressTab(true);
+    const emptyAfterShiftTab = await browser.evaluate(`document.activeElement?.dataset?.testid || document.activeElement?.tagName`);
+    assert.equal(emptyAfterShiftTab, 'close-learning-bank-btn', 'QA-040: Shift+Tab on single-button empty drawer must stay trapped on close-learning-bank-btn');
+
+    await pressEscape();
+    const qa040EmptyClosed = await browser.evaluate(`(() => {
+      const appChildren = [...document.getElementById('app').children];
+      return {
+        hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+        hasDrawerOpenClass: document.body.classList.contains('drawer-open'),
+        bodyOverflow: getComputedStyle(document.body).overflow,
+        activeTestId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+        anyHiddenOrInert: appChildren.some((el) => el.hasAttribute('aria-hidden') || el.inert === true),
+      };
+    })()`);
+    assert.equal(qa040EmptyClosed.hasDrawer, false);
+    assert.equal(qa040EmptyClosed.hasDrawerOpenClass, false, 'QA-040: Escape must remove drawer-open class');
+    assert.notEqual(qa040EmptyClosed.bodyOverflow, 'hidden', 'QA-040: Escape must unlock body scroll');
+    assert.equal(qa040EmptyClosed.activeTestId, 'learning-bank-toggle', 'QA-040: Escape must restore focus to learning-bank-toggle');
+    assert.equal(qa040EmptyClosed.anyHiddenOrInert, false, 'QA-040: Closing drawer must clear aria-hidden and inert on all app children');
+
+    // 20b. Populate Learning Bank with both Reading & Writing entries so drawer has 3 focusable controls
+    //      (practice-reading-bank-btn, practice-writing-bank-btn, close-learning-bank-btn),
+    //      and type a reading draft on the active card to confirm draft preservation across open/close.
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g1-01 -> bank
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); // writing:g1-01 -> bank
+      document.querySelector('[data-testid="mode-btn-reading"]').click(); // fresh pending reading card
+      const inp = document.querySelector('[data-testid="reading-text-input"]');
+      inp.value = 'sen';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(80);
+
+    const qa040StageTopBefore = await browser.evaluate(
+      `document.querySelector('.practice-stage').getBoundingClientRect().top`
+    );
+
+    // Open drawer -> verify focus on close-learning-bank-btn + scroll lock + zero layout shift
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="practice-reading-bank-btn"]');
+    await sleep(80);
+
+    const qa040PopulatedOpen = await browser.evaluate(`(() => {
+      const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
+      return {
+        activeTestId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+        insideDrawer: Boolean(drawer && drawer.contains(document.activeElement)),
+        hasDrawerOpenClass: document.body.classList.contains('drawer-open'),
+        bodyOverflow: getComputedStyle(document.body).overflow,
+        stageTopAfter: document.querySelector('.practice-stage').getBoundingClientRect().top,
+      };
+    })()`);
+    assert.equal(qa040PopulatedOpen.activeTestId, 'close-learning-bank-btn');
+    assert.equal(qa040PopulatedOpen.insideDrawer, true);
+    assert.equal(qa040PopulatedOpen.hasDrawerOpenClass, true);
+    assert.equal(qa040PopulatedOpen.bodyOverflow, 'hidden');
+    assert.ok(
+      Math.abs(qa040PopulatedOpen.stageTopAfter - qa040StageTopBefore) < 1,
+      `QA-040: Opening drawer must cause zero layout shift (before=${qa040StageTopBefore}, after=${qa040PopulatedOpen.stageTopAfter})`
+    );
+
+    // Full forward Tab cycle (last -> first -> second -> last) strictly inside drawer
+    const forwardTabOrder = [];
+    for (let i = 0; i < 4; i += 1) {
+      await pressTab(false);
+      const step = await browser.evaluate(`(() => {
+        const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
+        return {
+          testId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+          insideDrawer: Boolean(drawer && drawer.contains(document.activeElement)),
+        };
+      })()`);
+      assert.equal(step.insideDrawer, true, `QA-040: Forward Tab step ${i} must never escape learning-bank-drawer (landed on ${step.testId})`);
+      forwardTabOrder.push(step.testId);
+    }
+    assert.deepEqual(
+      forwardTabOrder,
+      [
+        'practice-reading-bank-btn',
+        'practice-writing-bank-btn',
+        'close-learning-bank-btn',
+        'practice-reading-bank-btn',
+      ],
+      'QA-040: Forward Tab must wrap cleanly across drawer focusables'
+    );
+
+    // Full backward Shift+Tab cycle (first -> last -> second -> first) strictly inside drawer
+    const backwardTabOrder = [];
+    for (let i = 0; i < 3; i += 1) {
+      await pressTab(true);
+      const step = await browser.evaluate(`(() => {
+        const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
+        return {
+          testId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+          insideDrawer: Boolean(drawer && drawer.contains(document.activeElement)),
+        };
+      })()`);
+      assert.equal(step.insideDrawer, true, `QA-040: Shift+Tab step ${i} must never escape learning-bank-drawer (landed on ${step.testId})`);
+      backwardTabOrder.push(step.testId);
+    }
+    assert.deepEqual(
+      backwardTabOrder,
+      [
+        'close-learning-bank-btn',
+        'practice-writing-bank-btn',
+        'practice-reading-bank-btn',
+      ],
+      'QA-040: Shift+Tab must wrap cleanly backward across drawer focusables'
+    );
+
+    // If focus is somehow dropped to BODY while drawer is open, Tab / Shift+Tab redirects back inside drawer
+    await browser.evaluate(`document.activeElement?.blur()`);
+    await pressTab(false);
+    const recoveredForward = await browser.evaluate(`document.activeElement?.dataset?.testid || document.activeElement?.tagName`);
+    assert.equal(recoveredForward, 'practice-reading-bank-btn', 'QA-040: Tab from outside drawer must redirect to first drawer focusable');
+
+    await browser.evaluate(`document.activeElement?.blur()`);
+    await pressTab(true);
+    const recoveredBackward = await browser.evaluate(`document.activeElement?.dataset?.testid || document.activeElement?.tagName`);
+    assert.equal(recoveredBackward, 'close-learning-bank-btn', 'QA-040: Shift+Tab from outside drawer must redirect to last drawer focusable');
+
+    // Close via Close button -> restores focus to learning-bank-toggle, unlocks scroll, preserves reading draft!
+    await browser.evaluate(`document.querySelector('[data-testid="close-learning-bank-btn"]').click()`);
+    await sleep(80);
+    const qa040AfterCloseBtn = await browser.evaluate(`(() => ({
+      hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+      hasDrawerOpenClass: document.body.classList.contains('drawer-open'),
+      bodyOverflow: getComputedStyle(document.body).overflow,
+      activeTestId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+      draftValue: document.querySelector('[data-testid="reading-text-input"]')?.value || '',
+    }))()`);
+    assert.equal(qa040AfterCloseBtn.hasDrawer, false);
+    assert.equal(qa040AfterCloseBtn.hasDrawerOpenClass, false, 'QA-040: Close button must remove drawer-open');
+    assert.notEqual(qa040AfterCloseBtn.bodyOverflow, 'hidden', 'QA-040: Close button must unlock body scroll');
+    assert.equal(qa040AfterCloseBtn.activeTestId, 'learning-bank-toggle', 'QA-040: Close button must restore focus to learning-bank-toggle');
+    assert.equal(qa040AfterCloseBtn.draftValue, 'sen', 'QA-040: Closing drawer must preserve reading input draft');
+
+    // Re-open and close via backdrop click -> restores focus to learning-bank-toggle, unlocks scroll, preserves draft
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-backdrop"]');
+    await sleep(80);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 100, y: 300, button: 'left', clickCount: 1 });
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 100, y: 300, button: 'left', clickCount: 1 });
+    await sleep(100);
+    const qa040AfterBackdrop = await browser.evaluate(`(() => ({
+      hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+      hasDrawerOpenClass: document.body.classList.contains('drawer-open'),
+      bodyOverflow: getComputedStyle(document.body).overflow,
+      activeTestId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+      draftValue: document.querySelector('[data-testid="reading-text-input"]')?.value || '',
+    }))()`);
+    assert.equal(qa040AfterBackdrop.hasDrawer, false);
+    assert.equal(qa040AfterBackdrop.hasDrawerOpenClass, false, 'QA-040: Backdrop click must remove drawer-open');
+    assert.notEqual(qa040AfterBackdrop.bodyOverflow, 'hidden', 'QA-040: Backdrop click must unlock body scroll');
+    assert.equal(qa040AfterBackdrop.activeTestId, 'learning-bank-toggle', 'QA-040: Backdrop click must restore focus to learning-bank-toggle');
+    assert.equal(qa040AfterBackdrop.draftValue, 'sen');
+
+    // 20c. Launching Reading Reinforcement from inside drawer clears drawer-open and moves focus to reading-text-input
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="practice-reading-bank-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="practice-reading-bank-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(80);
+    const qa040LaunchReading = await browser.evaluate(`(() => ({
+      hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+      hasDrawerOpenClass: document.body.classList.contains('drawer-open'),
+      bodyOverflow: getComputedStyle(document.body).overflow,
+      source: window.__KANJI_APP__.getState().sessionProgress.source,
+      mode: window.__KANJI_APP__.getState().preferences.mode,
+      activeTestId: document.activeElement?.dataset?.testid || document.activeElement?.tagName,
+      anyHiddenOrInert: [...document.getElementById('app').children].some((el) => el.hasAttribute('aria-hidden') || el.inert === true),
+    }))()`);
+    assert.equal(qa040LaunchReading.hasDrawer, false);
+    assert.equal(qa040LaunchReading.hasDrawerOpenClass, false, 'QA-040: Launching Reading reinforcement must remove drawer-open');
+    assert.notEqual(qa040LaunchReading.bodyOverflow, 'hidden');
+    assert.equal(qa040LaunchReading.source, 'reinforcement');
+    assert.equal(qa040LaunchReading.mode, 'reading');
+    assert.equal(qa040LaunchReading.activeTestId, 'reading-text-input', 'QA-040: Launching Reading reinforcement must focus reading-text-input');
+    assert.equal(qa040LaunchReading.anyHiddenOrInert, false);
+
+    // 20d. Launching Writing Reinforcement from inside drawer clears drawer-open and focuses practice-stage cleanly
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="practice-writing-bank-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="practice-writing-bank-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
+    await sleep(80);
+    const qa040LaunchWriting = await browser.evaluate(`(() => ({
+      hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+      hasDrawerOpenClass: document.body.classList.contains('drawer-open'),
+      bodyOverflow: getComputedStyle(document.body).overflow,
+      source: window.__KANJI_APP__.getState().sessionProgress.source,
+      mode: window.__KANJI_APP__.getState().preferences.mode,
+      activeIsPracticeStage: document.activeElement === document.querySelector('.practice-stage'),
+      anyHiddenOrInert: [...document.getElementById('app').children].some((el) => el.hasAttribute('aria-hidden') || el.inert === true),
+    }))()`);
+    assert.equal(qa040LaunchWriting.hasDrawer, false);
+    assert.equal(qa040LaunchWriting.hasDrawerOpenClass, false, 'QA-040: Launching Writing reinforcement must remove drawer-open');
+    assert.notEqual(qa040LaunchWriting.bodyOverflow, 'hidden');
+    assert.equal(qa040LaunchWriting.source, 'reinforcement');
+    assert.equal(qa040LaunchWriting.mode, 'writing');
+    assert.equal(qa040LaunchWriting.activeIsPracticeStage, true, 'QA-040: Launching Writing reinforcement must move focus cleanly to .practice-stage');
+    assert.equal(qa040LaunchWriting.anyHiddenOrInert, false);
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
