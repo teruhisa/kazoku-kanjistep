@@ -7,6 +7,7 @@
  */
 
 import { clampElementaryGrade, isValidElementaryGrade } from './curriculum.js';
+import { getActiveBankEntries } from './reinforcementEngine.js';
 import {
   activateChoiceHint,
   activateHint,
@@ -36,10 +37,16 @@ export function applyCommand(state, command, payload = {}) {
     }
     case 'set_mode': {
       const mode = payload.mode === 'writing' ? 'writing' : 'reading';
+      const keepReinforcement =
+        payload.source === 'reinforcement' ||
+        (payload.source == null &&
+          state.source === 'reinforcement' &&
+          getActiveBankEntries(state.learningBank, { mode }).length > 0);
       return startSession(state, {
         grade: state.grade,
         mode,
-        source: payload.source === 'reinforcement' ? 'reinforcement' : 'curriculum',
+        source: keepReinforcement ? 'reinforcement' : 'curriculum',
+        scope: payload.scope === 'grade' ? 'grade' : 'all',
       });
     }
     case 'start_session': {
@@ -47,6 +54,7 @@ export function applyCommand(state, command, payload = {}) {
         grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
         mode: payload.mode === 'writing' ? 'writing' : payload.mode === 'reading' ? 'reading' : state.mode,
         source: payload.source === 'reinforcement' ? 'reinforcement' : 'curriculum',
+        scope: payload.scope === 'grade' ? 'grade' : 'all',
       });
     }
     case 'start_reinforcement': {
@@ -54,6 +62,7 @@ export function applyCommand(state, command, payload = {}) {
         grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
         mode: payload.mode === 'writing' ? 'writing' : payload.mode === 'reading' ? 'reading' : state.mode,
         source: 'reinforcement',
+        scope: payload.scope === 'grade' ? 'grade' : 'all',
       });
     }
     case 'activate_hint':

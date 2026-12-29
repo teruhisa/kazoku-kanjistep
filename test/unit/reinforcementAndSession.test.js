@@ -22,6 +22,7 @@ import {
   submitWritingAttempt,
 } from '../../src/domain/sessionEngine.js';
 import { evaluateKanjiHandwriting, parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
+import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 
 test('reinforcementEngine tracks Hint/GiveUp/Skip independently per mode and graduates after 2 clean recalls', () => {
   let bank = createEmptyLearningBank();
@@ -388,4 +389,105 @@ test('QA-011: Terminal-state guards keep resolved attempts strictly idempotent a
   assert.equal(writingHintAfterClean.session.attempt.recordedInBank, false);
   assert.equal(writingHintAfterClean.session.hintedCount, 0);
   assert.equal(getActiveBankEntries(writingHintAfterClean.learningBank).length, 0);
+});
+
+test('QA-012: cross-grade reinforcement queues all grades (active grade first), respects scope=grade, and aligns SDUI furigana & completion summary', () => {
+  let bank = createEmptyLearningBank();
+  // Seed G5 with higher urgency (gave_up) and G1 with hint/skip to verify active-grade prioritization
+  // while preserving priority ordering within each grade group
+  bank = recordLearningEvent(bank, {
+    itemId: 'g5-01',
+    mode: 'reading',
+    grade: 5,
+    outcome: 'gave_up',
+    nowIso: '2026-12-29T00:01:00.000Z',
+  });
+  bank = recordLearningEvent(bank, {
+    itemId: 'g1-01',
+    mode: 'reading',
+    grade: 1,
+    outcome: 'hint_used',
+    nowIso: '2026-12-29T00:02:00.000Z',
+  });
+  bank = recordLearningEvent(bank, {
+    itemId: 'g1-02',
+    mode: 'reading',
+    grade: 1,
+    outcome: 'skipped',
+    nowIso: '2026-12-29T00:03:00.000Z',
+  });
+  bank = recordLearningEvent(bank, {
+    itemId: 'g5-02',
+    mode: 'reading',
+    grade: 5,
+    outcome: 'hint_used',
+    nowIso: '2026-12-29T00:04:00.000Z',
+  });
+
+  const baseState = createInitialAppState({ grade: 1, mode: 'reading', learningBank: bank });
+
+  // Default scope='all' queues ALL 4 items across G1 + G5, prioritizing active Grade 1 first (preserving intra-group priority)
+  let allScopeState = startSession(baseState, {
+    source: 'reinforcement',
+    grade: 1,
+    mode: 'reading',
+  });
+  assert.equal(allScopeState.source, 'reinforcement');
+  assert.equal(allScopeState.session.source, 'reinforcement');
+  assert.deepEqual(allScopeState.session.queueItemIds, ['g1-02', 'g1-01', 'g5-01', 'g5-02']);
+
+  // Explicit scope='grade' queues only Grade 1 entries
+  const gradeScopeState = startSession(baseState, {
+    source: 'reinforcement',
+    grade: 1,
+    mode: 'reading',
+    scope: 'grade',
+  });
+  assert.equal(gradeScopeState.session.source, 'reinforcement');
+  assert.deepEqual(gradeScopeState.session.queueItemIds, ['g1-02', 'g1-01']);
+
+  // Explicit scope='grade' on an empty grade falls back cleanly to curriculum
+  const emptyGradeScope = startSession(baseState, {
+    source: 'reinforcement',
+    grade: 3,
+    mode: 'reading',
+    scope: 'grade',
+  });
+  assert.equal(emptyGradeScope.source, 'curriculum');
+  assert.equal(emptyGradeScope.session.source, 'curriculum');
+
+  // Advance to cross-grade item g5-01 (質問) while state.grade === 1:
+  // SDUI presenter must tokenize using effectiveGrade = item.grade (5), NOT stale state.grade (1)!
+  allScopeState = advanceToNextItem(allScopeState); // -> g1-01
+  allScopeState = advanceToNextItem(allScopeState); // -> g5-01
+  assert.equal(allScopeState.grade, 1);
+  assert.equal(getCurrentSessionItem(allScopeState).id, 'g5-01');
+
+  const g5Payload = buildSduiPayload(allScopeState);
+  assert.equal(g5Payload.card.itemId, 'g5-01');
+  assert.equal(g5Payload.card.itemGrade, 5);
+  assert.equal(g5Payload.card.sentence.effectiveGrade, 5);
+  assert.equal(
+    g5Payload.card.sentence.furiganaRuleLabel,
+    'Auto-furigana for kanji above Grade 5 (MEXT 2020)'
+  );
+  // 授業 is Grade 5 (授=G5, 業=G3) -> must NOT get out-of-grade furigana when effectiveGrade=5
+  assert.equal(g5Payload.card.sentence.stats.outOfGradeCount, 0);
+  const jugyouToken = g5Payload.card.sentence.tokens.find((t) => t.surface === '授業');
+  assert.ok(jugyouToken);
+  assert.equal(jugyouToken.isOutOfGrade, false);
+  assert.equal(jugyouToken.showFurigana, false);
+
+  // Finish remaining items and verify reinforcement completion summary (must NOT say "for Grade 1")
+  allScopeState = advanceToNextItem(allScopeState); // -> g5-02
+  allScopeState = advanceToNextItem(allScopeState); // -> finished
+  const completePayload = buildSduiPayload(allScopeState);
+  assert.equal(completePayload.sessionProgress.finished, true);
+  assert.equal(completePayload.sessionProgress.source, 'reinforcement');
+  assert.equal(completePayload.sessionProgress.isReinforcement, true);
+  assert.equal(
+    completePayload.sessionProgress.completionSummaryEn,
+    'Finished 4 reinforcement reading items.'
+  );
+  assert.equal(completePayload.sessionProgress.completionSummaryEn.includes('Grade 1'), false);
 });

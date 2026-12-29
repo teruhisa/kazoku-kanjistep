@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
+import { createEmptyLearningBank, recordLearningEvent } from '../../src/domain/reinforcementEngine.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG, isFinalistSlug } from '../../src/data/designCandidates.js';
 
 test('QA-008: createInitialAppState and hydrateLearnerState default to canonical finalist (pencil-workbench)', () => {
@@ -210,4 +211,69 @@ test('hydrateLearnerState preserves char & strokeDetails, deduplicates queueItem
   };
   const hydratedReinf = hydrateLearnerState(rawReinf);
   assert.deepEqual(hydratedReinf.session.queueItemIds, ['g6-01', 'g1-01']);
+});
+
+test('QA-012: applyCommand forwards scope on start_reinforcement and preserves reinforcement across set_mode when target mode bank is non-empty', () => {
+  let bank = createEmptyLearningBank();
+  bank = recordLearningEvent(bank, { itemId: 'g1-01', mode: 'reading', grade: 1, outcome: 'hint_used' });
+  bank = recordLearningEvent(bank, { itemId: 'g5-01', mode: 'reading', grade: 5, outcome: 'gave_up' });
+  bank = recordLearningEvent(bank, { itemId: 'g5-01', mode: 'writing', grade: 5, outcome: 'gave_up' });
+
+  let state = createInitialAppState({ grade: 1, mode: 'reading', learningBank: bank });
+
+  // start_reinforcement with scope='all' (and default) queues all 2 cross-grade items with G1 first
+  const reinfAll = applyCommand(state, 'start_reinforcement', { mode: 'reading', scope: 'all' });
+  assert.equal(reinfAll.source, 'reinforcement');
+  assert.deepEqual(reinfAll.session.queueItemIds, ['g1-01', 'g5-01']);
+
+  // start_reinforcement with scope='grade' restricts to active Grade 1
+  const reinfGrade = applyCommand(state, 'start_reinforcement', { mode: 'reading', scope: 'grade' });
+  assert.equal(reinfGrade.source, 'reinforcement');
+  assert.deepEqual(reinfGrade.session.queueItemIds, ['g1-01']);
+
+  // Toggling mode during Reinforcement with omitted payload.source preserves Reinforcement when target mode has items
+  const switchedToWriting = applyCommand(reinfAll, 'set_mode', { mode: 'writing' });
+  assert.equal(switchedToWriting.mode, 'writing');
+  assert.equal(switchedToWriting.source, 'reinforcement');
+  assert.deepEqual(switchedToWriting.session.queueItemIds, ['g5-01']);
+
+  // Explicit payload.source='reinforcement' also preserves Reinforcement back to Reading
+  const switchedBackReading = applyCommand(switchedToWriting, 'set_mode', {
+    mode: 'reading',
+    source: 'reinforcement',
+  });
+  assert.equal(switchedBackReading.mode, 'reading');
+  assert.equal(switchedBackReading.source, 'reinforcement');
+  assert.deepEqual(switchedBackReading.session.queueItemIds, ['g1-01', 'g5-01']);
+
+  // Explicit payload.source='curriculum' exits Reinforcement cleanly
+  const explicitCurriculum = applyCommand(reinfAll, 'set_mode', {
+    mode: 'writing',
+    source: 'curriculum',
+  });
+  assert.equal(explicitCurriculum.mode, 'writing');
+  assert.equal(explicitCurriculum.source, 'curriculum');
+
+  // If target mode's bank is empty, toggling mode during Reinforcement falls back cleanly to curriculum
+  let readingOnlyBank = createEmptyLearningBank();
+  readingOnlyBank = recordLearningEvent(readingOnlyBank, {
+    itemId: 'g1-01',
+    mode: 'reading',
+    grade: 1,
+    outcome: 'hint_used',
+  });
+  let readingOnlyReinf = createInitialAppState({ grade: 1, mode: 'reading', learningBank: readingOnlyBank });
+  readingOnlyReinf = applyCommand(readingOnlyReinf, 'start_reinforcement', { mode: 'reading' });
+  assert.equal(readingOnlyReinf.source, 'reinforcement');
+
+  const fallbackOmitted = applyCommand(readingOnlyReinf, 'set_mode', { mode: 'writing' });
+  assert.equal(fallbackOmitted.mode, 'writing');
+  assert.equal(fallbackOmitted.source, 'curriculum');
+
+  const fallbackExplicit = applyCommand(readingOnlyReinf, 'set_mode', {
+    mode: 'writing',
+    source: 'reinforcement',
+  });
+  assert.equal(fallbackExplicit.mode, 'writing');
+  assert.equal(fallbackExplicit.source, 'curriculum');
 });

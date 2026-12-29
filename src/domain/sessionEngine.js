@@ -97,22 +97,34 @@ function createFreshItemAttempt() {
   };
 }
 
-export function startSession(state, { source = 'curriculum', grade = state.grade, mode = state.mode } = {}) {
+export function startSession(
+  state,
+  { source = 'curriculum', grade = state.grade, mode = state.mode, scope = 'all' } = {}
+) {
   const safeGrade = clampElementaryGrade(grade);
   const safeMode = mode === 'writing' ? 'writing' : 'reading';
+  const safeScope = scope === 'grade' ? 'grade' : 'all';
 
   let queueItemIds = [];
   let effectiveSource = source;
 
   if (source === 'reinforcement') {
-    const activeEntries = getActiveBankEntries(state.learningBank, { grade: safeGrade, mode: safeMode });
-    if (activeEntries.length > 0) {
-      queueItemIds = activeEntries.map((e) => e.itemId);
+    if (safeScope === 'grade') {
+      const gradeEntries = getActiveBankEntries(state.learningBank, {
+        grade: safeGrade,
+        mode: safeMode,
+      });
+      if (gradeEntries.length > 0) {
+        queueItemIds = gradeEntries.map((e) => e.itemId);
+      } else {
+        effectiveSource = 'curriculum';
+      }
     } else {
-      // Fallback: check across all grades for this mode if current grade bank is empty
-      const anyGradeEntries = getActiveBankEntries(state.learningBank, { mode: safeMode });
-      if (anyGradeEntries.length > 0) {
-        queueItemIds = anyGradeEntries.map((e) => e.itemId);
+      const allEntries = getActiveBankEntries(state.learningBank, { mode: safeMode });
+      if (allEntries.length > 0) {
+        const currentGradeEntries = allEntries.filter((e) => e.grade === safeGrade);
+        const otherGradeEntries = allEntries.filter((e) => e.grade !== safeGrade);
+        queueItemIds = [...currentGradeEntries, ...otherGradeEntries].map((e) => e.itemId);
       } else {
         effectiveSource = 'curriculum';
       }

@@ -725,13 +725,21 @@ function renderWritingStage(payload, designSlug) {
 
 function renderSessionComplete(payload) {
   const sp = payload.sessionProgress;
-  const bankActive = payload.learningBank.allGrades.activeCount;
+  const isReinf = sp?.source === 'reinforcement' || Boolean(sp?.isReinforcement);
+  const readingCount = payload.learningBank.allGrades.readingCount;
+  const writingCount = payload.learningBank.allGrades.writingCount;
+  const summaryText =
+    sp?.completionSummaryEn ||
+    (isReinf
+      ? `Finished ${sp.totalItems} reinforcement ${payload.preferences.mode} items.`
+      : `Finished ${sp.totalItems} ${payload.preferences.mode} items for ${payload.activeGradeMeta.labelEn}.`);
+
   return `
     <section class="card complete-card" data-testid="session-complete-card">
       ${HANAMARU_SVG}
       <h2>おつかれさま！Session Complete!</h2>
-      <p style="color:var(--ink-muted);margin:0;">
-        Finished ${sp.totalItems} ${payload.preferences.mode} items for ${escapeHtml(payload.activeGradeMeta.labelEn)}.
+      <p style="color:var(--ink-muted);margin:0;" data-testid="session-complete-summary">
+        ${escapeHtml(summaryText)}
       </p>
       <div class="complete-stats">
         <div class="stat-pill"><strong>${sp.cleanCorrectCount}</strong><span>Clean Recalls</span></div>
@@ -744,9 +752,16 @@ function renderSessionComplete(payload) {
           ↻ Practice Grade ${payload.preferences.grade} Again
         </button>
         ${
-          bankActive > 0
-            ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="${payload.preferences.mode}" data-testid="start-reinforcement-from-complete">
-                 🔁 Review Learning Bank (${bankActive})
+          readingCount > 0
+            ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="review-reading-bank-from-complete">
+                 📖 Review Reading Bank (${readingCount})
+               </button>`
+            : ''
+        }
+        ${
+          writingCount > 0
+            ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="review-writing-bank-from-complete">
+                 ✏️ Review Writing Bank (${writingCount})
                </button>`
             : ''
         }
@@ -794,18 +809,21 @@ function renderLearningBankDrawer(payload) {
           <span style="font-size:12.5px;color:var(--ink-muted);">
             Active: <strong>${bank.allGrades.activeCount}</strong> (Reading: ${bank.allGrades.readingCount}, Writing: ${bank.allGrades.writingCount}) · Graduated: <strong>${bank.allGrades.graduatedCount}</strong>
           </span>
+          <p class="bank-graduation-note" data-testid="bank-graduation-explainer" style="font-size:12px;color:var(--ink-muted);margin:4px 0 0;">
+            Get 2 clean recalls in a row without Hints or Give Up to graduate an item.
+          </p>
         </div>
         <div class="action-group">
           ${
             bank.allGrades.readingCount > 0
-              ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-testid="practice-reading-bank-btn">
+              ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
                    📖 Practice Reading Bank (${bank.allGrades.readingCount})
                  </button>`
               : ''
           }
           ${
             bank.allGrades.writingCount > 0
-              ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-testid="practice-writing-bank-btn">
+              ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="practice-writing-bank-btn">
                    ✏️ Practice Writing Bank (${bank.allGrades.writingCount})
                  </button>`
               : ''
@@ -896,7 +914,13 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       resetWritingCardState();
       clearReadingDraft();
-      dispatchCommand('set_mode', { mode: btn.dataset.mode });
+      dispatchCommand('set_mode', {
+        mode: btn.dataset.mode,
+        source:
+          currentPayload?.sessionProgress?.source === 'reinforcement'
+            ? 'reinforcement'
+            : 'curriculum',
+      });
     });
   });
 
@@ -925,7 +949,10 @@ function wireEvents(payload) {
       bankDrawerOpen = false;
       resetWritingCardState();
       clearReadingDraft();
-      dispatchCommand('start_reinforcement', { mode: btn.dataset.mode || payload.preferences.mode });
+      dispatchCommand('start_reinforcement', {
+        mode: btn.dataset.mode || payload.preferences.mode,
+        scope: btn.dataset.scope || 'all',
+      });
     });
   });
 

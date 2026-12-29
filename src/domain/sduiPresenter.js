@@ -53,9 +53,10 @@ export function buildSduiPayload(state) {
     const revealTarget = attempt.status === 'correct' || attempt.status === 'gave_up';
     const sentenceRaw = isReading ? item.readingSentence : item.writingSentence;
     const sentenceEn = isReading ? item.readingSentenceEn : item.writingSentenceEn;
+    const effectiveGrade = session.source === 'reinforcement' ? item.grade : state.grade;
 
     const tokenized = tokenizeSentenceForGrade(sentenceRaw, {
-      learnerGrade: state.grade,
+      learnerGrade: effectiveGrade,
       mode: state.mode,
       revealTarget,
     });
@@ -77,7 +78,8 @@ export function buildSduiPayload(state) {
       sentence: {
         tokens: tokenized.tokens,
         stats: tokenized.stats,
-        furiganaRuleLabel: `Auto-furigana for kanji above Grade ${state.grade} (MEXT 2020)`,
+        effectiveGrade,
+        furiganaRuleLabel: `Auto-furigana for kanji above Grade ${effectiveGrade} (MEXT 2020)`,
       },
       hint: {
         visible: attempt.hintVisible,
@@ -172,6 +174,7 @@ export function buildSduiPayload(state) {
     sessionProgress: session
       ? {
           source: session.source,
+          isReinforcement: session.source === 'reinforcement',
           currentIndex: session.currentIndex,
           totalItems: session.queueItemIds.length,
           completedCount: session.completedCount,
@@ -180,6 +183,10 @@ export function buildSduiPayload(state) {
           giveUpCount: session.giveUpCount,
           skipCount: session.skipCount,
           finished: session.finished,
+          completionSummaryEn:
+            session.source === 'reinforcement'
+              ? `Finished ${session.queueItemIds.length} reinforcement ${state.mode} items.`
+              : `Finished ${session.queueItemIds.length} ${state.mode} items for ${gradeMeta.labelEn}.`,
         }
       : null,
     card,

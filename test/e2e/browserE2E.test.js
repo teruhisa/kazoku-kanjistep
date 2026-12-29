@@ -1293,6 +1293,208 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa011WritingCorrectAudit.statusAfterCorrect, 'correct');
     assert.equal(qa011WritingCorrectAudit.skipDisabledAfterCorrect, true, 'QA-011: Writing Skip button must be disabled after correct');
 
+    // 9. QA-012: Cross-grade Learning Bank reinforcement queue, Grade-accurate furigana,
+    //    mode toggling during Reinforcement, graduation explainer, and mode-specific Session Complete buttons
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // Seed cross-grade Learning Bank via real user clicks:
+    //  - G1 Reading g1-01 (Give Up)
+    //  - G5 Reading g5-01 (Give Up)
+    //  - G5 Writing g5-01 (Give Up)
+    // Then return to Grade 1 Reading Curriculum
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g1-01
+      document.querySelector('[data-testid="grade-tab-5"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g5-01
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); // writing:g5-01
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      document.querySelector('[data-testid="mode-btn-reading"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // 9a. Open Learning Bank drawer -> verify 1-line graduation explainer & Practice Reading Bank (2) queues ALL 2 items (G1 prioritized first)
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    const qa012DrawerAudit = await browser.evaluate(`(() => ({
+      explainer: document.querySelector('[data-testid="bank-graduation-explainer"]')?.textContent?.trim() || '',
+      readingBtnText: document.querySelector('[data-testid="practice-reading-bank-btn"]')?.textContent?.trim() || '',
+      writingBtnText: document.querySelector('[data-testid="practice-writing-bank-btn"]')?.textContent?.trim() || '',
+    }))()`);
+    assert.equal(
+      qa012DrawerAudit.explainer,
+      'Get 2 clean recalls in a row without Hints or Give Up to graduate an item.'
+    );
+    assert.match(qa012DrawerAudit.readingBtnText, /Practice Reading Bank \(2\)/);
+    assert.match(qa012DrawerAudit.writingBtnText, /Practice Writing Bank \(1\)/);
+
+    await browser.evaluate(`document.querySelector('[data-testid="practice-reading-bank-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const qa012ReinfCard1 = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      return {
+        source: state.sessionProgress.source,
+        totalItems: state.sessionProgress.totalItems,
+        itemId: state.card.itemId,
+        itemGrade: state.card.itemGrade,
+        prefGrade: state.preferences.grade,
+        ruleBadge: document.querySelector('[data-testid="furigana-rule-badge"]')?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(qa012ReinfCard1.source, 'reinforcement');
+    assert.equal(qa012ReinfCard1.totalItems, 2, 'QA-012: Practice Reading Bank (2) must queue ALL 2 cross-grade items');
+    assert.equal(qa012ReinfCard1.itemId, 'g1-01', 'QA-012: Active Grade 1 item must be prioritized first');
+    assert.equal(qa012ReinfCard1.prefGrade, 1);
+    assert.match(qa012ReinfCard1.ruleBadge, /Grade 1/);
+
+    // 9b. Complete Card 1 (g1-01) -> advance to Card 2 (g5-01) while preferences.grade === 1:
+    //     Verify Grade 5 MEXT furigana applies (rule badge mentions Grade 5, 0 out-of-grade rubies on 授業!)
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'gakkou';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+      document.querySelector('[data-testid="next-item-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const qa012ReinfCard2 = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      const outOfGradeRubies = document.querySelectorAll('[data-testid="sentence-display"] ruby[data-out-of-grade="true"]');
+      return {
+        source: state.sessionProgress.source,
+        prefGrade: state.preferences.grade,
+        itemId: state.card.itemId,
+        itemGrade: state.card.itemGrade,
+        effectiveGrade: state.card.sentence.effectiveGrade,
+        furiganaRuleLabel: state.card.sentence.furiganaRuleLabel,
+        outOfGradeCount: state.card.sentence.stats.outOfGradeCount,
+        domOutOfGradeRubies: outOfGradeRubies.length,
+        ruleBadge: document.querySelector('[data-testid="furigana-rule-badge"]')?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(qa012ReinfCard2.source, 'reinforcement');
+    assert.equal(qa012ReinfCard2.prefGrade, 1);
+    assert.equal(qa012ReinfCard2.itemId, 'g5-01');
+    assert.equal(qa012ReinfCard2.itemGrade, 5);
+    assert.equal(qa012ReinfCard2.effectiveGrade, 5);
+    assert.match(qa012ReinfCard2.furiganaRuleLabel, /Grade 5/);
+    assert.match(qa012ReinfCard2.ruleBadge, /Auto-furigana for kanji above Grade 5 \(MEXT 2020\)/);
+    assert.equal(qa012ReinfCard2.outOfGradeCount, 0, 'QA-012: Grade 5 item must use Grade 5 furigana rule, not Grade 1');
+    assert.equal(qa012ReinfCard2.domOutOfGradeRubies, 0);
+
+    // 9c. Toggling Reading <-> Writing during Reinforcement stays in Reinforcement when target mode has bank items
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
+    const qa012ToggleToWriting = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      return {
+        source: state.sessionProgress.source,
+        mode: state.preferences.mode,
+        totalItems: state.sessionProgress.totalItems,
+        itemId: state.card.itemId,
+        ruleBadge: document.querySelector('[data-testid="furigana-rule-badge"]')?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(qa012ToggleToWriting.source, 'reinforcement', 'QA-012: Toggling to Writing during Reinforcement must stay in Reinforcement');
+    assert.equal(qa012ToggleToWriting.mode, 'writing');
+    assert.equal(qa012ToggleToWriting.totalItems, 1);
+    assert.equal(qa012ToggleToWriting.itemId, 'g5-01');
+    assert.match(qa012ToggleToWriting.ruleBadge, /Grade 5/);
+
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const qa012ToggleBackReading = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      return {
+        source: state.sessionProgress.source,
+        mode: state.preferences.mode,
+        totalItems: state.sessionProgress.totalItems,
+      };
+    })()`);
+    assert.equal(qa012ToggleBackReading.source, 'reinforcement', 'QA-012: Toggling back to Reading during Reinforcement must stay in Reinforcement');
+    assert.equal(qa012ToggleBackReading.mode, 'reading');
+    assert.equal(qa012ToggleBackReading.totalItems, 2);
+
+    // 9d. Finish 2-item Reading Reinforcement (graduates g1-01 -> readingCount=1; g5-01 -> streak 1/2)
+    //     Verify Session Complete summary says "Finished 2 reinforcement reading items." (NOT "for Grade 1")
+    //     and displays explicit mode-specific bank review buttons
+    await browser.evaluate(`(() => {
+      const answerAndNext = (val) => {
+        const input = document.querySelector('[data-testid="reading-text-input"]');
+        input.value = val;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('[data-testid="reading-submit-btn"]').click();
+        document.querySelector('[data-testid="next-item-btn"]').click();
+      };
+      answerAndNext('gakkou');    // graduates reading:g1-01
+      answerAndNext('shitsumon'); // reading:g5-01 cleanStreak=1 -> Session Complete
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    const qa012CompleteBoth = await browser.evaluate(`(() => ({
+      summary: document.querySelector('[data-testid="session-complete-summary"]')?.textContent?.trim() || '',
+      readingBtn: document.querySelector('[data-testid="review-reading-bank-from-complete"]')?.textContent?.trim() || null,
+      writingBtn: document.querySelector('[data-testid="review-writing-bank-from-complete"]')?.textContent?.trim() || null,
+      legacyBtn: Boolean(document.querySelector('[data-testid="start-reinforcement-from-complete"]')),
+    }))()`);
+    assert.equal(qa012CompleteBoth.summary, 'Finished 2 reinforcement reading items.');
+    assert.equal(qa012CompleteBoth.summary.includes('Grade 1'), false);
+    assert.match(qa012CompleteBoth.readingBtn || '', /Review Reading Bank \(1\)/);
+    assert.match(qa012CompleteBoth.writingBtn || '', /Review Writing Bank \(1\)/);
+    assert.equal(qa012CompleteBoth.legacyBtn, false);
+
+    // 9e. Graduate last Reading item (g5-01) so Reading Bank = 0 while Writing Bank = 1 on Reading Session Complete:
+    //     Verify ONLY Review Writing Bank (1) renders and clicking it launches Writing Reinforcement (never silently restarting Reading curriculum!)
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="review-reading-bank-from-complete"]').click();
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'shitsumon';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+      document.querySelector('[data-testid="next-item-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    const qa012CompleteEmptyCurrentMode = await browser.evaluate(`(() => ({
+      summary: document.querySelector('[data-testid="session-complete-summary"]')?.textContent?.trim() || '',
+      hasReadingBtn: Boolean(document.querySelector('[data-testid="review-reading-bank-from-complete"]')),
+      writingBtnText: document.querySelector('[data-testid="review-writing-bank-from-complete"]')?.textContent?.trim() || null,
+    }))()`);
+    assert.equal(qa012CompleteEmptyCurrentMode.summary, 'Finished 1 reinforcement reading items.');
+    assert.equal(qa012CompleteEmptyCurrentMode.hasReadingBtn, false, 'QA-012: Empty Reading Bank must NOT show Review Reading Bank button');
+    assert.match(qa012CompleteEmptyCurrentMode.writingBtnText || '', /Review Writing Bank \(1\)/);
+
+    await browser.evaluate(`document.querySelector('[data-testid="review-writing-bank-from-complete"]').click()`);
+    await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
+    const qa012FromCompleteToWriting = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      return {
+        source: state.sessionProgress.source,
+        mode: state.preferences.mode,
+        totalItems: state.sessionProgress.totalItems,
+        itemId: state.card.itemId,
+      };
+    })()`);
+    assert.equal(qa012FromCompleteToWriting.source, 'reinforcement');
+    assert.equal(qa012FromCompleteToWriting.mode, 'writing');
+    assert.equal(qa012FromCompleteToWriting.totalItems, 1);
+    assert.equal(qa012FromCompleteToWriting.itemId, 'g5-01');
+
+    // 9f. Switching to Reading now that Reading Bank is empty falls back cleanly to Curriculum
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const qa012EmptyTargetFallback = await browser.evaluate(`(() => {
+      const state = window.__KANJI_APP__.getState();
+      return {
+        source: state.sessionProgress.source,
+        mode: state.preferences.mode,
+        grade: state.preferences.grade,
+      };
+    })()`);
+    assert.equal(qa012EmptyTargetFallback.source, 'curriculum');
+    assert.equal(qa012EmptyTargetFallback.mode, 'reading');
+    assert.equal(qa012EmptyTargetFallback.grade, 1);
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
