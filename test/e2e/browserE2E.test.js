@@ -1814,6 +1814,296 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa015G204Write.feedbackJa.includes('春夏'), false);
     assert.equal(qa015G204Write.boxCount, 2);
 
+    // 11. QA-021: iPad Landscape (1024x768) compact single-row topbar + above-fold Reading Mode,
+    //     WCAG AA (>= 4.5:1) Learning Bank badge contrast, Japanese no-split typography on g1-01 & g3-01,
+    //     and QA-017 >= 44x44px hit-target verification!
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await sleep(150);
+
+    // Switch explicitly to Design B (Pencil Workbench) — the canonical default — and verify Reading Mode above 768px fold
+    await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await sleep(150);
+
+    const qa021ReadingIpad = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const topbar = document.querySelector('[data-testid="app-topbar"]');
+      const brandGroup = topbar.querySelector('.brand-group');
+      const controls = topbar.querySelector('.topbar-controls');
+      const brandSub = topbar.querySelector('.brand-sub');
+      const readingCard = document.querySelector('[data-testid="reading-card"]');
+      const actionBtns = [...readingCard.querySelectorAll('.action-bar .btn')];
+      const topbarRect = topbar.getBoundingClientRect();
+      const brandRect = brandGroup.getBoundingClientRect();
+      const controlsRect = controls.getBoundingClientRect();
+      const cardRect = readingCard.getBoundingClientRect();
+
+      const visibleControls = [...document.querySelectorAll('#app button, #app a')]
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return {
+            tag: el.tagName.toLowerCase(),
+            label: (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\\s+/g, ' '),
+            width: Math.round(r.width * 100) / 100,
+            height: Math.round(r.height * 100) / 100,
+            touchAction: cs.touchAction,
+            display: cs.display,
+            visibility: cs.visibility,
+          };
+        })
+        .filter((item) => item.display !== 'none' && item.visibility !== 'hidden' && (item.width > 0 || item.height > 0));
+
+      return {
+        design: document.body.dataset.design,
+        brandSubDisplay: brandSub ? getComputedStyle(brandSub).display : null,
+        topbarHeight: Math.round(topbarRect.height * 100) / 100,
+        brandRight: Math.round(brandRect.right * 100) / 100,
+        controlsLeft: Math.round(controlsRect.left * 100) / 100,
+        brandCenterY: Math.round(((brandRect.top + brandRect.bottom) / 2) * 100) / 100,
+        controlsCenterY: Math.round(((controlsRect.top + controlsRect.bottom) / 2) * 100) / 100,
+        readingCardBottom: Math.round(cardRect.bottom * 100) / 100,
+        maxActionBtnBottom: Math.round(Math.max(...actionBtns.map((b) => b.getBoundingClientRect().bottom)) * 100) / 100,
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        visibleControls,
+      };
+    })()`);
+    assert.equal(qa021ReadingIpad.design, 'pencil-workbench');
+    assert.equal(qa021ReadingIpad.brandSubDisplay, 'none', 'QA-021: .brand-sub must be hidden at <= 1120px to keep .topbar single-row');
+    assert.ok(
+      qa021ReadingIpad.topbarHeight <= 58,
+      `QA-021: .topbar must stay single-row <= 58px tall at 1024x768 (got ${qa021ReadingIpad.topbarHeight}px)`
+    );
+    assert.ok(
+      qa021ReadingIpad.brandRight <= qa021ReadingIpad.controlsLeft + 1 &&
+        Math.abs(qa021ReadingIpad.brandCenterY - qa021ReadingIpad.controlsCenterY) <= 4,
+      `QA-021: .topbar brand and controls must stay strictly on ONE horizontal row at 1024x768 (brandRight=${qa021ReadingIpad.brandRight}, controlsLeft=${qa021ReadingIpad.controlsLeft}, brandY=${qa021ReadingIpad.brandCenterY}, controlsY=${qa021ReadingIpad.controlsCenterY})`
+    );
+    assert.ok(
+      qa021ReadingIpad.readingCardBottom <= 768,
+      `QA-021: Reading Mode card must fit completely above 768px fold at 1024x768 (bottom=${qa021ReadingIpad.readingCardBottom})`
+    );
+    assert.ok(
+      qa021ReadingIpad.maxActionBtnBottom <= 768,
+      `QA-021: Reading Mode action buttons must fit above 768px fold at 1024x768 (bottom=${qa021ReadingIpad.maxActionBtnBottom})`
+    );
+    assert.equal(qa021ReadingIpad.docOverflow, false, 'QA-021: Reading Mode at 1024x768 must have zero horizontal overflow');
+    for (const ctrl of qa021ReadingIpad.visibleControls) {
+      assert.ok(
+        ctrl.width >= 44 && ctrl.height >= 44,
+        `QA-021/QA-017: Reading Mode control ("${ctrl.label}") must remain >= 44x44px at 1024x768 (got ${ctrl.width}x${ctrl.height})`
+      );
+      assert.equal(ctrl.touchAction, 'manipulation', `QA-021/QA-017: Reading Mode control ("${ctrl.label}") must keep touch-action: manipulation`);
+    }
+
+    // 11b. QA-021: Activate English Hint to populate Learning Bank -> verify WCAG AA (>= 4.5:1)
+    //      computed contrast ratios on .grade-bank-dot (active & inactive tab), .bank-trigger-btn, and .bank-count-pill!
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await browser.waitForSelector('.grade-bank-dot');
+    await sleep(100);
+
+    const qa021ContrastAudit = await browser.evaluate(`(() => {
+      const parseRgb = (str) => {
+        const m = String(str).match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3])];
+      };
+      const relLum = ([r, g, b]) => {
+        const lin = [r, g, b].map((v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      const contrast = (el) => {
+        const cs = getComputedStyle(el);
+        const fg = parseRgb(cs.color);
+        const bg = parseRgb(cs.backgroundColor);
+        const l1 = relLum(fg);
+        const l2 = relLum(bg);
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        return {
+          fg: cs.color,
+          bg: cs.backgroundColor,
+          ratio: Math.round(ratio * 100) / 100,
+        };
+      };
+
+      const dotActiveTab = document.querySelector('[data-testid="grade-tab-1"] .grade-bank-dot');
+      const bankTrigger = document.querySelector('[data-testid="learning-bank-toggle"]');
+      const bankCountPill = document.querySelector('[data-testid="learning-bank-count"]');
+      const activeDotMetrics = contrast(dotActiveTab);
+      const triggerMetrics = contrast(bankTrigger);
+      const pillMetrics = contrast(bankCountPill);
+
+      // Switch to Grade 2 so Grade 1 tab becomes inactive, verifying .grade-bank-dot on inactive white tab too
+      document.querySelector('[data-testid="grade-tab-2"]').click();
+      const dotInactiveTab = document.querySelector('[data-testid="grade-tab-1"] .grade-bank-dot');
+      const inactiveDotMetrics = contrast(dotInactiveTab);
+
+      return {
+        activeDotMetrics,
+        inactiveDotMetrics,
+        triggerMetrics,
+        pillMetrics,
+      };
+    })()`);
+    assert.ok(
+      qa021ContrastAudit.activeDotMetrics.ratio >= 4.5,
+      `QA-021: .grade-bank-dot on active tab must meet WCAG AA >= 4.5:1 (got ${qa021ContrastAudit.activeDotMetrics.ratio}:1, fg=${qa021ContrastAudit.activeDotMetrics.fg}, bg=${qa021ContrastAudit.activeDotMetrics.bg})`
+    );
+    assert.ok(
+      qa021ContrastAudit.inactiveDotMetrics.ratio >= 4.5,
+      `QA-021: .grade-bank-dot on inactive tab must meet WCAG AA >= 4.5:1 (got ${qa021ContrastAudit.inactiveDotMetrics.ratio}:1)`
+    );
+    assert.ok(
+      qa021ContrastAudit.triggerMetrics.ratio >= 4.5,
+      `QA-021: .bank-trigger-btn must meet WCAG AA >= 4.5:1 (got ${qa021ContrastAudit.triggerMetrics.ratio}:1, fg=${qa021ContrastAudit.triggerMetrics.fg}, bg=${qa021ContrastAudit.triggerMetrics.bg})`
+    );
+    assert.ok(
+      qa021ContrastAudit.pillMetrics.ratio >= 4.5,
+      `QA-021: .bank-count-pill must meet WCAG AA >= 4.5:1 (got ${qa021ContrastAudit.pillMetrics.ratio}:1, fg=${qa021ContrastAudit.pillMetrics.fg}, bg=${qa021ContrastAudit.pillMetrics.bg})`
+    );
+
+    // 11c. QA-021: Writing Mode at 1024x768 on g1-01 ([がっこう]まで) and g3-01 (図書館 / 自由 / 研究):
+    //      Verify ま/で stays together on ONE line right next to [がっこう], 自由 & 研究 NEVER split across lines,
+    //      and Check My Kanji still fits above 768px fold!
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="writing-target-slot"]');
+    await sleep(150);
+
+    const qa021G1Typography = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const sentenceEl = document.querySelector('[data-testid="sentence-display"] .sentence-jp');
+      const sentenceCs = getComputedStyle(sentenceEl);
+      const cluster = document.querySelector('.writing-slot-cluster');
+      const slot = cluster?.querySelector('[data-testid="writing-target-slot"]');
+      const particleEl = cluster?.querySelector('.writing-slot-particle');
+      const textNode = particleEl?.firstChild;
+
+      const rMa = document.createRange();
+      rMa.setStart(textNode, 0);
+      rMa.setEnd(textNode, 1);
+      const rectMa = rMa.getBoundingClientRect();
+
+      const rDe = document.createRange();
+      rDe.setStart(textNode, 1);
+      rDe.setEnd(textNode, 2);
+      const rectDe = rDe.getBoundingClientRect();
+
+      const slotRect = slot.getBoundingClientRect();
+      const clusterRect = cluster.getBoundingClientRect();
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
+
+      return {
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+        lineBreak: sentenceCs.lineBreak,
+        overflowWrap: sentenceCs.overflowWrap,
+        clusterPresent: Boolean(cluster),
+        particleText: particleEl?.textContent || '',
+        maTop: Math.round(rectMa.top * 100) / 100,
+        deTop: Math.round(rectDe.top * 100) / 100,
+        maRight: Math.round(rectMa.right * 100) / 100,
+        deLeft: Math.round(rectDe.left * 100) / 100,
+        slotTop: Math.round(slotRect.top * 100) / 100,
+        slotBottom: Math.round(slotRect.bottom * 100) / 100,
+        slotRight: Math.round(slotRect.right * 100) / 100,
+        maLeft: Math.round(rectMa.left * 100) / 100,
+        clusterHeight: Math.round(clusterRect.height * 100) / 100,
+        slotHeight: Math.round(slotRect.height * 100) / 100,
+        checkBtnBottom: Math.round(checkBtn.bottom * 100) / 100,
+      };
+    })()`);
+    assert.equal(qa021G1Typography.itemId, 'g1-01');
+    assert.equal(qa021G1Typography.lineBreak, 'strict', 'QA-021: .sentence-jp must set line-break: strict');
+    assert.equal(qa021G1Typography.overflowWrap, 'break-word', 'QA-021: .sentence-jp must set overflow-wrap: break-word');
+    assert.equal(qa021G1Typography.clusterPresent, true, 'QA-021: g1-01 must group [がっこう] + まで inside .writing-slot-cluster');
+    assert.equal(qa021G1Typography.particleText, 'まで');
+    assert.ok(
+      Math.abs(qa021G1Typography.maTop - qa021G1Typography.deTop) <= 1 &&
+        qa021G1Typography.maRight <= qa021G1Typography.deLeft + 1,
+      `QA-021: g1-01 まで must NEVER split across lines (maTop=${qa021G1Typography.maTop}, deTop=${qa021G1Typography.deTop}, maRight=${qa021G1Typography.maRight}, deLeft=${qa021G1Typography.deLeft})`
+    );
+    assert.ok(
+      qa021G1Typography.slotRight <= qa021G1Typography.maLeft + 8 &&
+        qa021G1Typography.maTop >= qa021G1Typography.slotTop - 4 &&
+        qa021G1Typography.maTop <= qa021G1Typography.slotBottom + 4,
+      `QA-021: g1-01 まで must stay on the same line immediately after [がっこう] slot (slot=${qa021G1Typography.slotTop}..${qa021G1Typography.slotBottom}, slotRight=${qa021G1Typography.slotRight}, maLeft=${qa021G1Typography.maLeft}, maTop=${qa021G1Typography.maTop})`
+    );
+    assert.ok(
+      qa021G1Typography.checkBtnBottom <= 768,
+      `QA-021/QA-005: Writing Mode g1-01 Check My Kanji must stay above 768px fold (bottom=${qa021G1Typography.checkBtnBottom})`
+    );
+
+    // Switch to Grade 3 (g3-01: しずかな[[図書館]]で自由研究の調べものをします。)
+    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-3"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-2"]');
+    await sleep(150);
+
+    const qa021G3Typography = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const tokens = [...document.querySelectorAll('[data-testid="sentence-display"] .kanji-token')];
+      const measureWord = (word) => {
+        const el = tokens.find((t) => t.textContent === word);
+        if (!el || !el.firstChild) return null;
+        const r0 = document.createRange();
+        r0.setStart(el.firstChild, 0);
+        r0.setEnd(el.firstChild, 1);
+        const r1 = document.createRange();
+        r1.setStart(el.firstChild, 1);
+        r1.setEnd(el.firstChild, 2);
+        const rect0 = r0.getBoundingClientRect();
+        const rect1 = r1.getBoundingClientRect();
+        return {
+          whiteSpace: getComputedStyle(el).whiteSpace,
+          clientRectCount: el.getClientRects().length,
+          c0Top: Math.round(rect0.top * 100) / 100,
+          c1Top: Math.round(rect1.top * 100) / 100,
+          c0Right: Math.round(rect0.right * 100) / 100,
+          c1Left: Math.round(rect1.left * 100) / 100,
+        };
+      };
+      const cluster = document.querySelector('.writing-slot-cluster');
+      const particleText = cluster?.querySelector('.writing-slot-particle')?.textContent || '';
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
+      return {
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+        clusterPresent: Boolean(cluster),
+        particleText,
+        jiyuu: measureWord('自由'),
+        kenkyuu: measureWord('研究'),
+        checkBtnBottom: Math.round(checkBtn.bottom * 100) / 100,
+      };
+    })()`);
+    assert.equal(qa021G3Typography.itemId, 'g3-01');
+    assert.equal(qa021G3Typography.clusterPresent, true, 'QA-021: g3-01 must group [としょかん] + で inside .writing-slot-cluster');
+    assert.equal(qa021G3Typography.particleText, 'で');
+    assert.ok(qa021G3Typography.jiyuu, 'QA-021: g3-01 must render 自由 as .kanji-token');
+    assert.equal(qa021G3Typography.jiyuu.whiteSpace, 'nowrap');
+    assert.equal(qa021G3Typography.jiyuu.clientRectCount, 1, 'QA-021: 自由 must stay on a single line rect');
+    assert.ok(
+      Math.abs(qa021G3Typography.jiyuu.c0Top - qa021G3Typography.jiyuu.c1Top) <= 1 &&
+        qa021G3Typography.jiyuu.c0Right <= qa021G3Typography.jiyuu.c1Left + 1,
+      `QA-021: g3-01 自由 must NOT split across lines (自 top=${qa021G3Typography.jiyuu.c0Top}, 由 top=${qa021G3Typography.jiyuu.c1Top})`
+    );
+    assert.ok(qa021G3Typography.kenkyuu, 'QA-021: g3-01 must render 研究 as .kanji-token');
+    assert.equal(qa021G3Typography.kenkyuu.clientRectCount, 1, 'QA-021: 研究 must stay on a single line rect');
+    assert.ok(
+      qa021G3Typography.checkBtnBottom <= 768,
+      `QA-021/QA-005: Writing Mode g3-01 Check My Kanji must stay above 768px fold (bottom=${qa021G3Typography.checkBtnBottom})`
+    );
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

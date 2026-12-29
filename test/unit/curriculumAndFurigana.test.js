@@ -13,7 +13,10 @@ import {
   isKanjiCharacter,
   isValidElementaryGrade,
 } from '../../src/domain/curriculum.js';
-import { tokenizeSentenceForGrade } from '../../src/domain/furiganaTokenizer.js';
+import {
+  extractLeadingWritingParticle,
+  tokenizeSentenceForGrade,
+} from '../../src/domain/furiganaTokenizer.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 import { advanceToNextItem, createInitialAppState } from '../../src/domain/sessionEngine.js';
 
@@ -421,4 +424,49 @@ test('QA-018: All ruby {surface|reading} spans across all 144 sentences contain 
   const g304 = CURRICULUM_ITEMS.find((item) => item.id === 'g3-04');
   assert.ok(g304.writingSentence.includes('{調|しら}べたこと'));
   assert.equal(g304.writingSentence.includes('{調べ|しらべ}'), false);
+});
+
+test('QA-021: extractLeadingWritingParticle groups standalone/non-hiragana-followed particles and never slices mid-word into hiragana', () => {
+  // Standalone short & compound particles
+  for (const p of ['まで', 'から', 'には', 'では', 'にも', 'でも', 'とは', 'を', 'に', 'で', 'が', 'は', 'の', 'へ', 'と']) {
+    assert.deepEqual(
+      extractLeadingWritingParticle(p),
+      { particle: p, rest: '' },
+      `Standalone particle "${p}" must be extracted cleanly`
+    );
+  }
+
+  // Particles immediately followed by non-hiragana (punctuation, katakana, space)
+  assert.deepEqual(extractLeadingWritingParticle('で、'), { particle: 'で', rest: '、' });
+  assert.deepEqual(extractLeadingWritingParticle('を。'), { particle: 'を', rest: '。' });
+  assert.deepEqual(extractLeadingWritingParticle('には、'), { particle: 'には', rest: '、' });
+  assert.deepEqual(extractLeadingWritingParticle('をカードに'), { particle: 'を', rest: 'カードに' });
+  assert.deepEqual(extractLeadingWritingParticle('まで '), { particle: 'まで', rest: ' ' });
+
+  // Multi-hiragana words / auxiliaries must NEVER be sliced mid-word
+  const neverSlice = [
+    'です。',
+    'でした。',
+    'でしょう',
+    'できました',
+    'だち',
+    'たち',
+    'はじめる',
+    'からだ',
+    'のぼり',
+    'までに',
+    'にはじめ',
+  ];
+  for (const word of neverSlice) {
+    assert.deepEqual(
+      extractLeadingWritingParticle(word),
+      { particle: '', rest: word },
+      `"${word}" must never be sliced mid-word`
+    );
+  }
+
+  // Empty / non-string guard
+  assert.deepEqual(extractLeadingWritingParticle(''), { particle: '', rest: '' });
+  assert.deepEqual(extractLeadingWritingParticle(null), { particle: '', rest: '' });
+  assert.deepEqual(extractLeadingWritingParticle(undefined), { particle: '', rest: '' });
 });

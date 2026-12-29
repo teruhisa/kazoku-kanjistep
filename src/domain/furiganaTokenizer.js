@@ -21,6 +21,50 @@ import {
 
 const TOKEN_REGEX = /(\[\[\{[^|}]+\|[^}]+\}\]\]|\{[^|}]+\|[^}]+\})/g;
 
+const SHORT_WRITING_PARTICLES = Object.freeze([
+  'まで',
+  'から',
+  'には',
+  'では',
+  'にも',
+  'でも',
+  'とは',
+  'を',
+  'に',
+  'で',
+  'が',
+  'は',
+  'の',
+  'へ',
+  'と',
+]);
+
+const HIRAGANA_CHAR_RE = /^[\u3040-\u309F\u30FC]/;
+
+/**
+ * Extracts a short trailing Japanese particle immediately following a `target_writing`
+ * slot ONLY when followed by end-of-token or a non-hiragana character (e.g. punctuation,
+ * katakana, whitespace), so it never slices mid-word into longer hiragana words or
+ * auxiliaries (`です`, `でした`, `でしょう`, `できました`, `はじめる`, `からだ`, `のぼり`, `までに`).
+ *
+ * @param {string} text
+ * @returns {{ particle: string, rest: string }}
+ */
+export function extractLeadingWritingParticle(text) {
+  if (typeof text !== 'string' || text.length === 0) {
+    return { particle: '', rest: '' };
+  }
+  for (const particle of SHORT_WRITING_PARTICLES) {
+    if (text.startsWith(particle)) {
+      const rest = text.slice(particle.length);
+      if (rest.length === 0 || !HIRAGANA_CHAR_RE.test(rest)) {
+        return { particle, rest };
+      }
+    }
+  }
+  return { particle: '', rest: text };
+}
+
 function parseAnnotatedPair(raw) {
   const inner = raw.startsWith('[[') ? raw.slice(3, -3) : raw.slice(1, -1);
   const sepIdx = inner.indexOf('|');

@@ -11,6 +11,7 @@ import { KanjiCanvasPad } from './canvasPad.js';
 import { KanjiStrokeAnimator } from './strokeAnimator.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
+import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
 import { containsRomaji, romajiToHiragana } from '../../src/domain/romajiConverter.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
@@ -102,40 +103,62 @@ function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
 }
 
 function renderSentenceTokens(tokens) {
-  return tokens
-    .map((tok) => {
-      if (tok.kind === 'plain') {
-        return escapeHtml(tok.text);
+  const parts = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    if (tok.kind === 'plain') {
+      parts.push(escapeHtml(tok.text));
+      continue;
+    }
+    if (tok.kind === 'kanji_span') {
+      if (tok.showFurigana) {
+        parts.push(
+          `<ruby data-out-of-grade="${tok.isOutOfGrade}" data-kanji-grade="${tok.requiredGrade}">${escapeHtml(tok.surface)}<rt>${escapeHtml(tok.reading)}</rt></ruby>`
+        );
+      } else {
+        parts.push(
+          `<span class="kanji-token" data-out-of-grade="false" data-kanji-grade="${tok.requiredGrade}">${escapeHtml(tok.surface)}</span>`
+        );
       }
-      if (tok.kind === 'kanji_span') {
-        if (tok.showFurigana) {
-          return `<ruby data-out-of-grade="${tok.isOutOfGrade}" data-kanji-grade="${tok.requiredGrade}">${escapeHtml(tok.surface)}<rt>${escapeHtml(tok.reading)}</rt></ruby>`;
-        }
-        return `<span data-out-of-grade="false" data-kanji-grade="${tok.requiredGrade}">${escapeHtml(tok.surface)}</span>`;
+      continue;
+    }
+    if (tok.kind === 'target_reading') {
+      if (tok.showFurigana) {
+        parts.push(
+          `<span class="target-reading-span" data-testid="reading-target"><ruby>${escapeHtml(tok.surface)}<rt>${escapeHtml(tok.reading)}</rt></ruby></span>`
+        );
+      } else {
+        parts.push(
+          `<span class="target-reading-span" data-testid="reading-target">${escapeHtml(tok.surface)}</span>`
+        );
       }
-      if (tok.kind === 'target_reading') {
-        if (tok.showFurigana) {
-          return `<span class="target-reading-span" data-testid="reading-target"><ruby>${escapeHtml(tok.surface)}<rt>${escapeHtml(tok.reading)}</rt></ruby></span>`;
-        }
-        return `<span class="target-reading-span" data-testid="reading-target">${escapeHtml(tok.surface)}</span>`;
+      continue;
+    }
+    if (tok.kind === 'target_writing') {
+      const chars = [...tok.surface];
+      const slots = tok.boxIndices
+        .map((boxIdx, idx) => {
+          const label = tok.revealed ? escapeHtml(chars[idx] || '') : String(boxIdx + 1);
+          return `<span class="slot-mini-box" data-revealed="${tok.revealed}">${label}</span>`;
+        })
+        .join('');
+      const slotHtml = `<span class="target-writing-slot" data-testid="writing-target-slot"><span class="slot-kana">${escapeHtml(tok.reading)}</span><span class="slot-boxes-inline">${slots}</span></span>`;
+      const nextTok = tokens[i + 1];
+      const { particle, rest } =
+        nextTok && nextTok.kind === 'plain'
+          ? extractLeadingWritingParticle(nextTok.text)
+          : { particle: '', rest: '' };
+      if (particle) {
+        parts.push(
+          `<span class="writing-slot-cluster">${slotHtml}<span class="writing-slot-particle">${escapeHtml(particle)}</span></span>${escapeHtml(rest)}`
+        );
+        i += 1;
+      } else {
+        parts.push(slotHtml);
       }
-      if (tok.kind === 'target_writing') {
-        const chars = [...tok.surface];
-        const slots = tok.boxIndices
-          .map((boxIdx, i) => {
-            const label = tok.revealed ? escapeHtml(chars[i] || '') : String(boxIdx + 1);
-            return `<span class="slot-mini-box" data-revealed="${tok.revealed}">${label}</span>`;
-          })
-          .join('');
-        return `
-          <span class="target-writing-slot" data-testid="writing-target-slot">
-            <span class="slot-kana">${escapeHtml(tok.reading)}</span>
-            <span class="slot-boxes-inline">${slots}</span>
-          </span>`;
-      }
-      return '';
-    })
-    .join('');
+    }
+  }
+  return parts.join('');
 }
 
 function getEffectiveDesignSlug(payload) {

@@ -18,7 +18,7 @@
   --grid-border: #2C6665;
   --success: #2A7D50;
   --success-soft: #E8F6EE;
-  --warn: #B86B11;
+  --warn: #92400E;
   --warn-soft: #FEF4E4;
   --border: #DFD5C3;
   --shadow: 0 6px 24px rgba(30, 36, 48, 0.07);
@@ -256,8 +256,9 @@ body.embed-mode .app-shell {
 }
 
 .grade-tab .grade-bank-dot {
-  background: #F59E0B;
-  color: #fff;
+  background: #FEF08A;
+  color: #78350F;
+  border: 1px solid #D97706;
   font-size: 10px;
   font-weight: 800;
   padding: 1px 5px;
@@ -491,11 +492,28 @@ body[data-design="bento-garden"] .card {
   line-height: 2.15;
   letter-spacing: 0.03em;
   color: var(--ink);
-  word-break: break-word;
+  line-break: strict;
+  word-break: auto-phrase;
+  overflow-wrap: break-word;
+}
+
+body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
+  font-size: clamp(19px, 2.2vw, 25px);
+  line-height: 2.05;
 }
 
 .sentence-jp ruby {
   ruby-position: over;
+  white-space: nowrap;
+}
+
+.sentence-jp .kanji-token {
+  white-space: nowrap;
+}
+
+.writing-slot-cluster {
+  display: inline-block;
+  white-space: nowrap;
 }
 
 .sentence-jp rt {
@@ -507,6 +525,7 @@ body[data-design="bento-garden"] .card {
 
 .target-reading-span {
   display: inline-block;
+  white-space: nowrap;
   padding: 0 8px;
   margin: 0 2px;
   border-radius: 10px;
@@ -1367,9 +1386,24 @@ body[data-design="bento-garden"] .card {
     padding: 8px 14px 28px;
   }
   .topbar {
-    padding: 6px 12px;
+    padding: 4px 12px;
     gap: 8px;
     margin-bottom: 8px;
+  }
+  .brand-group {
+    gap: 10px;
+  }
+  .brand-mark {
+    width: 36px;
+    height: 36px;
+    font-size: 18px;
+    border-radius: 10px;
+  }
+  .brand-title {
+    font-size: 15px;
+  }
+  .brand-sub {
+    display: none;
   }
   .design-switcher {
     padding: 2px;
@@ -1396,8 +1430,28 @@ body[data-design="bento-garden"] .card {
   .bank-trigger-btn {
     padding: 8px 12px;
   }
+  .garden-ribbon {
+    padding: 8px 14px;
+    margin-bottom: 8px;
+  }
   .session-strip {
     margin-bottom: 8px;
+  }
+  .card {
+    padding: 14px 16px;
+  }
+  .card-eyebrow {
+    margin-bottom: 10px;
+  }
+  .sentence-box {
+    padding: 14px 16px;
+    margin-bottom: 10px;
+  }
+  .morpheme-row {
+    margin-bottom: 10px;
+  }
+  .reading-input-block {
+    margin-bottom: 10px;
   }
   .card.canvas-pane {
     padding: 12px 14px;
