@@ -309,6 +309,109 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa005G1Ipad.docOverflow, false, 'QA-005: G1 must have no horizontal document overflow at 1024x768');
     assert.equal(qa005G1Ipad.paneOverflow, false, 'QA-005: G1 must have no horizontal canvas-pane overflow at 1024x768');
 
+    // 3a-ii. QA-009: Left-Hand Layout swaps grid-template-columns tracks on iPad Landscape (1024x768)
+    //        AND resets single-column order (prompt ABOVE canvas) on iPad Portrait (768x1024)!
+    await browser.evaluate(`document.querySelector('[data-testid="swap-hand-btn"]').click()`);
+    await sleep(150);
+
+    const qa009LeftLandscape = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const promptPane = document.querySelector('[data-testid="writing-prompt-pane"]').getBoundingClientRect();
+      const canvasPane = document.querySelector('[data-testid="writing-canvas-pane"]').getBoundingClientRect();
+      const b0 = document.querySelector('[data-testid="writing-box-0"]').getBoundingClientRect();
+      const b1 = document.querySelector('[data-testid="writing-box-1"]').getBoundingClientRect();
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
+      const paneEl = document.querySelector('[data-testid="writing-canvas-pane"]');
+      return {
+        hand: document.body.dataset.hand,
+        promptPane: { left: promptPane.left, width: promptPane.width, top: promptPane.top },
+        canvasPane: { left: canvasPane.left, width: canvasPane.width, top: canvasPane.top },
+        b0: { top: b0.top, right: b0.right, left: b0.left, width: b0.width },
+        b1: { top: b1.top, right: b1.right, left: b1.left, width: b1.width },
+        checkBtnBottom: checkBtn.bottom,
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        paneOverflow: paneEl.scrollWidth > paneEl.clientWidth,
+      };
+    })()`);
+    assert.equal(qa009LeftLandscape.hand, 'left', 'QA-009: swap-hand-btn must activate Left-Hand Layout');
+    assert.ok(
+      qa009LeftLandscape.canvasPane.left < qa009LeftLandscape.promptPane.left,
+      `QA-009: Left-Hand Layout must place canvas-pane left of prompt-pane (canvas.left=${qa009LeftLandscape.canvasPane.left}, prompt.left=${qa009LeftLandscape.promptPane.left})`
+    );
+    assert.ok(
+      qa009LeftLandscape.canvasPane.width > qa009LeftLandscape.promptPane.width,
+      `QA-009: Left-Hand Layout must give wider 1.25fr track to canvas-pane, not squeeze it (canvas.width=${qa009LeftLandscape.canvasPane.width}, prompt.width=${qa009LeftLandscape.promptPane.width})`
+    );
+    assert.ok(
+      Math.abs(qa009LeftLandscape.b0.top - qa009LeftLandscape.b1.top) <= 1 &&
+        qa009LeftLandscape.b0.right < qa009LeftLandscape.b1.left,
+      `QA-009: 2-char writing boxes must stay strictly side-by-side in Left-Hand Layout at 1024x768 (top0=${qa009LeftLandscape.b0.top}, top1=${qa009LeftLandscape.b1.top})`
+    );
+    assert.ok(
+      qa009LeftLandscape.checkBtnBottom <= 768,
+      `QA-009: Check My Kanji must stay above 768px fold in Left-Hand Layout on iPad Landscape (bottom=${qa009LeftLandscape.checkBtnBottom})`
+    );
+    assert.equal(qa009LeftLandscape.docOverflow, false, 'QA-009: Left-Hand Layout must have no document overflow at 1024x768');
+    assert.equal(qa009LeftLandscape.paneOverflow, false, 'QA-009: Left-Hand Layout must have no canvas-pane overflow at 1024x768');
+
+    // Resize to iPad Portrait (768x1024, @media (max-width: 820px)) while still in Left-Hand Layout
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 768,
+      height: 1024,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(150);
+
+    const qa009LeftPortrait = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      const promptPane = document.querySelector('[data-testid="writing-prompt-pane"]').getBoundingClientRect();
+      const canvasPane = document.querySelector('[data-testid="writing-canvas-pane"]').getBoundingClientRect();
+      return {
+        hand: document.body.dataset.hand,
+        promptPane: { top: promptPane.top, bottom: promptPane.bottom, left: promptPane.left, width: promptPane.width },
+        canvasPane: { top: canvasPane.top, bottom: canvasPane.bottom, left: canvasPane.left, width: canvasPane.width },
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    assert.equal(qa009LeftPortrait.hand, 'left', 'QA-009: Must remain in Left-Hand Layout while checking iPad Portrait');
+    assert.ok(
+      qa009LeftPortrait.promptPane.top < qa009LeftPortrait.canvasPane.top &&
+        qa009LeftPortrait.promptPane.bottom <= qa009LeftPortrait.canvasPane.top + 1,
+      `QA-009: On iPad Portrait (768x1024), prompt-pane must render ABOVE canvas-pane even in Left-Hand Layout (prompt.top=${qa009LeftPortrait.promptPane.top}, prompt.bottom=${qa009LeftPortrait.promptPane.bottom}, canvas.top=${qa009LeftPortrait.canvasPane.top})`
+    );
+    assert.ok(
+      Math.abs(qa009LeftPortrait.promptPane.left - qa009LeftPortrait.canvasPane.left) <= 1 &&
+        Math.abs(qa009LeftPortrait.promptPane.width - qa009LeftPortrait.canvasPane.width) <= 2,
+      `QA-009: On iPad Portrait (768x1024), panes must stack in a single full-width column (prompt.width=${qa009LeftPortrait.promptPane.width}, canvas.width=${qa009LeftPortrait.canvasPane.width})`
+    );
+    assert.equal(qa009LeftPortrait.docOverflow, false, 'QA-009: iPad Portrait Left-Hand Layout must have no horizontal overflow');
+
+    // Restore Right-Hand Layout & iPad Landscape (1024x768) cleanly
+    await browser.evaluate(`document.querySelector('[data-testid="swap-hand-btn"]').click()`);
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(150);
+
+    const qa009RestoredRight = await browser.evaluate(`(() => {
+      const promptPane = document.querySelector('[data-testid="writing-prompt-pane"]').getBoundingClientRect();
+      const canvasPane = document.querySelector('[data-testid="writing-canvas-pane"]').getBoundingClientRect();
+      return {
+        hand: document.body.dataset.hand,
+        promptLeft: promptPane.left,
+        canvasLeft: canvasPane.left,
+        promptWidth: promptPane.width,
+        canvasWidth: canvasPane.width,
+      };
+    })()`);
+    assert.equal(qa009RestoredRight.hand, 'right', 'QA-009: Right-Hand Layout must be cleanly restored');
+    assert.ok(qa009RestoredRight.promptLeft < qa009RestoredRight.canvasLeft, 'QA-009: Restored Right-Hand Layout places prompt left of canvas');
+    assert.ok(qa009RestoredRight.canvasWidth > qa009RestoredRight.promptWidth, 'QA-009: Restored Right-Hand Layout keeps wider track on canvas');
+
     // Switch to Grade 3 (図書館 — 3 boxes) at 1024x768
     await browser.evaluate(`document.querySelector('[data-testid="grade-tab-3"]').click()`);
     await browser.waitForSelector('[data-testid="kanji-canvas-2"]');

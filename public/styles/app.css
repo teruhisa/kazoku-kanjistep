@@ -394,6 +394,10 @@ body[data-design="pencil-workbench"] .practice-stage.writing-layout .prompt-pane
   top: 12px;
 }
 
+body[data-design="pencil-workbench"][data-hand="left"] .practice-stage.writing-layout {
+  grid-template-columns: minmax(360px, 1.25fr) minmax(300px, 0.92fr);
+}
+
 body[data-design="pencil-workbench"][data-hand="left"] .practice-stage.writing-layout .prompt-pane {
   order: 2;
 }
@@ -1313,6 +1317,15 @@ body[data-design="bento-garden"] .card {
   }
   body[data-design="pencil-workbench"] .practice-stage.writing-layout .prompt-pane {
     position: static;
+  }
+  body[data-design="pencil-workbench"][data-hand="left"] .practice-stage.writing-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body[data-design="pencil-workbench"][data-hand="left"] .practice-stage.writing-layout .prompt-pane {
+    order: 1;
+  }
+  body[data-design="pencil-workbench"][data-hand="left"] .practice-stage.writing-layout .canvas-pane {
+    order: 2;
   }
   .reading-choices {
     grid-template-columns: 1fr;
