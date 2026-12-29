@@ -46,6 +46,7 @@ const rootEl = document.getElementById('app');
 let stateStore = null;
 let currentPayload = null;
 let bankDrawerOpen = false;
+let inlineErrorMessage = null;
 let teacherOverlayHidden = false;
 let activePads = []; // KanjiCanvasPad[]
 let activeAnimators = []; // KanjiStrokeAnimator[]
@@ -96,10 +97,62 @@ async function initStateStore() {
 }
 
 function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
-  if (!stateStore) return;
-  const nextState = applyCommand(stateStore.getState(), command, payload);
-  const storedState = stateStore.setState(nextState);
-  render(buildSduiPayload(storedState), { focusTarget });
+  if (!stateStore) return false;
+  try {
+    const nextState = applyCommand(stateStore.getState(), command, payload);
+    const storedState = stateStore.setState(nextState);
+    inlineErrorMessage = null;
+    render(buildSduiPayload(storedState), { focusTarget });
+    return true;
+  } catch (err) {
+    inlineErrorMessage =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Unable to complete that action. Please try again.';
+    if (currentPayload) {
+      snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
+      render(currentPayload);
+    } else {
+      rootEl.innerHTML = renderInlineErrorBanner();
+      const dismissBtn = rootEl.querySelector('[data-action="dismiss-inline-error"]');
+      if (dismissBtn) {
+        dismissBtn.addEventListener('click', () => {
+          inlineErrorMessage = null;
+          rootEl.innerHTML = '';
+        });
+      }
+    }
+    return false;
+  }
+}
+
+function renderInlineErrorBanner() {
+  if (!inlineErrorMessage) return '';
+  return `
+    <div class="inline-error-banner" data-testid="inline-error-banner" role="alert">
+      <div class="inline-error-body">
+        <span class="inline-error-icon" aria-hidden="true">⚠️</span>
+        <span class="inline-error-text" data-testid="inline-error-text">${escapeHtml(inlineErrorMessage)}</span>
+      </div>
+      <button type="button"
+        class="mini-btn inline-error-close-btn"
+        data-action="dismiss-inline-error"
+        data-testid="dismiss-inline-error-btn"
+        aria-label="Close error message">
+        ✕ Close
+      </button>
+    </div>`;
+}
+
+function closeLearningBankDrawer() {
+  if (!bankDrawerOpen) return;
+  snapshotCurrentPadStrokes();
+  snapshotReadingDraft();
+  bankDrawerOpen = false;
+  if (currentPayload) {
+    render(currentPayload);
+  }
 }
 
 function renderSentenceTokens(tokens) {
@@ -427,7 +480,8 @@ function renderCurriculumBar(payload) {
         <button type="button"
           class="bank-trigger-btn ${totalBank === 0 ? 'empty' : ''}"
           data-action="toggle-bank"
-          data-testid="learning-bank-toggle">
+          data-testid="learning-bank-toggle"
+          aria-expanded="${bankDrawerOpen ? 'true' : 'false'}">
           <span>${bankLabel}</span>
           <span class="bank-count-pill" data-testid="learning-bank-count">${totalBank}</span>
         </button>
@@ -893,37 +947,43 @@ function renderLearningBankDrawer(payload) {
         </div>`;
 
   return `
-    <section class="bank-drawer" data-testid="learning-bank-drawer">
-      <div class="bank-drawer-header">
-        <div>
-          <h2 class="bank-drawer-title">🔁 Reinforcement Learning Bank (苦手ノート)</h2>
-          <span style="font-size:12.5px;color:var(--ink-muted);">
-            Active: <strong>${bank.allGrades.activeCount}</strong> (Reading: ${bank.allGrades.readingCount}, Writing: ${bank.allGrades.writingCount}) · Graduated: <strong>${bank.allGrades.graduatedCount}</strong>
-          </span>
-          <p class="bank-graduation-note" data-testid="bank-graduation-explainer" style="font-size:12px;color:var(--ink-muted);margin:4px 0 0;">
-            Get 2 clean recalls in a row without Hints or Give Up to graduate an item.
-          </p>
+    <div class="bank-drawer-backdrop" data-testid="learning-bank-backdrop">
+      <section class="bank-drawer"
+        data-testid="learning-bank-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Reinforcement Learning Bank">
+        <div class="bank-drawer-header">
+          <div>
+            <h2 class="bank-drawer-title">🔁 Reinforcement Learning Bank (苦手ノート)</h2>
+            <span style="font-size:12.5px;color:var(--ink-muted);">
+              Active: <strong>${bank.allGrades.activeCount}</strong> (Reading: ${bank.allGrades.readingCount}, Writing: ${bank.allGrades.writingCount}) · Graduated: <strong>${bank.allGrades.graduatedCount}</strong>
+            </span>
+            <p class="bank-graduation-note" data-testid="bank-graduation-explainer" style="font-size:12px;color:var(--ink-muted);margin:4px 0 0;">
+              Get 2 clean recalls in a row without Hints or Give Up to graduate an item.
+            </p>
+          </div>
+          <div class="action-group bank-drawer-actions">
+            ${
+              bank.allGrades.readingCount > 0
+                ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
+                     📖 Practice Reading Bank (${bank.allGrades.readingCount})
+                   </button>`
+                : ''
+            }
+            ${
+              bank.allGrades.writingCount > 0
+                ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="practice-writing-bank-btn">
+                     ✏️ Practice Writing Bank (${bank.allGrades.writingCount})
+                   </button>`
+                : ''
+            }
+            <button type="button" class="btn" data-action="toggle-bank" data-testid="close-learning-bank-btn">Close</button>
+          </div>
         </div>
-        <div class="action-group">
-          ${
-            bank.allGrades.readingCount > 0
-              ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
-                   📖 Practice Reading Bank (${bank.allGrades.readingCount})
-                 </button>`
-              : ''
-          }
-          ${
-            bank.allGrades.writingCount > 0
-              ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="practice-writing-bank-btn">
-                   ✏️ Practice Writing Bank (${bank.allGrades.writingCount})
-                 </button>`
-              : ''
-          }
-          <button type="button" class="btn" data-action="toggle-bank">Close</button>
-        </div>
-      </div>
-      ${itemsHtml}
-    </section>`;
+        ${itemsHtml}
+      </section>
+    </div>`;
 }
 
 function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
@@ -1028,15 +1088,37 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="toggle-bank"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      snapshotCurrentPadStrokes();
-      snapshotReadingDraft();
-      bankDrawerOpen = !bankDrawerOpen;
-      render(currentPayload);
       if (bankDrawerOpen) {
-        rootEl.querySelector('[data-testid="learning-bank-drawer"]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        closeLearningBankDrawer();
+      } else {
+        snapshotCurrentPadStrokes();
+        snapshotReadingDraft();
+        bankDrawerOpen = true;
+        render(currentPayload);
       }
     });
   });
+
+  const bankBackdrop = rootEl.querySelector('[data-testid="learning-bank-backdrop"]');
+  if (bankBackdrop) {
+    bankBackdrop.addEventListener('click', (e) => {
+      if (e.target === bankBackdrop) {
+        closeLearningBankDrawer();
+      }
+    });
+  }
+
+  const dismissErrorBtn = rootEl.querySelector('[data-action="dismiss-inline-error"]');
+  if (dismissErrorBtn) {
+    dismissErrorBtn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
+      inlineErrorMessage = null;
+      if (currentPayload) {
+        render(currentPayload);
+      }
+    });
+  }
 
   rootEl.querySelectorAll('[data-action="start-reinforcement"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1229,7 +1311,17 @@ function applyPostRenderFocus(payload, focusTarget) {
 }
 
 function handleGlobalKeydown(e) {
-  if (e.key !== 'Enter' || e.repeat || e.isComposing || e.keyCode === 229) return;
+  if (e.repeat || e.isComposing || e.keyCode === 229) return;
+
+  if (e.key === 'Escape') {
+    if (bankDrawerOpen) {
+      e.preventDefault();
+      closeLearningBankDrawer();
+    }
+    return;
+  }
+
+  if (e.key !== 'Enter') return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (bankDrawerOpen) return;
 
@@ -1302,6 +1394,7 @@ function render(payload, { focusTarget = null } = {}) {
         : renderReadingStage(payload);
 
   rootEl.innerHTML = `
+    ${renderInlineErrorBanner()}
     ${renderTopbar(payload, designSlug)}
     ${renderCurriculumBar(payload)}
     ${renderLearningBankDrawer(payload)}
@@ -1328,6 +1421,7 @@ window.__KANJI_APP__ = {
   getPads: () => activePads,
   getAnimators: () => activeAnimators,
   isIsolated: () => ISOLATED_MODE,
+  dispatchCommand: (command, payload) => dispatchCommand(command, payload),
 };
 
 initStateStore()

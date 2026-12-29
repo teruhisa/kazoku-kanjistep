@@ -2104,6 +2104,205 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       `QA-021/QA-005: Writing Mode g3-01 Check My Kanji must stay above 768px fold (bottom=${qa021G3Typography.checkBtnBottom})`
     );
 
+    // 12. QA-022: Learning Bank Slide-Over Overlay (zero layout shift, Escape + backdrop close,
+    //     stroke preservation, >= 44x44px buttons, Practice Writing Bank launch) & Inline Error Banner
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(120);
+
+    // Seed a Writing Learning Bank entry (hint on g3-01) and draw an active stroke in Box 0
+    const qa022PreOpen = await browser.evaluate(`(() => {
+      window.scrollTo(0, 0);
+      document.querySelector('[data-testid="hint-btn"]').click();
+      const c0 = document.querySelector('[data-testid="kanji-canvas-0"]');
+      const rect = c0.getBoundingClientRect();
+      const mk = (type, pt) => new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.7, button: 0,
+        clientX: rect.left + (pt.x / 100) * rect.width,
+        clientY: rect.top + (pt.y / 100) * rect.height,
+      });
+      c0.dispatchEvent(mk('pointerdown', { x: 20, y: 20 }));
+      c0.dispatchEvent(mk('pointermove', { x: 80, y: 20 }));
+      c0.dispatchEvent(mk('pointerup', { x: 80, y: 20 }));
+      return {
+        stageTopBefore: document.querySelector('.practice-stage').getBoundingClientRect().top,
+        pad0StrokesBefore: window.__KANJI_APP__.getPads()[0].getStrokeCount(),
+      };
+    })()`);
+    assert.equal(qa022PreOpen.pad0StrokesBefore, 1);
+
+    // Open Learning Bank -> verify fixed slide-over overlay + backdrop + ARIA + ZERO shift on .practice-stage + >=44px targets
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-backdrop"]');
+    await sleep(120);
+
+    const qa022OpenAudit = await browser.evaluate(`(() => {
+      const backdrop = document.querySelector('[data-testid="learning-bank-backdrop"]');
+      const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
+      const stageTopAfter = document.querySelector('.practice-stage').getBoundingClientRect().top;
+      const backdropRect = backdrop.getBoundingClientRect();
+      const drawerRect = drawer.getBoundingClientRect();
+      const drawerBtns = [...drawer.querySelectorAll('button')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          testId: el.dataset?.testid || '',
+          label: el.textContent.trim(),
+          width: Math.round(r.width * 100) / 100,
+          height: Math.round(r.height * 100) / 100,
+          touchAction: getComputedStyle(el).touchAction,
+        };
+      });
+      return {
+        backdropPosition: getComputedStyle(backdrop).position,
+        backdropWidth: Math.round(backdropRect.width),
+        backdropHeight: Math.round(backdropRect.height),
+        drawerPosition: getComputedStyle(drawer).position,
+        drawerRole: drawer.getAttribute('role'),
+        drawerAriaModal: drawer.getAttribute('aria-modal'),
+        drawerAriaLabel: drawer.getAttribute('aria-label'),
+        drawerRight: Math.round(drawerRect.right),
+        stageTopAfter,
+        drawerBtns,
+      };
+    })()`);
+    assert.equal(qa022OpenAudit.backdropPosition, 'fixed', 'QA-022: learning-bank-backdrop must be position: fixed');
+    assert.ok(qa022OpenAudit.backdropWidth >= 1280 && qa022OpenAudit.backdropHeight >= 920);
+    assert.equal(qa022OpenAudit.drawerPosition, 'fixed', 'QA-022: learning-bank-drawer must be position: fixed');
+    assert.equal(qa022OpenAudit.drawerRole, 'dialog');
+    assert.equal(qa022OpenAudit.drawerAriaModal, 'true');
+    assert.equal(qa022OpenAudit.drawerAriaLabel, 'Reinforcement Learning Bank');
+    assert.ok(
+      Math.abs(qa022OpenAudit.stageTopAfter - qa022PreOpen.stageTopBefore) < 1,
+      `QA-022: Opening Learning Bank must NOT shift .practice-stage.top by even 1px (before=${qa022PreOpen.stageTopBefore}, after=${qa022OpenAudit.stageTopAfter})`
+    );
+    assert.ok(qa022OpenAudit.drawerBtns.length >= 3, 'QA-022: Expected Reading Bank, Writing Bank, and Close buttons in drawer');
+    for (const btn of qa022OpenAudit.drawerBtns) {
+      assert.ok(
+        btn.width >= 44 && btn.height >= 44,
+        `QA-022/QA-017: Drawer button "${btn.label}" must be >= 44x44px (got ${btn.width}x${btn.height})`
+      );
+      assert.equal(btn.touchAction, 'manipulation');
+    }
+
+    // Press Escape -> closes Learning Bank cleanly AND preserves active writing strokes!
+    await browser.send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+      nativeVirtualKeyCode: 27,
+    });
+    await browser.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+      nativeVirtualKeyCode: 27,
+    });
+    await sleep(120);
+
+    const qa022AfterEscape = await browser.evaluate(`(() => ({
+      hasBackdrop: Boolean(document.querySelector('[data-testid="learning-bank-backdrop"]')),
+      hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+      pad0Strokes: window.__KANJI_APP__.getPads()[0]?.getStrokeCount(),
+      stageTop: document.querySelector('.practice-stage').getBoundingClientRect().top,
+    }))()`);
+    assert.equal(qa022AfterEscape.hasBackdrop, false, 'QA-022: Pressing Escape must close learning-bank-backdrop');
+    assert.equal(qa022AfterEscape.hasDrawer, false, 'QA-022: Pressing Escape must close learning-bank-drawer');
+    assert.equal(qa022AfterEscape.pad0Strokes, 1, 'QA-022: Pressing Escape to close drawer must preserve active writing strokes');
+    assert.ok(Math.abs(qa022AfterEscape.stageTop - qa022PreOpen.stageTopBefore) < 1);
+
+    // Re-open and click backdrop -> closes Learning Bank cleanly AND preserves active writing strokes!
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-backdrop"]');
+    await sleep(80);
+    // Click inside drawer first (must NOT close)
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-drawer"] h2').click()`);
+    await sleep(60);
+    const stillOpenAfterInsideClick = await browser.evaluate(
+      `Boolean(document.querySelector('[data-testid="learning-bank-drawer"]'))`
+    );
+    assert.equal(stillOpenAfterInsideClick, true, 'QA-022: Clicking inside the drawer sheet must NOT close it');
+
+    // Click backdrop via real mouse click on left dimmed area (x=100, y=300)
+    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 100, y: 300, button: 'left', clickCount: 1 });
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 100, y: 300, button: 'left', clickCount: 1 });
+    await sleep(120);
+
+    const qa022AfterBackdropClick = await browser.evaluate(`(() => ({
+      hasBackdrop: Boolean(document.querySelector('[data-testid="learning-bank-backdrop"]')),
+      hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+      pad0Strokes: window.__KANJI_APP__.getPads()[0]?.getStrokeCount(),
+    }))()`);
+    assert.equal(qa022AfterBackdropClick.hasBackdrop, false, 'QA-022: Clicking backdrop must close Learning Bank');
+    assert.equal(qa022AfterBackdropClick.hasDrawer, false);
+    assert.equal(qa022AfterBackdropClick.pad0Strokes, 1, 'QA-022: Clicking backdrop must preserve active writing strokes');
+
+    // Re-open and click Practice Writing Bank -> launches Writing Reinforcement smoothly!
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="practice-writing-bank-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="practice-writing-bank-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="session-source-badge"]');
+    await sleep(120);
+
+    const qa022ReinfLaunch = await browser.evaluate(`(() => ({
+      hasDrawer: Boolean(document.querySelector('[data-testid="learning-bank-drawer"]')),
+      source: window.__KANJI_APP__.getState().sessionProgress.source,
+      mode: window.__KANJI_APP__.getState().preferences.mode,
+      badge: document.querySelector('[data-testid="session-source-badge"]')?.textContent?.trim() || '',
+    }))()`);
+    assert.equal(qa022ReinfLaunch.hasDrawer, false);
+    assert.equal(qa022ReinfLaunch.source, 'reinforcement');
+    assert.equal(qa022ReinfLaunch.mode, 'writing');
+    assert.match(qa022ReinfLaunch.badge, /Reinforcement Bank/i);
+
+    // 12b. QA-022: Failed command dispatch surfaces dismissible inline error banner at top of #app
+    //      (no uncaught errors, clears on Close click AND clears automatically on next successful command)
+    const qa022ErrorBannerAudit = await browser.evaluate(`(() => {
+      const ok = window.__KANJI_APP__.dispatchCommand('select_grade', { grade: 7 });
+      const banner = document.querySelector('[data-testid="inline-error-banner"]');
+      const closeBtn = document.querySelector('[data-testid="dismiss-inline-error-btn"]');
+      const closeRect = closeBtn ? closeBtn.getBoundingClientRect() : null;
+      const appFirstChildIsBanner = document.getElementById('app')?.firstElementChild === banner;
+      return {
+        returnedOk: ok,
+        bannerPresent: Boolean(banner),
+        bannerRole: banner?.getAttribute('role'),
+        bannerText: document.querySelector('[data-testid="inline-error-text"]')?.textContent?.trim() || '',
+        appFirstChildIsBanner,
+        closeWidth: closeRect ? Math.round(closeRect.width * 100) / 100 : 0,
+        closeHeight: closeRect ? Math.round(closeRect.height * 100) / 100 : 0,
+      };
+    })()`);
+    assert.equal(qa022ErrorBannerAudit.returnedOk, false);
+    assert.equal(qa022ErrorBannerAudit.bannerPresent, true, 'QA-022: Failed command dispatch must render inline-error-banner');
+    assert.equal(qa022ErrorBannerAudit.bannerRole, 'alert');
+    assert.match(qa022ErrorBannerAudit.bannerText, /Grade must be an integer between 1 and 6/i);
+    assert.equal(qa022ErrorBannerAudit.appFirstChildIsBanner, true, 'QA-022: inline-error-banner must render at top of #app');
+    assert.ok(qa022ErrorBannerAudit.closeWidth >= 44 && qa022ErrorBannerAudit.closeHeight >= 44);
+
+    // Dismiss via Close button
+    await browser.evaluate(`document.querySelector('[data-testid="dismiss-inline-error-btn"]').click()`);
+    await sleep(60);
+    const bannerAfterClose = await browser.evaluate(
+      `Boolean(document.querySelector('[data-testid="inline-error-banner"]'))`
+    );
+    assert.equal(bannerAfterClose, false, 'QA-022: Clicking Close must dismiss inline-error-banner');
+
+    // Trigger another failed command, then run a successful command -> clears automatically!
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('unknown_qa022_command')`);
+    await browser.waitForSelector('[data-testid="inline-error-banner"]');
+    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-1"]').click()`);
+    await sleep(100);
+    const bannerAfterSuccess = await browser.evaluate(
+      `Boolean(document.querySelector('[data-testid="inline-error-banner"]'))`
+    );
+    assert.equal(bannerAfterSuccess, false, 'QA-022: Next successful command must clear inline-error-banner automatically');
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

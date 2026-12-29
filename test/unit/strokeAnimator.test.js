@@ -264,3 +264,82 @@ test('QA-002: KanjiStrokeAnimator controls have aria-labels, prev clamps at 0, a
     animator.destroy();
   });
 });
+
+test('QA-022: Clicking 0.5x Slow speed button mid-playback immediately changes next tick delay from 620ms to 1050ms (and back)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  const FOUR_STROKE_DATA = {
+    char: '火',
+    strokes: [
+      { index: 1, d: 'M25 32 L32 48', startX: 25, startY: 32 },
+      { index: 2, d: 'M82 28 L68 46', startX: 82, startY: 28 },
+      { index: 3, d: 'M53 16 L32 88', startX: 53, startY: 16 },
+      { index: 4, d: 'M53 50 L82 88', startX: 53, startY: 50 },
+    ],
+  };
+
+  withMockDocument(() => {
+    const container = createMockElement('div');
+    let manualHits = 0;
+    let completed = 0;
+    const animator = new KanjiStrokeAnimator(container, FOUR_STROKE_DATA, {
+      autoPlay: false,
+      onManualInteract: () => {
+        manualHits += 1;
+      },
+    });
+
+    const speedBtn = animator.cardEl.querySelector('[data-action="speed"]');
+    assert.equal(animator.slowMode, false);
+
+    animator.play({
+      onComplete: () => {
+        completed += 1;
+      },
+    });
+
+    // Stroke 1 starts at 80ms with 1x Speed (schedules stroke 2 at +620ms)
+    t.mock.timers.tick(80);
+    assert.equal(animator.currentStep, 1);
+
+    // Click speed button mid-playback to enable 0.5x Slow without stopping playback
+    speedBtn.click();
+    assert.equal(animator.slowMode, true);
+    assert.equal(speedBtn.textContent, '0.5× Slow');
+    assert.equal(animator.playing, true);
+    assert.equal(manualHits, 0, 'Speed toggle must not cancel sequential playback via onManualInteract');
+
+    // Already-scheduled stroke 1->2 completes at 620ms, then schedules stroke 2->3 at 1050ms!
+    t.mock.timers.tick(620);
+    assert.equal(animator.currentStep, 2);
+
+    // Verify NEXT tick delay changed from 620ms to 1050ms immediately
+    t.mock.timers.tick(620);
+    assert.equal(animator.currentStep, 2, 'QA-022: At +620ms after toggling slowMode, stroke 3 must NOT have fired yet');
+    t.mock.timers.tick(429);
+    assert.equal(animator.currentStep, 2, 'QA-022: At +1049ms, stroke 3 must still wait until exact 1050ms boundary');
+
+    // Toggle back to 1x Speed before stroke 3 triggers so stroke 3->4 switches back to 620ms
+    speedBtn.click();
+    assert.equal(animator.slowMode, false);
+    assert.equal(speedBtn.textContent, '1× Speed');
+
+    t.mock.timers.tick(1);
+    assert.equal(animator.currentStep, 3, 'QA-022: Stroke 3 must fire at exact 1050ms');
+
+    // Stroke 3->4 must now use 620ms immediately
+    t.mock.timers.tick(619);
+    assert.equal(animator.currentStep, 3);
+    t.mock.timers.tick(1);
+    assert.equal(animator.currentStep, 4, 'QA-022: Stroke 4 must fire at exact 620ms after toggling back to 1x Speed');
+
+    // Final stroke completes after 480ms in 1x Speed
+    t.mock.timers.tick(479);
+    assert.equal(completed, 0);
+    t.mock.timers.tick(1);
+    assert.equal(completed, 1);
+    assert.equal(animator.playing, false);
+
+    animator.destroy();
+  });
+});
