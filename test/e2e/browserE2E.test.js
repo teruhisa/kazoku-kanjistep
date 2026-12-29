@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createAppServer } from '../../src/server/createAppServer.js';
+import { applyCommand } from '../../src/domain/commandDispatcher.js';
+import { createInitialAppState } from '../../src/domain/sessionEngine.js';
 
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const SCREENSHOT_DIR = process.env.CAPTURE_SCREENSHOTS_DIR || null;
@@ -4033,6 +4035,310 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     })()`);
     assert.equal(qa041StudioConfirm.role, 'status', 'QA-041: /prototypes selection-confirmation must have role="status"');
     assert.equal(qa041StudioConfirm.ariaLive, 'polite', 'QA-041: /prototypes selection-confirmation must have aria-live="polite"');
+
+    // QA-043: Cross-tab storage sync clears stale writing strokes, teacherOverlayHidden, and reading drafts
+    // when switching sessions/sources/resets on the same itemId, while preserving drafts on same-card toggles.
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="app-topbar"]');
+    await sleep(100);
+
+    // Start fresh on Grade 1 Writing (g1-01)
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('reset_progress');
+      window.__KANJI_APP__.dispatchCommand('select_grade', { grade: 1 });
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'writing' });
+    })()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    await sleep(80);
+
+    // 1. Writing same-card preservation (hint, drawer, design, hand, pencil-only, cross-tab hand toggle)
+    //    followed by Give Up + Hide Teacher Guide
+    const qa043WritingBeforeSync = await browser.evaluate(`(() => {
+      const drawStroke = (canvas, pts) => {
+        const rect = canvas.getBoundingClientRect();
+        const mk = (type, pt) => new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.65, button: 0,
+          clientX: rect.left + (pt.x / 100) * rect.width,
+          clientY: rect.top + (pt.y / 100) * rect.height,
+        });
+        canvas.dispatchEvent(mk('pointerdown', pts[0]));
+        for (let i = 1; i < pts.length; i++) canvas.dispatchEvent(mk('pointermove', pts[i]));
+        canvas.dispatchEvent(mk('pointerup', pts[pts.length - 1]));
+      };
+      const canvases = [...document.querySelectorAll('canvas[data-canvas-index]')];
+      for (const c of canvases) {
+        drawStroke(c, [{ x: 20, y: 20 }, { x: 80, y: 80 }]);
+      }
+
+      // Same-tab toggles must preserve drawn strokes
+      document.querySelector('[data-testid="hint-btn"]').click();
+      document.querySelector('[data-testid="learning-bank-toggle"]').click();
+      document.querySelector('[data-testid="close-learning-bank-btn"]').click();
+      document.querySelector('[data-testid="pencil-only-toggle"]').click();
+      document.querySelector('[data-testid="pencil-only-toggle"]').click();
+      document.querySelector('[data-testid="design-switch-A"]').click();
+      document.querySelector('[data-testid="design-switch-B"]').click();
+      const strokesAfterSameTabToggles = window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount());
+      const checkDisabledAfterSameTabToggles = document.querySelector('[data-testid="check-writing-btn"]').disabled;
+
+      // Cross-tab same-card preference update (handPreference left) must preserve strokes
+      const STATE_KEY = 'jyouyou_kanji_learner.state.v1';
+      const savedNow = JSON.parse(window.localStorage.getItem(STATE_KEY));
+      const crossTabSameCard = { ...savedNow, handPreference: 'left' };
+      const rawSameCard = JSON.stringify(crossTabSameCard);
+      window.localStorage.setItem(STATE_KEY, rawSameCard);
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: STATE_KEY,
+        newValue: rawSameCard,
+        storageArea: window.localStorage,
+      }));
+      const strokesAfterCrossTabPref = window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount());
+
+      // Now Give Up and hide teacher guide
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="trace-ghost-toggle"]').click();
+      return {
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+        strokesAfterSameTabToggles,
+        checkDisabledAfterSameTabToggles,
+        strokesAfterCrossTabPref,
+        tracePressedBeforeSync: document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed'),
+        rawStateAfterGiveUp: window.localStorage.getItem(STATE_KEY),
+      };
+    })()`);
+    assert.ok(
+      qa043WritingBeforeSync.strokesAfterSameTabToggles.every((n) => n > 0),
+      'QA-043: Same-card hint/drawer/pencil/design toggles must preserve writing strokes'
+    );
+    assert.equal(qa043WritingBeforeSync.checkDisabledAfterSameTabToggles, false);
+    assert.ok(
+      qa043WritingBeforeSync.strokesAfterCrossTabPref.every((n) => n > 0),
+      'QA-043: Cross-tab same-card preference sync must preserve writing strokes'
+    );
+    assert.equal(qa043WritingBeforeSync.tracePressedBeforeSync, 'false');
+
+    // Scenario 1: Tab 2 launches Reinforcement Writing Bank on the SAME itemId (g1-01)
+    const tab2WritingReinf = applyCommand(
+      JSON.parse(qa043WritingBeforeSync.rawStateAfterGiveUp),
+      'start_reinforcement',
+      { mode: 'writing', scope: 'all' }
+    );
+    const qa043WritingAfterReinfSync = await browser.evaluate(`((rawReinf) => {
+      const STATE_KEY = 'jyouyou_kanji_learner.state.v1';
+      window.localStorage.setItem(STATE_KEY, rawReinf);
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: STATE_KEY,
+        newValue: rawReinf,
+        storageArea: window.localStorage,
+      }));
+      const state = window.__KANJI_APP__.getState();
+      const padStrokeCounts = window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount());
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]');
+      const counterTexts = [...document.querySelectorAll('[data-stroke-counter]')].map((el) => el.textContent.trim());
+      // Tap Give Up on the fresh reinforcement card to verify teacherOverlayHidden was reset (default visible)
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      const tracePressedAfterFreshGiveUp = document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed');
+      return {
+        source: state.sessionProgress.source,
+        itemId: state.card.itemId,
+        status: state.card.attempt.status,
+        padStrokeCounts,
+        checkDisabled: checkBtn.disabled,
+        checkAriaDisabled: checkBtn.getAttribute('aria-disabled'),
+        counterTexts,
+        tracePressedAfterFreshGiveUp,
+      };
+    })(${JSON.stringify(JSON.stringify(tab2WritingReinf))})`);
+    assert.equal(qa043WritingAfterReinfSync.source, 'reinforcement');
+    assert.equal(qa043WritingAfterReinfSync.itemId, qa043WritingBeforeSync.itemId);
+    assert.equal(qa043WritingAfterReinfSync.status, 'pending');
+    assert.ok(
+      qa043WritingAfterReinfSync.padStrokeCounts.every((n) => n === 0),
+      `QA-043 Scenario 1: Cross-tab reinforcement writing sync must clear stale strokes (got ${JSON.stringify(qa043WritingAfterReinfSync.padStrokeCounts)})`
+    );
+    assert.equal(qa043WritingAfterReinfSync.checkDisabled, true, 'QA-043 Scenario 1: Check My Kanji must be disabled on fresh reinforcement card');
+    assert.equal(qa043WritingAfterReinfSync.checkAriaDisabled, 'true');
+    assert.ok(qa043WritingAfterReinfSync.counterTexts.every((t) => t === '0 strokes'));
+    assert.equal(
+      qa043WritingAfterReinfSync.tracePressedAfterFreshGiveUp,
+      'true',
+      'QA-043 Scenario 1: teacherOverlayHidden must reset on fresh reinforcement card'
+    );
+
+    // Scenario 3 (Writing reset_progress on same curriculum g1-01): Give Up + strokes + Hide Teacher Guide -> cross-tab reset_progress
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('start_session', { source: 'curriculum', grade: 1, mode: 'writing' });
+      const drawStroke = (canvas, pts) => {
+        const rect = canvas.getBoundingClientRect();
+        const mk = (type, pt) => new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.65, button: 0,
+          clientX: rect.left + (pt.x / 100) * rect.width,
+          clientY: rect.top + (pt.y / 100) * rect.height,
+        });
+        canvas.dispatchEvent(mk('pointerdown', pts[0]));
+        for (let i = 1; i < pts.length; i++) canvas.dispatchEvent(mk('pointermove', pts[i]));
+        canvas.dispatchEvent(mk('pointerup', pts[pts.length - 1]));
+      };
+      for (const c of document.querySelectorAll('canvas[data-canvas-index]')) {
+        drawStroke(c, [{ x: 25, y: 25 }, { x: 75, y: 75 }]);
+      }
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="trace-ghost-toggle"]').click();
+    })()`);
+    const tab2WritingReset = createInitialAppState({ grade: 1, mode: 'writing' });
+    const qa043WritingAfterReset = await browser.evaluate(`((rawReset) => {
+      const STATE_KEY = 'jyouyou_kanji_learner.state.v1';
+      window.localStorage.setItem(STATE_KEY, rawReset);
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: STATE_KEY,
+        newValue: rawReset,
+        storageArea: window.localStorage,
+      }));
+      const state = window.__KANJI_APP__.getState();
+      const padStrokeCounts = window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount());
+      const checkDisabled = document.querySelector('[data-testid="check-writing-btn"]').disabled;
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      const tracePressedAfterResetGiveUp = document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed');
+      return {
+        source: state.sessionProgress.source,
+        itemId: state.card.itemId,
+        status: state.card.attempt.status,
+        padStrokeCounts,
+        checkDisabled,
+        tracePressedAfterResetGiveUp,
+      };
+    })(${JSON.stringify(JSON.stringify(tab2WritingReset))})`);
+    assert.equal(qa043WritingAfterReset.source, 'curriculum');
+    assert.equal(qa043WritingAfterReset.itemId, qa043WritingBeforeSync.itemId);
+    assert.equal(qa043WritingAfterReset.status, 'pending');
+    assert.ok(
+      qa043WritingAfterReset.padStrokeCounts.every((n) => n === 0),
+      'QA-043 Scenario 3: Cross-tab reset_progress must clear stale writing strokes'
+    );
+    assert.equal(qa043WritingAfterReset.checkDisabled, true);
+    assert.equal(
+      qa043WritingAfterReset.tracePressedAfterResetGiveUp,
+      'true',
+      'QA-043 Scenario 3: Cross-tab reset_progress must reset teacherOverlayHidden'
+    );
+
+    // Scenario 2 (Reading): Same-card draft preservation + cross-tab Reading Hint+draft -> Reinforcement Bank g1-01
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('reset_progress');
+      window.__KANJI_APP__.dispatchCommand('select_grade', { grade: 1 });
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' });
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(80);
+
+    const qa043ReadingBeforeSync = await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'stale-draft';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+
+      // Same-card English Hint, 4-Choice Hint, Learning Bank drawer, and cross-tab design update must preserve draft
+      document.querySelector('[data-testid="hint-btn"]').click();
+      document.querySelector('[data-testid="choice-hint-btn"]').click();
+      document.querySelector('[data-testid="learning-bank-toggle"]').click();
+      document.querySelector('[data-testid="close-learning-bank-btn"]').click();
+      const draftAfterSameTabToggles = document.querySelector('[data-testid="reading-text-input"]').value;
+
+      const STATE_KEY = 'jyouyou_kanji_learner.state.v1';
+      const savedNow = JSON.parse(window.localStorage.getItem(STATE_KEY));
+      const rawDesignSync = JSON.stringify({ ...savedNow, designCandidate: 'kokugo-notebook' });
+      window.localStorage.setItem(STATE_KEY, rawDesignSync);
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: STATE_KEY,
+        newValue: rawDesignSync,
+        storageArea: window.localStorage,
+      }));
+      const draftAfterCrossTabDesign = document.querySelector('[data-testid="reading-text-input"]').value;
+
+      return {
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+        draftAfterSameTabToggles,
+        draftAfterCrossTabDesign,
+        rawStateAfterHint: window.localStorage.getItem(STATE_KEY),
+      };
+    })()`);
+    assert.equal(
+      qa043ReadingBeforeSync.draftAfterSameTabToggles,
+      'stale-draft',
+      'QA-043: Same-card hint/4-choice/drawer toggles must preserve typed reading draft'
+    );
+    assert.equal(
+      qa043ReadingBeforeSync.draftAfterCrossTabDesign,
+      'stale-draft',
+      'QA-043: Cross-tab same-card design sync must preserve typed reading draft'
+    );
+
+    // Tab 2 launches Reinforcement Reading Bank on the SAME itemId (g1-01)
+    const tab2ReadingReinf = applyCommand(
+      JSON.parse(qa043ReadingBeforeSync.rawStateAfterHint),
+      'start_reinforcement',
+      { mode: 'reading', scope: 'all' }
+    );
+    const qa043ReadingAfterReinfSync = await browser.evaluate(`((rawReinf) => {
+      const STATE_KEY = 'jyouyou_kanji_learner.state.v1';
+      window.localStorage.setItem(STATE_KEY, rawReinf);
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: STATE_KEY,
+        newValue: rawReinf,
+        storageArea: window.localStorage,
+      }));
+      const state = window.__KANJI_APP__.getState();
+      return {
+        source: state.sessionProgress.source,
+        itemId: state.card.itemId,
+        status: state.card.attempt.status,
+        inputValue: document.querySelector('[data-testid="reading-text-input"]')?.value,
+      };
+    })(${JSON.stringify(JSON.stringify(tab2ReadingReinf))})`);
+    assert.equal(qa043ReadingAfterReinfSync.source, 'reinforcement');
+    assert.equal(qa043ReadingAfterReinfSync.itemId, qa043ReadingBeforeSync.itemId);
+    assert.equal(qa043ReadingAfterReinfSync.status, 'pending');
+    assert.equal(
+      qa043ReadingAfterReinfSync.inputValue,
+      '',
+      'QA-043 Scenario 2: Cross-tab reinforcement reading sync must clear stale reading draft'
+    );
+
+    // Scenario 3 (Reading localStorage.clear() on same curriculum g1-01 with draft + Hint)
+    const qa043ReadingAfterClear = await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('start_session', { source: 'curriculum', grade: 1, mode: 'reading' });
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'draft-before-clear';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="hint-btn"]').click();
+      const draftBeforeClear = document.querySelector('[data-testid="reading-text-input"]').value;
+
+      // Simulate another tab calling localStorage.clear()
+      window.localStorage.clear();
+      window.dispatchEvent(new StorageEvent('storage', {
+        key: null,
+        newValue: null,
+        storageArea: window.localStorage,
+      }));
+      const state = window.__KANJI_APP__.getState();
+      return {
+        draftBeforeClear,
+        source: state.sessionProgress.source,
+        itemId: state.card.itemId,
+        status: state.card.attempt.status,
+        hintVisible: state.card.hint.visible,
+        inputAfterClear: document.querySelector('[data-testid="reading-text-input"]')?.value,
+      };
+    })()`);
+    assert.equal(qa043ReadingAfterClear.draftBeforeClear, 'draft-before-clear');
+    assert.equal(qa043ReadingAfterClear.source, 'curriculum');
+    assert.equal(qa043ReadingAfterClear.itemId, qa043ReadingBeforeSync.itemId);
+    assert.equal(qa043ReadingAfterClear.status, 'pending');
+    assert.equal(qa043ReadingAfterClear.hintVisible, false);
+    assert.equal(
+      qa043ReadingAfterClear.inputAfterClear,
+      '',
+      'QA-043 Scenario 3: Cross-tab localStorage.clear() must clear stale reading draft'
+    );
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);

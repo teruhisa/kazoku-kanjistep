@@ -10,6 +10,7 @@
 import { KanjiCanvasPad } from './canvasPad.js';
 import { KanjiStrokeAnimator } from './strokeAnimator.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
+import { buildCardSessionKey, shouldClearLocalCardDrafts } from './cardDraftSync.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
@@ -52,10 +53,20 @@ let activePads = []; // KanjiCanvasPad[]
 let activeAnimators = []; // KanjiStrokeAnimator[]
 let strokeSequenceTimerId = null;
 let strokeSequenceToken = 0;
-let padSessionKey = null; // `${mode}:${itemId}` to preserve strokes on Hint/feedback!
+let padSessionKey = null; // session-scoped card key to preserve strokes only on same active attempt
 let cachedBoxStrokes = []; // preserved raw stroke arrays across in-item re-renders
-let readingDraftKey = null; // `${mode}:${itemId}` to preserve typed reading on Hint/re-render
+let readingDraftKey = null; // session-scoped card key to preserve typed reading only on same active attempt
 let cachedReadingDraft = '';
+
+const SESSION_RESET_COMMANDS = new Set([
+  'select_grade',
+  'set_mode',
+  'start_session',
+  'start_reinforcement',
+  'skip_item',
+  'next_item',
+  'reset_progress',
+]);
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -102,7 +113,12 @@ function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
     const nextState = applyCommand(stateStore.getState(), command, payload);
     const storedState = stateStore.setState(nextState);
     inlineErrorMessage = null;
-    render(buildSduiPayload(storedState), { focusTarget });
+    const forceClearDrafts = SESSION_RESET_COMMANDS.has(command);
+    if (forceClearDrafts) {
+      resetWritingCardState();
+      clearReadingDraft();
+    }
+    render(buildSduiPayload(storedState), { focusTarget, forceClearDrafts });
     return true;
   } catch (err) {
     inlineErrorMessage =
@@ -1525,36 +1541,46 @@ function handleGlobalKeydown(e) {
 window.addEventListener('keydown', handleGlobalKeydown);
 document.addEventListener('focusin', handleGlobalFocusIn);
 
-function render(payload, { focusTarget = null } = {}) {
+function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) {
+  const prevPayload = currentPayload;
   currentPayload = payload;
   teardownInteractiveWidgets();
 
-  const isWritingCard = Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'writing';
+  const clearDrafts = forceClearDrafts || shouldClearLocalCardDrafts(prevPayload, payload);
+  if (clearDrafts) {
+    resetWritingCardState();
+    clearReadingDraft();
+  }
+
+  const nextCardKey = buildCardSessionKey(payload);
+  const isWritingCard =
+    Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'writing';
   let preserveWritingStrokes = false;
   if (!isWritingCard) {
     resetWritingCardState();
+  } else if (clearDrafts || !nextCardKey || padSessionKey !== nextCardKey) {
+    padSessionKey = nextCardKey;
+    cachedBoxStrokes = [];
+    teacherOverlayHidden = false;
   } else {
-    const nextWritingKey = `${payload.card.mode}:${payload.card.itemId}`;
-    if (padSessionKey !== nextWritingKey) {
-      padSessionKey = nextWritingKey;
-      cachedBoxStrokes = [];
+    preserveWritingStrokes = true;
+    if (
+      !prevPayload?.card?.writingExercise?.showStrokeOrderDemo &&
+      payload.card.writingExercise?.showStrokeOrderDemo
+    ) {
       teacherOverlayHidden = false;
-    } else {
-      preserveWritingStrokes = true;
     }
   }
 
-  const isReadingCard = Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'reading';
+  const isReadingCard =
+    Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'reading';
   if (!isReadingCard) {
     clearReadingDraft();
-  } else {
-    const nextReadingKey = `${payload.card.mode}:${payload.card.itemId}`;
-    if (readingDraftKey !== nextReadingKey) {
-      readingDraftKey = nextReadingKey;
-      cachedReadingDraft = '';
-    } else if (payload.card.attempt.canAdvance) {
-      cachedReadingDraft = '';
-    }
+  } else if (clearDrafts || !nextCardKey || readingDraftKey !== nextCardKey) {
+    readingDraftKey = nextCardKey;
+    cachedReadingDraft = '';
+  } else if (payload.card.attempt.canAdvance) {
+    cachedReadingDraft = '';
   }
 
   const designSlug = getEffectiveDesignSlug(payload);
@@ -1605,10 +1631,18 @@ initStateStore()
     stateStore = store;
     render(buildSduiPayload(stateStore.getState()));
     if (!ISOLATED_MODE) {
-      stateStore.subscribeCrossTab((nextState) => {
-        snapshotCurrentPadStrokes();
-        snapshotReadingDraft();
-        render(buildSduiPayload(nextState));
+      stateStore.subscribeCrossTab((nextState, meta) => {
+        const nextPayload = buildSduiPayload(nextState);
+        const clearDrafts =
+          Boolean(meta?.reset) || shouldClearLocalCardDrafts(currentPayload, nextPayload);
+        if (clearDrafts) {
+          resetWritingCardState();
+          clearReadingDraft();
+        } else {
+          snapshotCurrentPadStrokes();
+          snapshotReadingDraft();
+        }
+        render(nextPayload, { forceClearDrafts: clearDrafts });
       });
     }
   })

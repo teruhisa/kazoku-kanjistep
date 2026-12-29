@@ -186,6 +186,7 @@ export function createLocalStateStore({
 
       // Handle localStorage.clear()
       if (event.key === null) {
+        const hadPersistedData = hasPersisted || memorySelection !== null;
         memorySelection = null;
         selectionWriteFailed = false;
         failedWriteBaseRaw = null;
@@ -193,8 +194,8 @@ export function createLocalStateStore({
         memoryState = hydrateLearnerState(null, {
           defaultDesignCandidate: baseDefaultDesign,
         });
-        if (JSON.stringify(memoryState) !== prevSerialized) {
-          onExternalStateChange(memoryState);
+        if (hadPersistedData || JSON.stringify(memoryState) !== prevSerialized) {
+          onExternalStateChange(memoryState, { reset: true });
         }
         return;
       }
@@ -226,7 +227,7 @@ export function createLocalStateStore({
           memorySelection = parsedSel;
           if (memoryState.designCandidate !== parsedSel.candidateSlug) {
             memoryState = { ...memoryState, designCandidate: parsedSel.candidateSlug };
-            onExternalStateChange(memoryState);
+            onExternalStateChange(memoryState, { reset: false });
           }
         } else {
           memorySelection = null;
@@ -234,23 +235,33 @@ export function createLocalStateStore({
         return;
       }
 
+      const hadPersistedState = hasPersisted;
       let rawNext = null;
+      let isStorageReset = false;
       if (event.newValue === null || event.newValue === '') {
         hasPersisted = false;
         rawNext = null;
+        isStorageReset = true;
       } else if (typeof event.newValue === 'string') {
         try {
           rawNext = JSON.parse(event.newValue);
           hasPersisted = isPlainObject(rawNext);
+          if (!hasPersisted) {
+            isStorageReset = true;
+          }
         } catch {
           rawNext = null;
           hasPersisted = false;
+          isStorageReset = true;
         }
       } else {
         const read = safeReadJson(storage, STATE_STORAGE_KEY);
         if (!read.readable) return;
         rawNext = read.value;
         hasPersisted = read.found && isPlainObject(rawNext);
+        if (!hasPersisted) {
+          isStorageReset = true;
+        }
       }
 
       const nextState = hydrateLearnerState(rawNext, {
@@ -258,8 +269,8 @@ export function createLocalStateStore({
       });
       memoryState = nextState;
 
-      if (JSON.stringify(nextState) !== prevSerialized) {
-        onExternalStateChange(memoryState);
+      if ((isStorageReset && hadPersistedState) || JSON.stringify(nextState) !== prevSerialized) {
+        onExternalStateChange(memoryState, { reset: isStorageReset });
       }
     };
 
