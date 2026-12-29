@@ -476,7 +476,7 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
         recordedInBank: true,
         feedbackJa: isWriting
           ? `こたえは「${item.vocab}」！書きじゅんアニメを見て、あとで復習バンクでもう一度チャレンジしよう。`
-          : `こたえは「${prompt.expectedReading}」（${item.vocab}）。復習バンクに追加しました！`,
+          : `こたえは「${prompt.expectedReading}」（${prompt.targetSurface}）。復習バンクに追加しました！`,
         feedbackEn: isWriting
           ? `Answer: "${item.vocab}" (${item.vocabMeaningEn}). Watch the stroke-by-stroke order below — added to your Learning Bank!`
           : `Answer: "${prompt.expectedReading}" (${item.vocabMeaningEn}). Added to your Learning Bank for reinforcement!`,

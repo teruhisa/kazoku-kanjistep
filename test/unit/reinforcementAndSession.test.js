@@ -211,3 +211,29 @@ test('QA-001: Reading mode is typing-first with independent 4-Choice Hint that r
   const writingState = startSession(state, { source: 'curriculum', grade: 1, mode: 'writing' });
   assert.equal(activateChoiceHint(writingState), writingState);
 });
+
+test('QA-006: Reading Give Up feedback displays prompt.targetSurface for overridden single-target items (g2-04, g2-10)', () => {
+  let state = createInitialAppState({ grade: 2, mode: 'reading' });
+
+  // Advance to g2-04 (index 3)
+  while (getCurrentSessionItem(state)?.id !== 'g2-04') {
+    state = advanceToNextItem(state);
+  }
+  const g204GiveUp = giveUpCurrentItem(state);
+  assert.equal(
+    g204GiveUp.session.attempt.feedbackJa,
+    'こたえは「はる」（春）。復習バンクに追加しました！'
+  );
+  assert.equal(g204GiveUp.session.attempt.feedbackJa.includes('春夏'), false);
+
+  // Advance to g2-10 (index 9)
+  while (getCurrentSessionItem(state)?.id !== 'g2-10') {
+    state = advanceToNextItem(state);
+  }
+  const g210GiveUp = giveUpCurrentItem(state);
+  assert.equal(
+    g210GiveUp.session.attempt.feedbackJa,
+    'こたえは「ほし」（星）。復習バンクに追加しました！'
+  );
+  assert.equal(g210GiveUp.session.attempt.feedbackJa.includes('星光'), false);
+});

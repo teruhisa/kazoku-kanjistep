@@ -7,6 +7,7 @@ import {
   getAllGradeSummaries,
   getKanjiMextGrade,
   getMextDatasetMeta,
+  getReadingPromptForItem,
   getStrokeDataForChar,
   getWritingTargetsForItem,
   isKanjiCharacter,
@@ -116,4 +117,40 @@ test('furiganaTokenizer applies exact out-of-grade furigana rule across Grades 1
   assert.equal(targetTok.slotCount, 3);
   assert.deepEqual(targetTok.boxIndices, [0, 1, 2]);
   assert.equal(targetTok.revealed, false);
+});
+
+test('QA-006: Every curriculum reading sentence highlights strictly 1 target matching reading prompt and unique distractors', () => {
+  assert.equal(CURRICULUM_ITEMS.length, 72);
+
+  for (const item of CURRICULUM_ITEMS) {
+    const prompt = getReadingPromptForItem(item);
+    assert.ok(prompt, `${item.id} has reading prompt`);
+
+    const tokenized = tokenizeSentenceForGrade(item.readingSentence, {
+      learnerGrade: item.grade,
+      mode: 'reading',
+    });
+    const targetTokens = tokenized.tokens.filter((t) => t.kind === 'target_reading');
+
+    assert.equal(
+      targetTokens.length,
+      1,
+      `${item.id} readingSentence must have strictly 1 target_reading token (got ${targetTokens.length})`
+    );
+    assert.equal(
+      targetTokens[0].surface,
+      prompt.targetSurface,
+      `${item.id} target_reading surface (${targetTokens[0].surface}) must match prompt.targetSurface (${prompt.targetSurface})`
+    );
+    assert.equal(
+      targetTokens[0].reading,
+      prompt.expectedReading,
+      `${item.id} target_reading reading (${targetTokens[0].reading}) must match prompt.expectedReading (${prompt.expectedReading})`
+    );
+    assert.equal(
+      prompt.distractors.includes(prompt.expectedReading),
+      false,
+      `${item.id} distractors must not contain expectedReading (${prompt.expectedReading})`
+    );
+  }
 });
