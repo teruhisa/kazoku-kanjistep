@@ -1224,3 +1224,52 @@ test('QA-050: POST /api/command prunes active learningBank keys from masteredIds
     await srv.close();
   }
 });
+
+test('QA-051: Serves /favicon.svg and /favicon.ico with valid headers/bytes and declares icon links in HTML pages', async () => {
+  const srv = await startTempServer();
+  try {
+    // 1. GET /favicon.svg -> HTTP 200, image/svg+xml, contains <svg and 漢
+    const svgRes = await fetch(`${srv.baseUrl}/favicon.svg`);
+    assert.equal(svgRes.status, 200);
+    assert.match(svgRes.headers.get('content-type') || '', /image\/svg\+xml/);
+    const svgBody = await svgRes.text();
+    assert.ok(svgBody.includes('<svg'), 'Expected /favicon.svg to contain <svg');
+    assert.ok(svgBody.includes('漢'), 'Expected /favicon.svg to contain 漢');
+
+    // 2. GET /favicon.ico -> HTTP 200, image/x-icon, valid ICO magic bytes 00 00 01 00 + PNG payload
+    const icoRes = await fetch(`${srv.baseUrl}/favicon.ico`);
+    assert.equal(icoRes.status, 200);
+    assert.match(icoRes.headers.get('content-type') || '', /image\/x-icon/);
+    const icoBuf = Buffer.from(await icoRes.arrayBuffer());
+    assert.ok(icoBuf.length >= 30, 'Expected non-empty valid ICO binary');
+    assert.deepEqual(
+      [...icoBuf.subarray(0, 4)],
+      [0x00, 0x00, 0x01, 0x00],
+      'Expected /favicon.ico to start with ICO magic header 00 00 01 00'
+    );
+    assert.deepEqual(
+      [...icoBuf.subarray(22, 30)],
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      'Expected /favicon.ico to embed a valid PNG payload at offset 22'
+    );
+
+    // 3. GET / and GET /prototypes HTML declare <link rel="icon" ... href="/favicon.svg"> and alternate /favicon.ico
+    for (const route of ['/', '/prototypes']) {
+      const htmlRes = await fetch(`${srv.baseUrl}${route}`);
+      assert.equal(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      assert.match(
+        html,
+        /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="\/favicon\.svg"\s*\/?>/i,
+        `Expected ${route} HTML to declare SVG favicon link`
+      );
+      assert.match(
+        html,
+        /<link\s+rel="alternate icon"\s+href="\/favicon\.ico"\s*\/?>/i,
+        `Expected ${route} HTML to declare alternate ICO favicon link`
+      );
+    }
+  } finally {
+    await srv.close();
+  }
+});
