@@ -1363,7 +1363,7 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
 
 .bank-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -1385,9 +1385,22 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
 }
 
 .bank-item-vocab {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
   font-family: var(--font-jp);
   font-size: 18px;
   font-weight: 800;
+}
+
+.bank-item-reading {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--ink-muted);
+  font-weight: 600;
 }
 
 .bank-tag-row {
@@ -1404,6 +1417,8 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .bank-tag.mode-reading { color: #1D4ED8; border-color: #BFDBFE; background: #EFF6FF; }

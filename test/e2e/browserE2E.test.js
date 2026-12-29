@@ -2721,6 +2721,181 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       }
     }
 
+    // 15. QA-032: Verify Learning Bank slide-over drawer uses a single-column stack at 1024x768 so
+    //     3-kanji / 5-kana entries like 図書館 (としょかん) never break mid-word and Reading · G3 /
+    //     Writing · G3 badges stay strictly on a single line with zero horizontal overflow.
+    //     (writing:g3-01 is already in the Learning Bank from QA-031; also add reading:g3-01.)
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="hint-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="bank-entry-reading:g3-01"]');
+    await browser.waitForSelector('[data-testid="bank-entry-writing:g3-01"]');
+    await sleep(140);
+
+    const qa032BankAudit = await browser.evaluate(`(() => {
+      const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
+      const list = drawer.querySelector('.bank-list');
+      const listCols = getComputedStyle(list).gridTemplateColumns.trim().split(/\\s+/).length;
+      const measureTextRects = (el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      };
+      const inspectEntry = (key) => {
+        const card = drawer.querySelector('[data-testid="bank-entry-' + key + '"]');
+        const cardRect = card.getBoundingClientRect();
+        const readingEl = card.querySelector('.bank-item-reading');
+        const readingRect = readingEl.getBoundingClientRect();
+        const modeTag = card.querySelector('.bank-item-top .bank-tag');
+        const modeTagRect = modeTag.getBoundingClientRect();
+        const allTags = [...card.querySelectorAll('.bank-tag')].map((tag) => {
+          const r = tag.getBoundingClientRect();
+          return {
+            text: tag.textContent.trim(),
+            clientRects: tag.getClientRects().length,
+            textRects: measureTextRects(tag),
+            height: Math.round(r.height * 100) / 100,
+            right: Math.round(r.right * 100) / 100,
+            scrollWidth: tag.scrollWidth,
+            clientWidth: tag.clientWidth,
+          };
+        });
+        return {
+          key,
+          cardWidth: Math.round(cardRect.width * 100) / 100,
+          cardTop: Math.round(cardRect.top * 100) / 100,
+          cardRight: Math.round(cardRect.right * 100) / 100,
+          cardScrollWidth: card.scrollWidth,
+          cardClientWidth: card.clientWidth,
+          readingText: readingEl.textContent.trim(),
+          readingClientRects: readingEl.getClientRects().length,
+          readingTextRects: measureTextRects(readingEl),
+          readingHeight: Math.round(readingRect.height * 100) / 100,
+          readingScrollWidth: readingEl.scrollWidth,
+          readingClientWidth: readingEl.clientWidth,
+          modeTagText: modeTag.textContent.trim(),
+          modeTagClientRects: modeTag.getClientRects().length,
+          modeTagTextRects: measureTextRects(modeTag),
+          modeTagHeight: Math.round(modeTagRect.height * 100) / 100,
+          modeTagRight: Math.round(modeTagRect.right * 100) / 100,
+          modeTagScrollWidth: modeTag.scrollWidth,
+          modeTagClientWidth: modeTag.clientWidth,
+          allTags,
+        };
+      };
+      return {
+        listCols,
+        drawerScrollWidth: drawer.scrollWidth,
+        drawerClientWidth: drawer.clientWidth,
+        docScrollWidth: document.documentElement.scrollWidth,
+        docClientWidth: document.documentElement.clientWidth,
+        readingEntry: inspectEntry('reading:g3-01'),
+        writingEntry: inspectEntry('writing:g3-01'),
+      };
+    })()`);
+
+    assert.equal(qa032BankAudit.listCols, 1, `QA-032: .bank-list must be a single-column stack (got ${qa032BankAudit.listCols} columns)`);
+    assert.ok(
+      qa032BankAudit.drawerScrollWidth <= qa032BankAudit.drawerClientWidth,
+      `QA-032: Learning Bank drawer must have zero horizontal overflow (${qa032BankAudit.drawerScrollWidth} > ${qa032BankAudit.drawerClientWidth})`
+    );
+    assert.ok(
+      qa032BankAudit.docScrollWidth <= qa032BankAudit.docClientWidth,
+      `QA-032: Document must have zero horizontal overflow (${qa032BankAudit.docScrollWidth} > ${qa032BankAudit.docClientWidth})`
+    );
+    assert.notEqual(
+      qa032BankAudit.readingEntry.cardTop,
+      qa032BankAudit.writingEntry.cardTop,
+      'QA-032: Single-column .bank-list entries must stack vertically on distinct rows'
+    );
+
+    for (const [expectedModeTag, entry] of [
+      ['Reading · G3', qa032BankAudit.readingEntry],
+      ['Writing · G3', qa032BankAudit.writingEntry],
+    ]) {
+      assert.ok(
+        entry.cardWidth >= 420,
+        `QA-032 (${entry.key}): Single-column card must have generous width inside 520px drawer (got ${entry.cardWidth}px)`
+      );
+      assert.ok(
+        entry.cardScrollWidth <= entry.cardClientWidth,
+        `QA-032 (${entry.key}): Card must have zero horizontal overflow (${entry.cardScrollWidth} > ${entry.cardClientWidth})`
+      );
+      assert.equal(entry.readingText, '(としょかん)');
+      assert.equal(
+        entry.readingClientRects,
+        1,
+        `QA-032 (${entry.key}): .bank-item-reading must have strictly 1 client rect (got ${entry.readingClientRects})`
+      );
+      assert.equal(
+        entry.readingTextRects,
+        1,
+        `QA-032 (${entry.key}): .bank-item-reading text "(としょかん)" must not split mid-word (got ${entry.readingTextRects} text rects)`
+      );
+      assert.ok(
+        entry.readingScrollWidth <= entry.readingClientWidth,
+        `QA-032 (${entry.key}): .bank-item-reading must have zero horizontal overflow`
+      );
+      assert.equal(entry.modeTagText, expectedModeTag);
+      assert.equal(
+        entry.modeTagClientRects,
+        1,
+        `QA-032 (${entry.key}): "${expectedModeTag}" .bank-tag must have strictly 1 client rect (got ${entry.modeTagClientRects})`
+      );
+      assert.equal(
+        entry.modeTagTextRects,
+        1,
+        `QA-032 (${entry.key}): "${expectedModeTag}" .bank-tag text must sit on 1 line (got ${entry.modeTagTextRects} text rects)`
+      );
+      assert.ok(
+        entry.modeTagHeight <= 26,
+        `QA-032 (${entry.key}): "${expectedModeTag}" .bank-tag height must be <= 26px (got ${entry.modeTagHeight}px)`
+      );
+      assert.ok(
+        entry.modeTagRight <= entry.cardRight + 0.5,
+        `QA-032 (${entry.key}): "${expectedModeTag}" .bank-tag must fit inside card (${entry.modeTagRight} > ${entry.cardRight})`
+      );
+      for (const tag of entry.allTags) {
+        assert.equal(
+          tag.clientRects,
+          1,
+          `QA-032 (${entry.key}): Tag "${tag.text}" must have strictly 1 client rect (got ${tag.clientRects})`
+        );
+        assert.equal(
+          tag.textRects,
+          1,
+          `QA-032 (${entry.key}): Tag "${tag.text}" text must sit on a single line (got ${tag.textRects} text rects)`
+        );
+        assert.ok(
+          tag.height <= 26,
+          `QA-032 (${entry.key}): Tag "${tag.text}" height must be <= 26px (got ${tag.height}px)`
+        );
+        assert.ok(
+          tag.scrollWidth <= tag.clientWidth,
+          `QA-032 (${entry.key}): Tag "${tag.text}" must have zero horizontal overflow`
+        );
+      }
+    }
+
+    // Close drawer cleanly via Escape
+    await browser.send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+      nativeVirtualKeyCode: 27,
+    });
+    await browser.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+      nativeVirtualKeyCode: 27,
+    });
+    await sleep(80);
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

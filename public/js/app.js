@@ -933,7 +933,7 @@ function renderLearningBankDrawer(payload) {
               return `
                 <div class="bank-item-card" data-testid="bank-entry-${escapeHtml(e.key)}">
                   <div class="bank-item-top">
-                    <span class="bank-item-vocab">${escapeHtml(e.vocab)} <small style="font-size:12px;color:var(--ink-muted);">(${escapeHtml(e.reading)})</small></span>
+                    <span class="bank-item-vocab">${escapeHtml(e.vocab)} <small class="bank-item-reading">(${escapeHtml(e.reading)})</small></span>
                     <span class="bank-tag mode-${e.mode}">${e.mode === 'reading' ? 'Reading' : 'Writing'} · G${e.grade}</span>
                   </div>
                   <div style="font-size:12px;color:var(--ink-muted);">${escapeHtml(e.vocabMeaningEn)}</div>
