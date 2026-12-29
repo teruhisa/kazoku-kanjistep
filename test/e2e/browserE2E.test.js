@@ -4656,6 +4656,231 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       );
     }
 
+    // QA-046: WCAG 2.1 SC 1.4.11 (>= 3.0:1) form input/select/textarea/radio-card border contrast
+    // AND SC 1.4.3 (>= 4.5:1) .romaji-preview-arrow & .romaji-preview-kana text contrast across
+    // all 3 themes (kokugo-notebook, pencil-workbench, bento-garden) and /prototypes.
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('reset_progress');
+      window.__KANJI_APP__.dispatchCommand('select_grade', { grade: 1 });
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' });
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(80);
+
+    const qa046Themes = ['kokugo-notebook', 'pencil-workbench', 'bento-garden'];
+    for (const themeSlug of qa046Themes) {
+      await browser.evaluate(`(() => {
+        window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: ${JSON.stringify(themeSlug)} });
+      })()`);
+      await browser.waitForSelector(`body[data-design="${themeSlug}"]`);
+      await browser.waitForSelector('[data-testid="reading-text-input"]');
+      await sleep(80);
+
+      const qa046AppAudit = await browser.evaluate(`(() => {
+        const input = document.querySelector('[data-testid="reading-text-input"]');
+        input.blur();
+        input.value = 'gakkou';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+
+        const parseRgba = (str) => {
+          const m = String(str).match(/rgba?\\(\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)(?:,\\s*([\\d.]+))?\\s*\\)/);
+          if (!m) return [0, 0, 0, 0];
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        };
+        const blend = (fg, bg, alpha) => [
+          fg[0] * alpha + bg[0] * (1 - alpha),
+          fg[1] * alpha + bg[1] * (1 - alpha),
+          fg[2] * alpha + bg[2] * (1 - alpha),
+        ];
+        const relLum = ([r, g, b]) => {
+          const lin = [r, g, b].map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        };
+        const ratioOf = (c1, c2) => {
+          const l1 = relLum(c1);
+          const l2 = relLum(c2);
+          return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        };
+        const effectiveBg = (el) => {
+          const chain = [];
+          for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) chain.push(cur);
+          chain.reverse();
+          let bg = [255, 255, 255];
+          let cumOp = 1;
+          for (const node of chain) {
+            const cs = getComputedStyle(node);
+            const op = Number.parseFloat(cs.opacity);
+            cumOp *= Number.isFinite(op) ? op : 1;
+            const [r, g, b, a] = parseRgba(cs.backgroundColor);
+            if (a * cumOp > 0) bg = blend([r, g, b], bg, a * cumOp);
+          }
+          return bg;
+        };
+        const fmt = (rgb) => 'rgb(' + rgb.map((v) => Math.round(v)).join(', ') + ')';
+
+        const inputStyle = getComputedStyle(input);
+        const [br, bg, bb, ba] = parseRgba(inputStyle.borderTopColor);
+        const inputOwnBg = effectiveBg(input);
+        const cardBg = effectiveBg(input.closest('.card'));
+        const effBorderOnOwn = blend([br, bg, bb], inputOwnBg, ba);
+        const effBorderOnCard = blend([br, bg, bb], cardBg, ba);
+
+        const preview = document.querySelector('[data-testid="romaji-preview"]');
+        const arrow = document.querySelector('.romaji-preview-arrow');
+        const kana = document.querySelector('[data-testid="romaji-preview-kana"]');
+        const previewBg = effectiveBg(preview);
+        const [ar, ag, ab, aa] = parseRgba(getComputedStyle(arrow).color);
+        const [kr, kg, kb, ka] = parseRgba(getComputedStyle(kana).color);
+
+        return {
+          design: document.body.dataset.design,
+          previewVisible: Boolean(preview && !preview.hidden && getComputedStyle(preview).display !== 'none'),
+          inputBorder: {
+            color: inputStyle.borderTopColor,
+            ownBg: fmt(inputOwnBg),
+            cardBg: fmt(cardBg),
+            ratioOwn: ratioOf(effBorderOnOwn, inputOwnBg),
+            ratioCard: ratioOf(effBorderOnCard, cardBg),
+          },
+          romajiArrow: {
+            color: getComputedStyle(arrow).color,
+            bg: fmt(previewBg),
+            ratio: ratioOf(blend([ar, ag, ab], previewBg, aa), previewBg),
+          },
+          romajiKana: {
+            color: getComputedStyle(kana).color,
+            bg: fmt(previewBg),
+            ratio: ratioOf(blend([kr, kg, kb], previewBg, ka), previewBg),
+          },
+        };
+      })()`);
+
+      assert.equal(qa046AppAudit.design, themeSlug);
+      assert.equal(qa046AppAudit.previewVisible, true, `QA-046 (${themeSlug}): .romaji-preview must be visible after romaji input`);
+      assert.ok(
+        qa046AppAudit.inputBorder.ratioOwn >= 3.0 && qa046AppAudit.inputBorder.ratioCard >= 3.0,
+        `QA-046 (${themeSlug}): [data-testid="reading-text-input"] border must meet WCAG 1.4.11 >= 3.0:1 against own & card bg (got own=${qa046AppAudit.inputBorder.ratioOwn}:1, card=${qa046AppAudit.inputBorder.ratioCard}:1, border=${qa046AppAudit.inputBorder.color})`
+      );
+      assert.ok(
+        qa046AppAudit.romajiArrow.ratio >= 4.5,
+        `QA-046 (${themeSlug}): .romaji-preview-arrow must meet WCAG 1.4.3 >= 4.5:1 (got ${qa046AppAudit.romajiArrow.ratio}:1, fg=${qa046AppAudit.romajiArrow.color}, bg=${qa046AppAudit.romajiArrow.bg})`
+      );
+      assert.ok(
+        qa046AppAudit.romajiKana.ratio >= 4.5,
+        `QA-046 (${themeSlug}): .romaji-preview-kana must meet WCAG 1.4.3 >= 4.5:1 (got ${qa046AppAudit.romajiKana.ratio}:1, fg=${qa046AppAudit.romajiKana.color}, bg=${qa046AppAudit.romajiKana.bg})`
+      );
+    }
+
+    // Navigate to /prototypes and assert WCAG 2.1 SC 1.4.11 (>= 3.0:1) on select, textarea, and radio-card borders
+    await browser.send('Page.navigate', { url: `${baseUrl}/prototypes` });
+    await browser.waitForSelector('select#preview-grade-select');
+    await browser.waitForSelector('textarea#design-notes');
+    await browser.waitForSelector('.radio-card');
+    await sleep(100);
+
+    const qa046ProtoAudit = await browser.evaluate(`(() => {
+      const parseRgba = (str) => {
+        const m = String(str).match(/rgba?\\(\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)(?:,\\s*([\\d.]+))?\\s*\\)/);
+        if (!m) return [0, 0, 0, 0];
+        return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      };
+      const blend = (fg, bg, alpha) => [
+        fg[0] * alpha + bg[0] * (1 - alpha),
+        fg[1] * alpha + bg[1] * (1 - alpha),
+        fg[2] * alpha + bg[2] * (1 - alpha),
+      ];
+      const relLum = ([r, g, b]) => {
+        const lin = [r, g, b].map((v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      const ratioOf = (c1, c2) => {
+        const l1 = relLum(c1);
+        const l2 = relLum(c2);
+        return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+      };
+      const effectiveBg = (el) => {
+        const chain = [];
+        for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) chain.push(cur);
+        chain.reverse();
+        let bg = [255, 255, 255];
+        let cumOp = 1;
+        for (const node of chain) {
+          const cs = getComputedStyle(node);
+          const op = Number.parseFloat(cs.opacity);
+          cumOp *= Number.isFinite(op) ? op : 1;
+          const [r, g, b, a] = parseRgba(cs.backgroundColor);
+          if (a * cumOp > 0) bg = blend([r, g, b], bg, a * cumOp);
+        }
+        return bg;
+      };
+      const adjacentBgs = (el) => {
+        const parent = el.parentElement;
+        const bgs = [effectiveBg(parent), effectiveBg(document.body)];
+        for (let cur = parent; cur && cur.nodeType === 1; cur = cur.parentElement) {
+          const bgImg = getComputedStyle(cur).backgroundImage;
+          if (bgImg && bgImg.includes('gradient')) {
+            const matches = bgImg.match(/rgba?\\([^)]+\\)/g) || [];
+            for (const m of matches) {
+              const [r, g, b, a] = parseRgba(m);
+              if (a > 0) bgs.push(blend([r, g, b], effectiveBg(cur), a));
+            }
+          }
+        }
+        return bgs;
+      };
+      const measureControl = (el) => {
+        const cs = getComputedStyle(el);
+        const [br, bg, bb, ba] = parseRgba(cs.borderTopColor);
+        const ownBg = effectiveBg(el);
+        const ownRatio = ratioOf(blend([br, bg, bb], ownBg, ba), ownBg);
+        const adjRatios = adjacentBgs(el).map((abg) => ratioOf(blend([br, bg, bb], abg, ba), abg));
+        return {
+          borderColor: cs.borderTopColor,
+          ownRatio,
+          minAdjacentRatio: Math.min(...adjRatios),
+        };
+      };
+
+      const selectEl = document.querySelector('select#preview-grade-select');
+      const notesEl = document.querySelector('textarea#design-notes');
+      const radioCards = [...document.querySelectorAll('.radio-card')];
+      return {
+        select: measureControl(selectEl),
+        textarea: measureControl(notesEl),
+        uncheckedRadios: radioCards.filter((el) => !el.classList.contains('checked')).map(measureControl),
+        checkedRadios: radioCards.filter((el) => el.classList.contains('checked')).map(measureControl),
+      };
+    })()`);
+
+    assert.ok(
+      qa046ProtoAudit.select.ownRatio >= 3.0 && qa046ProtoAudit.select.minAdjacentRatio >= 3.0,
+      `QA-046 (/prototypes): select#preview-grade-select border must meet WCAG 1.4.11 >= 3.0:1 (got ${JSON.stringify(qa046ProtoAudit.select)})`
+    );
+    assert.ok(
+      qa046ProtoAudit.textarea.ownRatio >= 3.0 && qa046ProtoAudit.textarea.minAdjacentRatio >= 3.0,
+      `QA-046 (/prototypes): textarea#design-notes border must meet WCAG 1.4.11 >= 3.0:1 (got ${JSON.stringify(qa046ProtoAudit.textarea)})`
+    );
+    assert.ok(qa046ProtoAudit.uncheckedRadios.length >= 2, 'QA-046 (/prototypes): Expected >= 2 unchecked .radio-card elements');
+    for (const r of qa046ProtoAudit.uncheckedRadios) {
+      assert.ok(
+        r.ownRatio >= 3.0 && r.minAdjacentRatio >= 3.0,
+        `QA-046 (/prototypes): unchecked .radio-card border must meet WCAG 1.4.11 >= 3.0:1 (got ${JSON.stringify(r)})`
+      );
+    }
+    assert.equal(qa046ProtoAudit.checkedRadios.length, 1, 'QA-046 (/prototypes): Expected 1 checked .radio-card element');
+    for (const r of qa046ProtoAudit.checkedRadios) {
+      assert.ok(
+        r.ownRatio >= 3.0 && r.minAdjacentRatio >= 3.0,
+        `QA-046 (/prototypes): checked .radio-card border must meet WCAG 1.4.11 >= 3.0:1 (got ${JSON.stringify(r)})`
+      );
+    }
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

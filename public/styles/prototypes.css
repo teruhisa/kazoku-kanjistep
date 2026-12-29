@@ -4,6 +4,7 @@
   --ink: #0F172A;
   --muted: #475569;
   --border: #DCE2EC;
+  --input-border: #64748B;
   --accent: #2563EB;
   --accent-soft: #EFF6FF;
   --success: #166534;
@@ -106,6 +107,7 @@ select.pill-btn {
   min-height: 44px;
   min-width: 44px;
   padding: 8px 14px;
+  border-color: var(--input-border);
   touch-action: manipulation;
 }
 
@@ -290,7 +292,7 @@ select.pill-btn {
   padding: 12px 14px;
   min-height: 44px;
   min-width: 44px;
-  border: 2px solid var(--border);
+  border: 2px solid var(--input-border);
   border-radius: 12px;
   background: #fff;
   cursor: pointer;
@@ -312,7 +314,9 @@ select.pill-btn {
   min-height: 76px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--input-border);
+  background: var(--surface);
+  color: var(--ink);
   font-family: inherit;
   font-size: 13.5px;
   margin-bottom: 12px;
