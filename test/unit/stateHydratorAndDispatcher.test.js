@@ -366,3 +366,116 @@ test('QA-027: hydrateLearnerState ignores coerced booleans/arrays/objects/blanks
     );
   }
 });
+
+test('QA-050: hydrateLearnerState prunes active learningBank keys from masteredIds while preserving graduated, non-bank, and prototype-safe keys', () => {
+  const rawMastered = JSON.parse(
+    JSON.stringify({
+      'reading:g1-01': true, // active in learningBank -> must be pruned
+      'writing:g1-01': true, // other mode (not active in bank) -> must be preserved
+      'writing:g1-02': true, // active in learningBank -> must be pruned
+      'reading:g1-02': true, // other mode (not active in bank) -> must be preserved
+      'reading:g1-03': true, // graduated in learningBank -> must be preserved
+      'writing:g1-03': true, // graduated in learningBank -> must be preserved
+      'reading:g1-04': true, // invalid status in bank sanitizes to 'active' -> must be pruned
+      'writing:g1-05': true, // active in bank under mismatched outer key -> must be pruned
+      'reading:g2-01': true, // absent from learningBank -> must be preserved
+      'writing:g2-01': true, // absent from learningBank -> must be preserved
+      constructor: true,
+      toString: true,
+      'reading:toString': true,
+      'writing:constructor': true,
+      'reading:__proto__': true,
+      '__proto__:g1-01': true,
+    })
+  );
+  Object.defineProperty(rawMastered, '__proto__', {
+    value: true,
+    enumerable: true,
+    configurable: true,
+  });
+
+  const rawBank = {
+    'reading:g1-01': {
+      itemId: 'g1-01',
+      mode: 'reading',
+      grade: 1,
+      status: 'active',
+      box: 1,
+      hintCount: 1,
+    },
+    'writing:g1-02': {
+      itemId: 'g1-02',
+      mode: 'writing',
+      grade: 1,
+      status: 'active',
+      box: 2,
+      cleanStreak: 1,
+    },
+    'reading:g1-03': {
+      itemId: 'g1-03',
+      mode: 'reading',
+      grade: 1,
+      status: 'graduated',
+      box: 3,
+      cleanStreak: 2,
+    },
+    'writing:g1-03': {
+      itemId: 'g1-03',
+      mode: 'writing',
+      grade: 1,
+      status: 'graduated',
+      box: 3,
+      cleanStreak: 2,
+    },
+    'reading:g1-04': {
+      itemId: 'g1-04',
+      mode: 'reading',
+      grade: 1,
+      status: 'invalid-status', // sanitizes to 'active'
+    },
+    'mismatched-outer-key': {
+      itemId: 'g1-05',
+      mode: 'writing',
+      grade: 1,
+      status: 'active',
+    },
+  };
+  Object.defineProperty(rawBank, '__proto__', {
+    value: { itemId: 'g2-01', mode: 'reading', status: 'graduated' },
+    enumerable: true,
+    configurable: true,
+  });
+
+  const hydrated = hydrateLearnerState({
+    grade: 1,
+    mode: 'reading',
+    learningBank: rawBank,
+    masteredIds: rawMastered,
+  });
+
+  // Active reading & writing bank keys are pruned
+  for (const prunedKey of ['reading:g1-01', 'writing:g1-02', 'reading:g1-04', 'writing:g1-05']) {
+    assert.equal(hydrated.learningBank[prunedKey]?.status, 'active');
+    assert.equal(hydrated.masteredIds[prunedKey], undefined, `Expected ${prunedKey} pruned`);
+    assert.equal(
+      Object.hasOwn(hydrated.masteredIds, prunedKey),
+      false,
+      `Expected ${prunedKey} absent as own property`
+    );
+  }
+
+  // Graduated, non-bank, and independent-mode mastered keys are preserved
+  assert.deepEqual(hydrated.masteredIds, {
+    'writing:g1-01': true,
+    'reading:g1-02': true,
+    'reading:g1-03': true,
+    'writing:g1-03': true,
+    'reading:g2-01': true,
+    'writing:g2-01': true,
+  });
+
+  // Prototype keys are never copied as own properties
+  for (const protoKey of ['__proto__', 'constructor', 'toString', 'reading:toString', 'writing:constructor']) {
+    assert.equal(Object.hasOwn(hydrated.masteredIds, protoKey), false);
+  }
+});

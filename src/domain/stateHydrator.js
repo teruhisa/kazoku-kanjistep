@@ -95,7 +95,7 @@ function sanitizeLearningBank(rawBank) {
   return sanitized;
 }
 
-function sanitizeMasteredIds(rawMastered) {
+function sanitizeMasteredIds(rawMastered, learningBank = null) {
   const sanitized = {};
   if (!isPlainObject(rawMastered)) return sanitized;
 
@@ -106,7 +106,15 @@ function sanitizeMasteredIds(rawMastered) {
     const mode = key.slice(0, sepIdx);
     const itemId = key.slice(sepIdx + 1);
     if ((mode !== 'reading' && mode !== 'writing') || !getItemById(itemId)) continue;
-    sanitized[`${mode}:${itemId}`] = true;
+    const normalizedKey = makeBankKey(itemId, mode);
+    if (
+      isPlainObject(learningBank) &&
+      Object.hasOwn(learningBank, normalizedKey) &&
+      learningBank[normalizedKey]?.status === 'active'
+    ) {
+      continue;
+    }
+    sanitized[normalizedKey] = true;
   }
 
   return sanitized;
@@ -212,7 +220,7 @@ export function hydrateLearnerState(
   const handPreference = rawState.handPreference === 'left' ? 'left' : 'right';
   const pencilOnly = Boolean(rawState.pencilOnly);
   const learningBank = sanitizeLearningBank(rawState.learningBank);
-  const masteredIds = sanitizeMasteredIds(rawState.masteredIds);
+  const masteredIds = sanitizeMasteredIds(rawState.masteredIds, learningBank);
 
   const baseState = {
     grade,

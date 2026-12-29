@@ -1136,3 +1136,91 @@ test('QA-049: parseRequestUrl and createAppServer reject malformed and protocol-
     await srv.close();
   }
 });
+
+test('QA-050: POST /api/command prunes active learningBank keys from masteredIds on hydration while preserving graduated and non-bank mastery', async () => {
+  const srv = await startTempServer();
+  try {
+    // 1. Exact repro payload: active learningBank['reading:g1-01'] + masteredIds['reading:g1-01'] = true
+    const reproRes = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        state: {
+          grade: 1,
+          mode: 'reading',
+          learningBank: {
+            'reading:g1-01': {
+              itemId: 'g1-01',
+              mode: 'reading',
+              grade: 1,
+              status: 'active',
+              box: 1,
+              hintCount: 1,
+            },
+          },
+          masteredIds: {
+            'reading:g1-01': true,
+          },
+        },
+        command: 'set_hand_preference',
+        payload: { handPreference: 'right' },
+      }),
+    });
+    assert.equal(reproRes.status, 200);
+    const reproBody = await reproRes.json();
+    assert.equal(reproBody.grades[0].readingMastered, 0);
+    assert.equal(reproBody.grades[0].bankActiveCount, 1);
+    assert.equal(reproBody.clientState.masteredIds['reading:g1-01'], undefined);
+    assert.equal(Object.hasOwn(reproBody.clientState.masteredIds, 'reading:g1-01'), false);
+    assert.equal(reproBody.clientState.learningBank['reading:g1-01'].status, 'active');
+
+    // 2. Mixed state: active reading:g1-01 pruned, while graduated reading:g1-02, non-bank reading:g1-03, and writing:g1-01 remain preserved
+    const mixedRes = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        state: {
+          grade: 1,
+          mode: 'reading',
+          learningBank: {
+            'reading:g1-01': {
+              itemId: 'g1-01',
+              mode: 'reading',
+              grade: 1,
+              status: 'active',
+              box: 1,
+              hintCount: 1,
+            },
+            'reading:g1-02': {
+              itemId: 'g1-02',
+              mode: 'reading',
+              grade: 1,
+              status: 'graduated',
+              box: 3,
+              cleanStreak: 2,
+            },
+          },
+          masteredIds: {
+            'reading:g1-01': true,
+            'reading:g1-02': true,
+            'reading:g1-03': true,
+            'writing:g1-01': true,
+          },
+        },
+        command: 'set_hand_preference',
+        payload: { handPreference: 'right' },
+      }),
+    });
+    assert.equal(mixedRes.status, 200);
+    const mixedBody = await mixedRes.json();
+    assert.equal(mixedBody.grades[0].readingMastered, 2);
+    assert.equal(mixedBody.grades[0].writingMastered, 1);
+    assert.equal(mixedBody.grades[0].bankActiveCount, 1);
+    assert.equal(mixedBody.clientState.masteredIds['reading:g1-01'], undefined);
+    assert.equal(mixedBody.clientState.masteredIds['reading:g1-02'], true);
+    assert.equal(mixedBody.clientState.masteredIds['reading:g1-03'], true);
+    assert.equal(mixedBody.clientState.masteredIds['writing:g1-01'], true);
+  } finally {
+    await srv.close();
+  }
+});
