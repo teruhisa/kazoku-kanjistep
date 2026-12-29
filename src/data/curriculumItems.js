@@ -507,7 +507,7 @@ export const CURRICULUM_ITEMS = Object.freeze([
     vocabMeaningEn: 'presentation / announcement',
     readingSentence: '{自由|じゆう}{研究|けんきゅう}の{結果|けっか}をクラスのみんなの{前|まえ}で[[{発表|はっぴょう}]]しました。',
     readingSentenceEn: 'I presented the results of my independent research in front of the whole class.',
-    writingSentence: '{来週|らいしゅう}の{国語|こくご}の{時間|じかん}に{調べ|しらべ}たことを[[{発表|はっぴょう}]]します。',
+    writingSentence: '{来週|らいしゅう}の{国語|こくご}の{時間|じかん}に{調|しら}べたことを[[{発表|はっぴょう}]]します。',
     writingSentenceEn: 'Next week in Japanese class, I will present what I researched.',
     kanjiNotes: [
       { char: '発', meaningEn: 'emit / launch' },
@@ -591,7 +591,7 @@ export const CURRICULUM_ITEMS = Object.freeze([
     vocabMeaningEn: 'problem / quiz question',
     readingSentence: 'むずかしい{算数|さんすう}の[[{問題|もんだい}]]も、あきらめずに{考|かんが}えました。',
     readingSentenceEn: 'I kept thinking through even the tricky math problem without giving up.',
-    writingSentence: '{今日|きょう}のテストには{漢字|かんじ}の[[{問題|もんだい}]]が{十|じゅう}こありました。',
+    writingSentence: '{今日|きょう}のテストには{漢字|かんじ}の[[{問題|もんだい}]]が{十|じゅっ}こありました。',
     writingSentenceEn: 'Today’s test had ten kanji questions.',
     kanjiNotes: [
       { char: '問', meaningEn: 'question' },
@@ -1007,7 +1007,7 @@ export const CURRICULUM_ITEMS = Object.freeze([
     vocabMeaningEn: 'structure / construction',
     readingSentence: '{理科|りか}の{実験|じっけん}で、{地震|じしん}につよい{建物|たてもの}の[[{構造|こうぞう}]]を{学|まな}びました。',
     readingSentenceEn: 'In a science experiment, we learned about earthquake-resistant building structures.',
-    writingSentence: '{古|ふる}い{木造|もくぞう}の{橋|はし}の[[{構造|こうぞう}]]をスケッチして{調|しら}べました。',
+    writingSentence: '{古|ふる}い{木|き}の{橋|はし}の[[{構造|こうぞう}]]をスケッチして{調|しら}べました。',
     writingSentenceEn: 'I sketched and examined the structure of the old wooden bridge.',
     kanjiNotes: [
       { char: '構', meaningEn: 'construct / posture' },
@@ -1266,7 +1266,7 @@ export const CURRICULUM_ITEMS = Object.freeze([
     vocabMeaningEn: 'haiku poem',
     readingSentence: '{季節|きせつ}の{言葉|ことば}をいれて、{五七五|ごしちご}のリズムで[[{俳句|はいく}]]を{作|つく}りました。',
     readingSentenceEn: 'I included a seasonal word and composed a haiku in 5-7-5 rhythm.',
-    writingSentence: '{夏|なつ}の{夕立|ゆうだち}をテーマにして[[{俳句|はいく}]]を{一句|いっく}よみました。',
+    writingSentence: '{夏|なつ}の{夕立|ゆうだち}をテーマにして[[{俳句|はいく}]]をいっくよみました。',
     writingSentenceEn: 'I composed a haiku on the theme of a summer evening shower.',
     kanjiNotes: [
       { char: '俳', meaningEn: 'haiku / verse' },

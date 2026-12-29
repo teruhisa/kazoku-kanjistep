@@ -332,9 +332,9 @@ test('QA-016: Curriculum items enforce Japanese linguistic and kokugo pedagogy a
   assert.ok(getStrokeDataForChar('星')?.strokeCount > 0);
   assert.ok(getStrokeDataForChar('空')?.strokeCount > 0);
 
-  // 2. g6-12 (俳句): uses authentic haiku counter 一句, never tanka counter 一首
+  // 2. g6-12 (俳句): uses authentic haiku counter いっく (plain kana to avoid leaking 句), never tanka counter 一首
   const g612 = byId.get('g6-12');
-  assert.ok(g612.writingSentence.includes('{一句|いっく}'));
+  assert.ok(g612.writingSentence.includes('いっく'));
   assert.equal(g612.writingSentence.includes('一首'), false);
 
   // 3. g1-04 (山川): accepts both やまかわ and さんせん; さんせん is NOT a distractor
@@ -353,4 +353,72 @@ test('QA-016: Curriculum items enforce Japanese linguistic and kokugo pedagogy a
   const g611 = byId.get('g6-11');
   assert.ok(g611.writingSentence.includes('だれが{犯人|はんにん}かを[[{推理|すいり}]]しました。'));
   assert.equal(g611.writingSentence.includes('{犯人|はんにん}のだれかを'), false);
+});
+
+test('QA-018: Writing sentences never leak target kanji outside [[...]] target spans across all 72 items', () => {
+  assert.equal(CURRICULUM_ITEMS.length, 72);
+
+  for (const item of CURRICULUM_ITEMS) {
+    const remainingSentence = item.writingSentence.replace(/\[\[[^\]]*\]\]/g, '');
+    const targetChars = new Set([
+      ...item.targetKanji,
+      ...getWritingTargetsForItem(item).map((t) => t.char),
+    ]);
+
+    for (const ch of targetChars) {
+      assert.equal(
+        remainingSentence.includes(ch),
+        false,
+        `${item.id}.writingSentence leaks target kanji "${ch}" outside [[...]]: ${item.writingSentence}`
+      );
+    }
+  }
+
+  // Targeted regression checks for QA-018 fixes
+  const byId = new Map(CURRICULUM_ITEMS.map((item) => [item.id, item]));
+  assert.equal(
+    byId.get('g5-09').writingSentence,
+    '{古|ふる}い{木|き}の{橋|はし}の[[{構造|こうぞう}]]をスケッチして{調|しら}べました。'
+  );
+  assert.equal(
+    byId.get('g6-12').writingSentence,
+    '{夏|なつ}の{夕立|ゆうだち}をテーマにして[[{俳句|はいく}]]をいっくよみました。'
+  );
+  assert.ok(byId.get('g3-09').writingSentence.includes('{十|じゅっ}こありました。'));
+});
+
+test('QA-018: All ruby {surface|reading} spans across all 144 sentences contain strictly kanji (or 々) with zero okurigana', () => {
+  assert.equal(CURRICULUM_ITEMS.length, 72);
+
+  const rubyPattern = /\{([^|{}]+)\|([^|{}]+)\}/g;
+  let totalRubySpans = 0;
+
+  for (const item of CURRICULUM_ITEMS) {
+    for (const field of ['readingSentence', 'writingSentence']) {
+      const sentence = item[field];
+      const matches = [...sentence.matchAll(rubyPattern)];
+      assert.ok(matches.length >= 1, `${item.id}.${field} has ruby spans`);
+
+      for (const [, surface, reading] of matches) {
+        totalRubySpans += 1;
+        assert.ok(surface.length >= 1, `${item.id}.${field} ruby surface non-empty`);
+        assert.ok(reading.length >= 1, `${item.id}.${field} ruby reading non-empty`);
+
+        for (const ch of surface) {
+          assert.equal(
+            isKanjiCharacter(ch) || ch === '々',
+            true,
+            `${item.id}.${field} ruby span {${surface}|${reading}} contains non-kanji character "${ch}"`
+          );
+        }
+      }
+    }
+  }
+
+  assert.ok(totalRubySpans > 0);
+
+  // Regression check for g3-04 okurigana fix
+  const g304 = CURRICULUM_ITEMS.find((item) => item.id === 'g3-04');
+  assert.ok(g304.writingSentence.includes('{調|しら}べたこと'));
+  assert.equal(g304.writingSentence.includes('{調べ|しらべ}'), false);
 });
