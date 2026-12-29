@@ -179,6 +179,10 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+function toClampedScoreInt(value) {
+  return Number.isFinite(value) ? clamp(Math.round(value), 0, 100) : 0;
+}
+
 export function resamplePolyline(points, n = RESAMPLE_POINTS) {
   if (!Array.isArray(points) || points.length === 0) return [];
   const count = Number.isFinite(n) ? Math.max(2, Math.floor(n)) : RESAMPLE_POINTS;
@@ -435,8 +439,8 @@ function compareStrokeDescriptors(userStroke, refStroke) {
   const rawScore = posScore * 0.5 + tangentScore * 0.35 + lengthScore * 0.15;
 
   return {
-    score: Math.round(rawScore * dirGate * posGate * bendGate),
-    meanDist: Math.round(meanDist * 10) / 10,
+    score: toClampedScoreInt(rawScore * dirGate * posGate * bendGate),
+    meanDist: Number.isFinite(meanDist) ? Math.round(meanDist * 10) / 10 : 100,
     directionOk: effectiveDirCos >= 0.15,
   };
 }
@@ -583,6 +587,9 @@ function decimateStrokePoints(rawStroke, maxPoints = MAX_POINTS_PER_STROKE) {
 function isValidCoordPoint(pt) {
   return (
     Boolean(pt) &&
+    typeof pt === 'object' &&
+    typeof pt.x === 'number' &&
+    typeof pt.y === 'number' &&
     Number.isFinite(pt.x) &&
     Number.isFinite(pt.y) &&
     Math.abs(pt.x) <= MAX_COORD_ABS &&
@@ -601,8 +608,9 @@ function sanitizeUserStrokes(userStrokes) {
     const decimated = decimateStrokePoints(rawStroke, MAX_POINTS_PER_STROKE);
     const validPts = [];
     for (let p = 0; p < decimated.length; p += 1) {
-      if (isValidCoordPoint(decimated[p])) {
-        validPts.push(decimated[p]);
+      const pt = decimated[p];
+      if (isValidCoordPoint(pt)) {
+        validPts.push({ x: pt.x, y: pt.y });
       }
     }
     if (validPts.length >= 2) {
@@ -742,7 +750,7 @@ export function evaluateKanjiHandwriting(userStrokes, refKanjiData) {
     const matchedComp = matchedIdx >= 0 ? compMatrix[i][matchedIdx] : null;
     const matchedScore = matchedComp ? matchedComp.score : 0;
     const orderedScore = i < normUser.length ? compMatrix[i][i].score : 0;
-    const blended = Math.round(orderedScore * 0.35 + matchedScore * 0.65);
+    const blended = toClampedScoreInt(orderedScore * 0.35 + matchedScore * 0.65);
 
     blendedSum += blended;
     matchedScores.push(matchedScore);
@@ -772,7 +780,7 @@ export function evaluateKanjiHandwriting(userStrokes, refKanjiData) {
   const span = Math.max(rawBbox.width, rawBbox.height);
   const sizeFactor = span < 12 ? 0.35 : span < 22 ? 0.75 : 1;
 
-  const finalScore = Math.round((shapeScore * 0.78 + countScore * 0.22) * sizeFactor);
+  const finalScore = toClampedScoreInt((shapeScore * 0.78 + countScore * 0.22) * sizeFactor);
   const passed =
     finalScore >= PASS_THRESHOLD &&
     shapeScore >= SHAPE_SCORE_FLOOR &&

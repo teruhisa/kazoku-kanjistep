@@ -372,3 +372,82 @@ test('QA-008: Fresh startup boots as pencil-workbench on empty dataDir or pencil
     await bentoSrv.close();
   }
 });
+
+test('QA-014: malformed percent-encoding, non-object command payload, and malformed boxStrokes never return HTTP 500 or null/NaN scores', async () => {
+  const srv = await startTempServer();
+  try {
+    // 1. Malformed percent-encoding on /api/kanji-strokes/:char -> HTTP 400 (NOT 500)
+    const badEncodeRes = await fetch(`${srv.baseUrl}/api/kanji-strokes/%E0%A4%A`);
+    assert.equal(badEncodeRes.status, 400);
+    const badEncodeBody = await badEncodeRes.json();
+    assert.equal(badEncodeBody.error, 'Invalid kanji character encoding');
+
+    // 2. Non-plain-object payload on POST /api/command -> HTTP 400 cleanly (NOT 500)
+    for (const badPayload of [null, [], 'not-an-object', 42]) {
+      const badPayloadRes = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'submit_writing', payload: badPayload }),
+      });
+      assert.equal(badPayloadRes.status, 400, `Expected HTTP 400 for payload=${JSON.stringify(badPayload)}`);
+      const errBody = await badPayloadRes.json();
+      assert.equal(typeof errBody.error, 'string');
+    }
+
+    // Enter writing mode for submit_writing contract checks
+    const writingInitRes = await fetch(`${srv.baseUrl}/api/state?grade=1&mode=writing`);
+    assert.equal(writingInitRes.status, 200);
+    const writingInit = await writingInitRes.json();
+    const writingState = writingInit.clientState;
+
+    const malformedBoxCases = [
+      { label: '[[[null, null]]]', boxStrokes: [[[null, null]]] },
+      { label: '[[[{}, {}]]]', boxStrokes: [[[{}, {}]]] },
+      { label: '[[[{ x: NaN, y: 10 }, { x: 20, y: 30 }]]]', boxStrokes: [[[{ x: NaN, y: 10 }, { x: 20, y: 30 }]]] },
+      {
+        label: '[[[{ x: NaN, y: Infinity }, { x: "1", y: 2 }]]]',
+        boxStrokes: [[[{ x: NaN, y: Infinity }, { x: '1', y: 2 }]]],
+      },
+      { label: '"not-an-array"', boxStrokes: 'not-an-array' },
+      { label: 'null', boxStrokes: null },
+    ];
+
+    for (const { label, boxStrokes } of malformedBoxCases) {
+      const res = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: writingState,
+          command: 'submit_writing',
+          payload: { boxStrokes },
+        }),
+      });
+      assert.equal(res.status, 200, `Expected HTTP 200 for boxStrokes=${label}`);
+
+      const rawText = await res.text();
+      assert.equal(rawText.includes('NaN'), false, `Serialized response must not contain NaN for ${label}`);
+
+      const data = JSON.parse(rawText);
+      const writingResult = data.clientState.session.attempt.writingResult;
+      assert.ok(writingResult, `Expected writingResult for ${label}`);
+      assert.equal(Number.isInteger(writingResult.averageScore), true, `averageScore must be finite integer for ${label}`);
+      assert.equal(writingResult.averageScore, 0, `Expected averageScore === 0 for ${label}`);
+      assert.ok(writingResult.boxes.length >= 1);
+
+      for (const box of writingResult.boxes) {
+        assert.equal(Number.isInteger(box.score), true, `box.score must be finite integer for ${label}`);
+        assert.equal(box.score, 0, `Expected box.score === 0 for ${label}`);
+      }
+      for (const sduiBox of data.card.writingExercise.boxes) {
+        assert.equal(Number.isInteger(sduiBox.evaluation.score), true);
+        assert.equal(sduiBox.evaluation.score, 0);
+      }
+
+      const serializedResult = JSON.stringify(writingResult);
+      assert.equal(serializedResult.includes('null'), false, `writingResult JSON must have ZERO null for ${label}`);
+      assert.equal(serializedResult.includes('NaN'), false, `writingResult JSON must have ZERO NaN for ${label}`);
+    }
+  } finally {
+    await srv.close();
+  }
+});

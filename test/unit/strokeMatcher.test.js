@@ -414,3 +414,28 @@ test('QA-004 robustness: zero-length duplicate-point stroke receives no tangent 
   assert.equal(resKawa.passed, false, `Zero-length strokes must fail 川, got score=${resKawa.score}`);
   assert.ok(resKawa.score < 30, `Zero-length strokes score should be very low, got ${resKawa.score}`);
 });
+
+test('QA-014: evaluateKanjiHandwriting handles null, non-array, empty-object, and NaN/Infinity/string point strokes with finite integer score === 0', () => {
+  const gaku = KANJI_BY_CHAR['学'];
+  const malformedInputs = [
+    null,
+    undefined,
+    'bad',
+    123,
+    [[null, null]],
+    [[{}, {}]],
+    [[{ x: Number.NaN, y: Number.POSITIVE_INFINITY }, { x: '1', y: 2 }]],
+    [[{ x: Number.NaN, y: 10 }, { x: 20, y: 30 }]],
+  ];
+
+  for (const input of malformedInputs) {
+    const res = evaluateKanjiHandwriting(input, gaku);
+    assert.equal(res.passed, false);
+    assert.equal(Number.isInteger(res.score), true);
+    assert.equal(res.score, 0);
+    assert.equal(res.userStrokeCount, 0);
+    const json = JSON.stringify(res);
+    assert.equal(json.includes('null'), false);
+    assert.equal(json.includes('NaN'), false);
+  }
+});

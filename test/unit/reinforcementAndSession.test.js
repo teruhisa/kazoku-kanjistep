@@ -491,3 +491,32 @@ test('QA-012: cross-grade reinforcement queues all grades (active grade first), 
   );
   assert.equal(completePayload.sessionProgress.completionSummaryEn.includes('Grade 1'), false);
 });
+
+test('QA-014: submitWritingAttempt never throws or produces null/NaN scores for malformed boxStrokes or null options', () => {
+  const writingState = createInitialAppState({ grade: 1, mode: 'writing' });
+  const cases = [
+    null,
+    { boxStrokes: null },
+    { boxStrokes: 'bad' },
+    { boxStrokes: [[[null, null]]] },
+    { boxStrokes: [[[{}, {}]]] },
+    { boxStrokes: [[[{ x: Number.NaN, y: Number.POSITIVE_INFINITY }, { x: '1', y: 2 }]]] },
+  ];
+
+  for (const input of cases) {
+    const next = submitWritingAttempt(writingState, input);
+    const result = next.session.attempt.writingResult;
+    assert.ok(result);
+    assert.equal(result.passed, false);
+    assert.equal(Number.isInteger(result.averageScore), true);
+    assert.equal(result.averageScore, 0);
+    assert.ok(result.boxes.length >= 1);
+    for (const box of result.boxes) {
+      assert.equal(Number.isInteger(box.score), true);
+      assert.equal(box.score, 0);
+    }
+    const serialized = JSON.stringify(result);
+    assert.equal(serialized.includes('null'), false);
+    assert.equal(serialized.includes('NaN'), false);
+  }
+});

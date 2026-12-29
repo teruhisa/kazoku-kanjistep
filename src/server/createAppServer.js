@@ -49,6 +49,10 @@ const MIME_TYPES = Object.freeze({
   '.ico': 'image/x-icon',
 });
 
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
 function sendJson(res, statusCode, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
@@ -213,13 +217,16 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
       // Stateless Command Dispatcher (zero learner-state.json disk writes)
       if (req.method === 'POST' && pathname === '/api/command') {
         const body = await readJsonBody(req);
-        if (!body || typeof body.command !== 'string') {
+        if (!isPlainObject(body) || typeof body.command !== 'string') {
           return sendJson(res, 400, { error: 'Missing required string field: command' });
+        }
+        if (body.payload !== undefined && !isPlainObject(body.payload)) {
+          return sendJson(res, 400, { error: 'Invalid command payload: must be a plain object' });
         }
         const baseState = hydrateLearnerState(body.state, {
           defaultDesignCandidate: getDefaultDesignSlug(),
         });
-        const nextState = applyCommand(baseState, body.command, body.payload || {});
+        const nextState = applyCommand(baseState, body.command, body.payload ?? {});
         return sendJson(res, 200, {
           ...buildSduiPayload(nextState),
           clientState: nextState,
@@ -228,7 +235,12 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
 
       // KanjiVG stroke order data endpoint
       if (req.method === 'GET' && pathname.startsWith('/api/kanji-strokes/')) {
-        const char = decodeURIComponent(pathname.slice('/api/kanji-strokes/'.length));
+        let char;
+        try {
+          char = decodeURIComponent(pathname.slice('/api/kanji-strokes/'.length));
+        } catch {
+          return sendJson(res, 400, { error: 'Invalid kanji character encoding' });
+        }
         const strokes = getStrokeDataForChar(char);
         if (!strokes) {
           return sendJson(res, 404, { error: `No stroke data found for '${char}'` });

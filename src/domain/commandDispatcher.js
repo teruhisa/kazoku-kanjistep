@@ -21,7 +21,9 @@ import {
 } from './sessionEngine.js';
 import { getCandidateBySlug } from '../data/designCandidates.js';
 
-export function applyCommand(state, command, payload = {}) {
+export function applyCommand(state, command, rawPayload = {}) {
+  const payload =
+    rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload) ? rawPayload : {};
   switch (command) {
     case 'select_grade': {
       if (!isValidElementaryGrade(payload.grade)) {
@@ -73,7 +75,7 @@ export function applyCommand(state, command, payload = {}) {
       return submitReadingAnswer(state, payload.answer ?? '');
     case 'submit_writing':
       return submitWritingAttempt(state, {
-        boxStrokes: payload.boxStrokes || [],
+        boxStrokes: Array.isArray(payload.boxStrokes) ? payload.boxStrokes : [],
         selfApproved: Boolean(payload.selfApproved),
       });
     case 'give_up':

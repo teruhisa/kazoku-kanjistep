@@ -340,6 +340,10 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
   };
 }
 
+function toSafeScoreInt(value) {
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 0;
+}
+
 /**
  * Evaluates free-form writing strokes submitted across all character boxes for the active item.
  * `boxStrokes` is an array matching `getWritingTargetsForItem(item)` where each element is
@@ -347,7 +351,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
  */
 export function submitWritingAttempt(
   state,
-  { boxStrokes = [], selfApproved = false } = {},
+  options = {},
   nowIso = new Date().toISOString()
 ) {
   const item = getCurrentSessionItem(state);
@@ -356,15 +360,23 @@ export function submitWritingAttempt(
   const attempt = state.session.attempt;
   if (isAttemptResolved(attempt)) return state;
 
+  const safeOptions = options && typeof options === 'object' ? options : {};
+  const safeBoxStrokes = Array.isArray(safeOptions.boxStrokes) ? safeOptions.boxStrokes : [];
+  const selfApproved = Boolean(safeOptions.selfApproved);
+
   const targets = getWritingTargetsForItem(item);
   const perBoxResults = targets.map((target, idx) => {
-    const strokes = Array.isArray(boxStrokes[idx]) ? boxStrokes[idx] : [];
-    return evaluateKanjiHandwriting(strokes, target.strokes);
+    const strokes = Array.isArray(safeBoxStrokes[idx]) ? safeBoxStrokes[idx] : [];
+    const evalResult = evaluateKanjiHandwriting(strokes, target.strokes);
+    return {
+      ...evalResult,
+      score: toSafeScoreInt(evalResult?.score),
+    };
   });
 
   const avgScore =
     perBoxResults.length > 0
-      ? Math.round(perBoxResults.reduce((sum, r) => sum + r.score, 0) / perBoxResults.length)
+      ? toSafeScoreInt(perBoxResults.reduce((sum, r) => sum + r.score, 0) / perBoxResults.length)
       : 0;
   const allBoxesDrawn = perBoxResults.every((r) => r.userStrokeCount > 0);
   const allPassed = selfApproved ? allBoxesDrawn : perBoxResults.every((r) => r.passed);
