@@ -52,6 +52,31 @@ const MIME_TYPES = Object.freeze({
 const MAX_JSON_BODY_BYTES = 512 * 1024;
 const MAX_OVERSIZED_DRAIN_BYTES = 4 * 1024 * 1024;
 const OVERSIZED_DRAIN_GRACE_MS = 150;
+const REQUEST_BASE_ORIGIN = 'http://127.0.0.1';
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+export function parseRequestUrl(rawUrl) {
+  const target = rawUrl == null || rawUrl === '' ? '/' : rawUrl;
+  if (
+    typeof target !== 'string' ||
+    !target.startsWith('/') ||
+    target.startsWith('//') ||
+    target.startsWith('/\\') ||
+    CONTROL_CHAR_RE.test(target)
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(target, REQUEST_BASE_ORIGIN);
+    if (parsed.origin !== REQUEST_BASE_ORIGIN) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -323,7 +348,10 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
 
   const server = http.createServer(async (req, res) => {
     try {
-      const url = new URL(req.url || '/', 'http://127.0.0.1');
+      const url = parseRequestUrl(req.url);
+      if (!url) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid request URL' });
+      }
       const pathname = url.pathname;
 
       // Health endpoint

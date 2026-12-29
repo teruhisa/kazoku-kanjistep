@@ -5,7 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { createAppServer, readJsonBody } from '../../src/server/createAppServer.js';
+import { createAppServer, parseRequestUrl, readJsonBody } from '../../src/server/createAppServer.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../../src/data/designCandidates.js';
 import { getStrokeDataForChar } from '../../src/domain/curriculum.js';
 import { parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
@@ -1018,4 +1018,121 @@ test('QA-038: readJsonBody guards nextTick error after sync aborted on destroy(e
   assert.equal(alreadyEnded.readableEnded, true);
   const emptyBody = await readJsonBody(alreadyEnded);
   assert.deepEqual(emptyBody, {});
+});
+
+test('QA-049: parseRequestUrl and createAppServer reject malformed and protocol-relative request URLs with HTTP 400', async () => {
+  // 1. Unit checks for parseRequestUrl
+  assert.equal(parseRequestUrl(undefined)?.pathname, '/');
+  assert.equal(parseRequestUrl(null)?.pathname, '/');
+  assert.equal(parseRequestUrl('')?.pathname, '/');
+
+  const validPaths = [
+    { raw: '/', pathname: '/' },
+    { raw: '/api/health', pathname: '/api/health' },
+    { raw: '/api/state?grade=1&mode=reading', pathname: '/api/state', grade: '1', mode: 'reading' },
+    { raw: '/api/kanji-strokes/%E5%AD%A6', pathname: '/api/kanji-strokes/%E5%AD%A6' },
+    { raw: '/prototypes', pathname: '/prototypes' },
+  ];
+  for (const { raw, pathname, grade, mode } of validPaths) {
+    const parsed = parseRequestUrl(raw);
+    assert.ok(parsed, `Expected parseRequestUrl(${JSON.stringify(raw)}) to succeed`);
+    assert.equal(parsed.origin, 'http://127.0.0.1');
+    assert.equal(parsed.pathname, pathname);
+    if (grade) assert.equal(parsed.searchParams.get('grade'), grade);
+    if (mode) assert.equal(parsed.searchParams.get('mode'), mode);
+  }
+
+  const invalidUnitInputs = [
+    '//[invalid',
+    '//127.0.0.1:99999/api/health',
+    '//evil.com/api/health',
+    '/\\evil.com/api/health',
+    'http://evil.com/api/health',
+    'http://127.0.0.1/api/health',
+    '//127.0.0.1/api/health',
+    '/\t/evil.com/api/health',
+    '/api/health\x00',
+    '/api/health\x7f',
+    '*',
+    123,
+    {},
+  ];
+  for (const raw of invalidUnitInputs) {
+    assert.equal(
+      parseRequestUrl(raw),
+      null,
+      `Expected parseRequestUrl(${JSON.stringify(raw)}) to return null`
+    );
+  }
+
+  // 2. Live HTTP contract tests via raw http.request
+  const srv = await startTempServer();
+  const { port } = new URL(srv.baseUrl);
+
+  function rawGet(requestPath) {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: Number(port),
+          method: 'GET',
+          path: requestPath,
+        },
+        (res) => {
+          let raw = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk) => {
+            raw += chunk;
+          });
+          res.on('error', reject);
+          res.on('end', () => {
+            try {
+              resolve({
+                statusCode: res.statusCode,
+                headers: res.headers,
+                body: JSON.parse(raw),
+              });
+            } catch (parseErr) {
+              reject(new Error(`Expected JSON response for ${requestPath}, got: ${raw} (${parseErr.message})`));
+            }
+          });
+        }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  try {
+    const badHttpPaths = [
+      '//[invalid',
+      '//127.0.0.1:99999/api/health',
+      '//evil.com/api/health',
+      '/\\evil.com/api/health',
+      'http://evil.com/api/health',
+      '//evil.com/index.html',
+    ];
+
+    for (const badPath of badHttpPaths) {
+      const result = await rawGet(badPath);
+      assert.equal(result.statusCode, 400, `Expected HTTP 400 for GET ${badPath}`);
+      assert.match(result.headers['content-type'] || '', /application\/json/);
+      assert.equal(result.body.ok, false, `Expected ok=false for GET ${badPath}`);
+      assert.equal(result.body.error, 'Invalid request URL');
+    }
+
+    // Normal origin-form requests still succeed on the same server
+    const healthResult = await rawGet('/api/health');
+    assert.equal(healthResult.statusCode, 200);
+    assert.equal(healthResult.body.ok, true);
+    assert.equal(healthResult.body.app, 'jyouyou-kanji-learner');
+
+    const stateResult = await rawGet('/api/state?grade=1&mode=reading');
+    assert.equal(stateResult.statusCode, 200);
+    assert.equal(stateResult.body.schemaVersion, 'uibuilder.v1');
+    assert.equal(stateResult.body.preferences.grade, 1);
+    assert.equal(stateResult.body.preferences.mode, 'reading');
+  } finally {
+    await srv.close();
+  }
 });
