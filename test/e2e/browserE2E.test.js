@@ -2303,6 +2303,195 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     );
     assert.equal(bannerAfterSuccess, false, 'QA-022: Next successful command must clear inline-error-banner automatically');
 
+    // 13. QA-030: Clicking the already-active Grade tab or already-active Mode button mid-session
+    //     must be a safe no-op that preserves card index, session counters, reading draft, and drawn strokes,
+    //     while still allowing exit from Reinforcement or restart from a finished session!
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // 13a. Reading Mode on Card 2: advance cleanly from Card 1 -> Card 2, type draft, then click active Reading & 小1 buttons
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'gakkou';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+      document.querySelector('[data-testid="next-item-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    const qa030ReadingAudit = await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'せん';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const before = window.__KANJI_APP__.getState();
+      const snapshot = (s) => ({
+        grade: s.preferences.grade,
+        mode: s.preferences.mode,
+        source: s.sessionProgress.source,
+        currentIndex: s.sessionProgress.currentIndex,
+        cleanCorrectCount: s.sessionProgress.cleanCorrectCount,
+        itemId: s.card.itemId,
+        draft: document.querySelector('[data-testid="reading-text-input"]')?.value || '',
+      });
+
+      const snapBefore = snapshot(before);
+
+      document.querySelector('[data-testid="mode-btn-reading"]').click();
+      const snapAfterActiveModeClick = snapshot(window.__KANJI_APP__.getState());
+
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      const snapAfterActiveGradeClick = snapshot(window.__KANJI_APP__.getState());
+
+      return { snapBefore, snapAfterActiveModeClick, snapAfterActiveGradeClick };
+    })()`);
+    assert.equal(qa030ReadingAudit.snapBefore.currentIndex, 1, 'QA-030: Expected to be on Reading Card 2 (index 1)');
+    assert.equal(qa030ReadingAudit.snapBefore.itemId, 'g1-02');
+    assert.equal(qa030ReadingAudit.snapBefore.cleanCorrectCount, 1);
+    assert.equal(qa030ReadingAudit.snapBefore.draft, 'せん');
+    assert.deepEqual(
+      qa030ReadingAudit.snapAfterActiveModeClick,
+      qa030ReadingAudit.snapBefore,
+      'QA-030: Clicking already-active Reading mode button on Card 2 must be a no-op without resetting to Card 1'
+    );
+    assert.deepEqual(
+      qa030ReadingAudit.snapAfterActiveGradeClick,
+      qa030ReadingAudit.snapBefore,
+      'QA-030: Clicking already-active 小1 grade tab on Card 2 must be a no-op without resetting to Card 1'
+    );
+
+    // 13b. Writing Mode mid-session: advance to Card 2 (skipCount=1), draw strokes in Box 1 (kanji-canvas-0),
+    //      then click already-active Writing button AND already-active 小1 grade tab -> all state & strokes stay 100% intact!
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    await browser.evaluate(`document.querySelector('[data-testid="skip-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    await sleep(100);
+
+    const qa030WritingAudit = await browser.evaluate(`(() => {
+      const drawStroke = (canvas, pts) => {
+        const rect = canvas.getBoundingClientRect();
+        const mk = (type, pt) => new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.65, button: 0,
+          clientX: rect.left + (pt.x / 100) * rect.width,
+          clientY: rect.top + (pt.y / 100) * rect.height,
+        });
+        canvas.dispatchEvent(mk('pointerdown', pts[0]));
+        for (let i = 1; i < pts.length; i++) canvas.dispatchEvent(mk('pointermove', pts[i]));
+        canvas.dispatchEvent(mk('pointerup', pts[pts.length - 1]));
+      };
+
+      const c0 = document.querySelector('[data-testid="kanji-canvas-0"]');
+      drawStroke(c0, [{ x: 20, y: 25 }, { x: 80, y: 25 }]);
+      drawStroke(c0, [{ x: 50, y: 20 }, { x: 50, y: 80 }]);
+
+      const snapshot = () => {
+        const s = window.__KANJI_APP__.getState();
+        const pad0 = window.__KANJI_APP__.getPads()[0];
+        return {
+          grade: s.preferences.grade,
+          mode: s.preferences.mode,
+          source: s.sessionProgress.source,
+          currentIndex: s.sessionProgress.currentIndex,
+          skipCount: s.sessionProgress.skipCount,
+          itemId: s.card.itemId,
+          pad0StrokeCount: pad0 ? pad0.getStrokeCount() : -1,
+        };
+      };
+
+      const snapBefore = snapshot();
+      const pad0RefBefore = window.__KANJI_APP__.getPads()[0];
+
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+      const snapAfterActiveModeClick = snapshot();
+      const samePadAfterModeClick = window.__KANJI_APP__.getPads()[0] === pad0RefBefore;
+
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      const snapAfterActiveGradeClick = snapshot();
+      const samePadAfterGradeClick = window.__KANJI_APP__.getPads()[0] === pad0RefBefore;
+
+      return {
+        snapBefore,
+        snapAfterActiveModeClick,
+        snapAfterActiveGradeClick,
+        samePadAfterModeClick,
+        samePadAfterGradeClick,
+      };
+    })()`);
+    assert.equal(qa030WritingAudit.snapBefore.grade, 1);
+    assert.equal(qa030WritingAudit.snapBefore.mode, 'writing');
+    assert.equal(qa030WritingAudit.snapBefore.currentIndex, 1);
+    assert.equal(qa030WritingAudit.snapBefore.skipCount, 1);
+    assert.equal(qa030WritingAudit.snapBefore.itemId, 'g1-02');
+    assert.equal(qa030WritingAudit.snapBefore.pad0StrokeCount, 2);
+    assert.deepEqual(
+      qa030WritingAudit.snapAfterActiveModeClick,
+      qa030WritingAudit.snapBefore,
+      'QA-030: Clicking already-active Writing mode button must preserve card index, session counters, and pad0 strokes'
+    );
+    assert.equal(qa030WritingAudit.samePadAfterModeClick, true, 'QA-030: Active Writing mode click must not re-mount canvas pad');
+    assert.deepEqual(
+      qa030WritingAudit.snapAfterActiveGradeClick,
+      qa030WritingAudit.snapBefore,
+      'QA-030: Clicking already-active 小1 grade tab in Writing Mode must preserve card index, session counters, and pad0 strokes'
+    );
+    assert.equal(qa030WritingAudit.samePadAfterGradeClick, true, 'QA-030: Active grade tab click must not re-mount canvas pad');
+
+    // 13c. Allowed actions still work: exiting Reinforcement via active 小1 tab AND restarting a finished session
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="learning-bank-toggle"]').click();
+      document.querySelector('[data-testid="practice-writing-bank-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    const qa030ReinfExit = await browser.evaluate(`(() => {
+      const before = window.__KANJI_APP__.getState().sessionProgress;
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      const after = window.__KANJI_APP__.getState().sessionProgress;
+      return {
+        sourceBefore: before.source,
+        sourceAfter: after.source,
+        indexAfter: after.currentIndex,
+      };
+    })()`);
+    assert.equal(qa030ReinfExit.sourceBefore, 'reinforcement');
+    assert.equal(qa030ReinfExit.sourceAfter, 'curriculum', 'QA-030: Clicking active grade tab during Reinforcement must still exit to curriculum');
+    assert.equal(qa030ReinfExit.indexAfter, 0);
+
+    // Finish the 1-item Writing Reinforcement session, then verify clicking active Writing mode button restarts it
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="learning-bank-toggle"]').click();
+      document.querySelector('[data-testid="practice-writing-bank-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="next-item-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    const qa030RestartFromFinished = await browser.evaluate(`(() => {
+      const finishedBefore = window.__KANJI_APP__.getState().sessionProgress.finished;
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+      const afterModeClick = window.__KANJI_APP__.getState().sessionProgress;
+      // Finish again, then restart Curriculum via active 小1 grade tab
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="next-item-btn"]').click();
+      const finishedBeforeGradeClick = window.__KANJI_APP__.getState().sessionProgress.finished;
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      const afterGradeClick = window.__KANJI_APP__.getState().sessionProgress;
+      return {
+        finishedBefore,
+        finishedAfterModeClick: afterModeClick.finished,
+        sourceAfterModeClick: afterModeClick.source,
+        finishedBeforeGradeClick,
+        finishedAfterGradeClick: afterGradeClick.finished,
+        sourceAfterGradeClick: afterGradeClick.source,
+      };
+    })()`);
+    assert.equal(qa030RestartFromFinished.finishedBefore, true);
+    assert.equal(qa030RestartFromFinished.finishedAfterModeClick, false, 'QA-030: Clicking active mode button on finished session must restart');
+    assert.equal(qa030RestartFromFinished.sourceAfterModeClick, 'reinforcement');
+    assert.equal(qa030RestartFromFinished.finishedBeforeGradeClick, true);
+    assert.equal(qa030RestartFromFinished.finishedAfterGradeClick, false, 'QA-030: Clicking active grade tab on finished session must restart curriculum');
+    assert.equal(qa030RestartFromFinished.sourceAfterGradeClick, 'curriculum');
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

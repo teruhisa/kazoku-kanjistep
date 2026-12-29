@@ -1058,18 +1058,30 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
 function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="select-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const targetGrade = Number(btn.dataset.grade);
+      if (
+        targetGrade === payload.preferences.grade &&
+        payload.sessionProgress?.source === 'curriculum' &&
+        !payload.sessionProgress?.finished
+      ) {
+        return;
+      }
       resetWritingCardState();
       clearReadingDraft();
-      dispatchCommand('select_grade', { grade: Number(btn.dataset.grade) });
+      dispatchCommand('select_grade', { grade: targetGrade });
     });
   });
 
   rootEl.querySelectorAll('[data-action="set-mode"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const targetMode = btn.dataset.mode;
+      if (targetMode === payload.preferences.mode && !payload.sessionProgress?.finished) {
+        return;
+      }
       resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('set_mode', {
-        mode: btn.dataset.mode,
+        mode: targetMode,
         source:
           currentPayload?.sessionProgress?.source === 'reinforcement'
             ? 'reinforcement'
