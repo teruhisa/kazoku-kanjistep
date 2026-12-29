@@ -610,3 +610,61 @@ test('QA-024: Corrupted/eliminated design-selection.json sanitizes cleanly and n
     await postSrv.close();
   }
 });
+
+test('QA-026: POST /api/command submit_reading with non-string or blank answer keeps pending status, zero Learning Bank penalty, and submittedReading=null', async () => {
+  const srv = await startTempServer();
+  try {
+    const init = await (await fetch(`${srv.baseUrl}/api/state?grade=1&mode=reading`)).json();
+    let clientState = init.clientState;
+
+    const invalidCases = [
+      { label: 'object payload', payload: { answer: { foo: 'bar' } } },
+      { label: 'numeric payload', payload: { answer: 123 } },
+      { label: 'whitespace-only payload', payload: { answer: '   ' } },
+    ];
+
+    for (const { label, payload } of invalidCases) {
+      const res = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: clientState,
+          command: 'submit_reading',
+          payload,
+        }),
+      });
+      assert.equal(res.status, 200, `Expected HTTP 200 for ${label}`);
+      const data = await res.json();
+      assert.equal(data.card.attempt.status, 'pending', `Expected status=pending for ${label}`);
+      assert.equal(data.learningBank.allGrades.activeCount, 0, `Expected activeCount=0 for ${label}`);
+      assert.equal(data.card.readingExercise.submittedReading, null, `Expected SDUI submittedReading=null for ${label}`);
+      assert.equal(
+        data.clientState.session.attempt.submittedReading,
+        null,
+        `Expected clientState submittedReading=null for ${label}`
+      );
+      assert.equal(data.card.attempt.feedbackJa, 'よみかたを入力してからチェックしよう！');
+      assert.equal(data.card.attempt.feedbackEn, 'Type the reading before checking.');
+      clientState = data.clientState;
+    }
+
+    // Valid reading with leading/trailing spaces succeeds and stores trimmed string
+    const validRes = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        state: clientState,
+        command: 'submit_reading',
+        payload: { answer: '  がっこう  ' },
+      }),
+    });
+    assert.equal(validRes.status, 200);
+    const validData = await validRes.json();
+    assert.equal(validData.card.attempt.status, 'correct');
+    assert.equal(validData.learningBank.allGrades.activeCount, 0);
+    assert.equal(validData.card.readingExercise.submittedReading, 'がっこう');
+    assert.equal(validData.clientState.session.attempt.submittedReading, 'がっこう');
+  } finally {
+    await srv.close();
+  }
+});

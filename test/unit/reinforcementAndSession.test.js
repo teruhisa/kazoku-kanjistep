@@ -24,6 +24,7 @@ import {
 import { evaluateKanjiHandwriting, parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
+import { applyCommand } from '../../src/domain/commandDispatcher.js';
 
 test('reinforcementEngine tracks Hint/GiveUp/Skip independently per mode and graduates after 2 clean recalls', () => {
   let bank = createEmptyLearningBank();
@@ -762,4 +763,58 @@ test('QA-019: blank/partial writing guard avoids Learning Bank penalty, retry-th
   // 5. Hydrator preserves lastReason === 'correct_after_retry' across JSON round-trip
   const rehydrated = hydrateLearnerState(JSON.parse(JSON.stringify(readingRetryCorrect)));
   assert.equal(rehydrated.learningBank['reading:g1-01'].lastReason, 'correct_after_retry');
+});
+
+test('QA-026: submit_reading and submitReadingAnswer reject non-string or blank answers without penalizing Learning Bank or polluting submittedReading', () => {
+  const initState = createInitialAppState({ grade: 1, mode: 'reading' });
+  const invalidPayloads = [
+    { answer: { foo: 'bar' } },
+    { answer: 123 },
+    { answer: '   ' },
+    { answer: '' },
+    { answer: null },
+    { answer: ['がっこう'] },
+  ];
+
+  // 1. Direct submitReadingAnswer and applyCommand('submit_reading') on pending item
+  for (const payload of invalidPayloads) {
+    const viaDirect = submitReadingAnswer(initState, payload.answer);
+    assert.equal(viaDirect.session.attempt.status, 'pending');
+    assert.equal(viaDirect.session.attempt.submittedReading, null);
+    assert.equal(viaDirect.session.attempt.recordedInBank, false);
+    assert.equal(viaDirect.learningBank, initState.learningBank);
+    assert.equal(getActiveBankEntries(viaDirect.learningBank).length, 0);
+    assert.equal(viaDirect.session.attempt.feedbackJa, 'よみかたを入力してからチェックしよう！');
+    assert.equal(viaDirect.session.attempt.feedbackEn, 'Type the reading before checking.');
+
+    const viaDispatcher = applyCommand(initState, 'submit_reading', payload);
+    assert.equal(viaDispatcher.session.attempt.status, 'pending');
+    assert.equal(viaDispatcher.session.attempt.submittedReading, null);
+    assert.equal(viaDispatcher.session.attempt.recordedInBank, false);
+    assert.equal(viaDispatcher.learningBank, initState.learningBank);
+    assert.equal(getActiveBankEntries(viaDispatcher.learningBank).length, 0);
+    assert.equal(viaDispatcher.session.attempt.feedbackJa, 'よみかたを入力してからチェックしよう！');
+    assert.equal(viaDispatcher.session.attempt.feedbackEn, 'Type the reading before checking.');
+  }
+
+  // 2. Non-string or blank submission after an 'incorrect' attempt preserves status, prior submittedReading, and wrongCount
+  const afterWrong = applyCommand(initState, 'submit_reading', { answer: '  まちがい  ' });
+  assert.equal(afterWrong.session.attempt.status, 'incorrect');
+  assert.equal(afterWrong.session.attempt.submittedReading, 'まちがい');
+  assert.equal(afterWrong.learningBank['reading:g1-01'].wrongCount, 1);
+
+  for (const payload of [{ answer: { foo: 'bar' } }, { answer: 123 }, { answer: '   ' }]) {
+    const afterBlankRetry = applyCommand(afterWrong, 'submit_reading', payload);
+    assert.equal(afterBlankRetry.session.attempt.status, 'incorrect');
+    assert.equal(afterBlankRetry.session.attempt.submittedReading, 'まちがい');
+    assert.equal(afterBlankRetry.learningBank['reading:g1-01'].wrongCount, 1);
+    assert.equal(afterBlankRetry.session.attempt.feedbackJa, 'よみかたを入力してからチェックしよう！');
+    assert.equal(afterBlankRetry.session.attempt.feedbackEn, 'Type the reading before checking.');
+  }
+
+  // 3. Valid string answer with surrounding whitespace trims cleanly and stores strictly a string
+  const afterValid = applyCommand(initState, 'submit_reading', { answer: '  がっこう  ' });
+  assert.equal(afterValid.session.attempt.status, 'correct');
+  assert.equal(typeof afterValid.session.attempt.submittedReading, 'string');
+  assert.equal(afterValid.session.attempt.submittedReading, 'がっこう');
 });

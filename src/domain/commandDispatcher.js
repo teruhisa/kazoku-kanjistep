@@ -72,7 +72,7 @@ export function applyCommand(state, command, rawPayload = {}) {
     case 'activate_choice_hint':
       return activateChoiceHint(state);
     case 'submit_reading':
-      return submitReadingAnswer(state, payload.answer ?? '');
+      return submitReadingAnswer(state, typeof payload.answer === 'string' ? payload.answer : '');
     case 'submit_writing':
       return submitWritingAttempt(state, {
         boxStrokes: Array.isArray(payload.boxStrokes) ? payload.boxStrokes : [],

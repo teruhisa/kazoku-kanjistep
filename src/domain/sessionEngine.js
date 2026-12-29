@@ -262,9 +262,24 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
   const attempt = state.session.attempt;
   if (isAttemptResolved(attempt)) return state;
 
+  const trimmedAnswer = typeof rawAnswer === 'string' ? rawAnswer.trim() : '';
+  if (trimmedAnswer.length === 0) {
+    return {
+      ...state,
+      session: {
+        ...state.session,
+        attempt: {
+          ...attempt,
+          feedbackJa: 'よみかたを入力してからチェックしよう！',
+          feedbackEn: 'Type the reading before checking.',
+        },
+      },
+    };
+  }
+
   const prompt = getReadingPromptForItem(item);
   const activeTarget = getActiveTargetForItem(item, 'reading');
-  const normalized = normalizeJapaneseReading(rawAnswer);
+  const normalized = normalizeJapaneseReading(trimmedAnswer);
   const acceptedReadings =
     Array.isArray(prompt.acceptedReadings) && prompt.acceptedReadings.length > 0
       ? prompt.acceptedReadings
@@ -340,7 +355,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
         attempt: {
           ...attempt,
           status: 'correct',
-          submittedReading: rawAnswer,
+          submittedReading: trimmedAnswer,
           feedbackJa,
           feedbackEn,
           recordedInBank,
@@ -365,7 +380,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
       attempt: {
         ...attempt,
         status: 'incorrect',
-        submittedReading: rawAnswer,
+        submittedReading: trimmedAnswer,
         recordedInBank: true,
         feedbackJa: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
         feedbackEn: 'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
