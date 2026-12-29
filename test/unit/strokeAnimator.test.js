@@ -53,8 +53,10 @@ function createMockElement(tagName) {
       for (const tagMatch of String(html).matchAll(/<button[^>]*data-action="([^"]+)"[^>]*>/g)) {
         const btn = createMockElement('button');
         btn.setAttribute('data-action', tagMatch[1]);
-        const ariaMatch = tagMatch[0].match(/aria-label="([^"]+)"/);
-        if (ariaMatch) btn.setAttribute('aria-label', ariaMatch[1]);
+        const ariaLabelMatch = tagMatch[0].match(/aria-label="([^"]+)"/);
+        if (ariaLabelMatch) btn.setAttribute('aria-label', ariaLabelMatch[1]);
+        const ariaPressedMatch = tagMatch[0].match(/aria-pressed="([^"]+)"/);
+        if (ariaPressedMatch) btn.setAttribute('aria-pressed', ariaPressedMatch[1]);
         children.push(btn);
       }
     },
@@ -352,6 +354,42 @@ test('QA-031: KanjiStrokeAnimator renders .stroke-demo-controls in paired 2x2 or
       ['prev', 'next', 'replay', 'speed'],
       'QA-031: Row 1 must pair [prev, next] and Row 2 must pair [replay, speed]'
     );
+    animator.destroy();
+  });
+});
+
+test('QA-041: KanjiStrokeAnimator speed toggle button exposes accurate aria-pressed on render and click toggles', () => {
+  withMockDocument(() => {
+    const container = createMockElement('div');
+    const animator = new KanjiStrokeAnimator(container, SAMPLE_STROKE_DATA, { autoPlay: false });
+    const speedBtn = animator.cardEl.querySelector('[data-action="speed"]');
+
+    assert.ok(speedBtn, 'Expected speed toggle button');
+    assert.equal(animator.slowMode, false);
+    assert.equal(
+      speedBtn.getAttribute('aria-pressed'),
+      'false',
+      'QA-041: Speed toggle must initialize with aria-pressed="false"'
+    );
+
+    speedBtn.click();
+    assert.equal(animator.slowMode, true);
+    assert.equal(speedBtn.textContent, '0.5× Slow');
+    assert.equal(
+      speedBtn.getAttribute('aria-pressed'),
+      'true',
+      'QA-041: Clicking speed toggle must set aria-pressed="true"'
+    );
+
+    speedBtn.click();
+    assert.equal(animator.slowMode, false);
+    assert.equal(speedBtn.textContent, '1× Speed');
+    assert.equal(
+      speedBtn.getAttribute('aria-pressed'),
+      'false',
+      'QA-041: Clicking speed toggle again must flip aria-pressed back to "false"'
+    );
+
     animator.destroy();
   });
 });

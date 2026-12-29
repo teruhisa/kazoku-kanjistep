@@ -501,7 +501,8 @@ function renderTopbar(payload, designSlug) {
         class="design-pill ${d.slug === designSlug ? 'active' : ''}"
         data-action="switch-design"
         data-design-slug="${escapeHtml(d.slug)}"
-        data-testid="design-switch-${escapeHtml(d.finalistKey)}">
+        data-testid="design-switch-${escapeHtml(d.finalistKey)}"
+        aria-pressed="${d.slug === designSlug ? 'true' : 'false'}">
         ${escapeHtml(d.finalistKey)}: ${escapeHtml(d.slug === 'kokugo-notebook' ? 'Notebook' : d.slug === 'pencil-workbench' ? 'Pencil Split' : 'Bento')}
       </button>`
     )
@@ -534,6 +535,8 @@ function renderCurriculumBar(payload) {
       return `
         <button type="button"
           class="grade-tab ${g.active ? 'active' : ''}"
+          role="tab"
+          aria-selected="${g.active ? 'true' : 'false'}"
           data-action="select-grade"
           data-grade="${g.grade}"
           data-testid="grade-tab-${g.grade}">
@@ -557,6 +560,8 @@ function renderCurriculumBar(payload) {
         <div class="mode-segment" role="tablist" aria-label="Learning Mode">
           <button type="button"
             class="mode-btn ${payload.preferences.mode === 'reading' ? 'active' : ''}"
+            role="tab"
+            aria-selected="${payload.preferences.mode === 'reading' ? 'true' : 'false'}"
             data-action="set-mode"
             data-mode="reading"
             data-testid="mode-btn-reading">
@@ -564,6 +569,8 @@ function renderCurriculumBar(payload) {
           </button>
           <button type="button"
             class="mode-btn ${payload.preferences.mode === 'writing' ? 'active' : ''}"
+            role="tab"
+            aria-selected="${payload.preferences.mode === 'writing' ? 'true' : 'false'}"
             data-action="set-mode"
             data-mode="writing"
             data-testid="mode-btn-writing">
@@ -602,7 +609,10 @@ function renderGardenRibbon(payload) {
 function renderSessionStrip(payload) {
   const sp = payload.sessionProgress;
   if (!sp) return '';
-  const pct = sp.totalItems > 0 ? Math.round(((sp.finished ? sp.totalItems : sp.currentIndex) / sp.totalItems) * 100) : 0;
+  const pct =
+    sp.totalItems > 0
+      ? Math.max(0, Math.min(100, Math.round(((sp.finished ? sp.totalItems : sp.currentIndex) / sp.totalItems) * 100)))
+      : 0;
   const isReinf = sp.source === 'reinforcement';
   return `
     <div class="session-strip" data-testid="session-strip">
@@ -613,7 +623,12 @@ function renderSessionStrip(payload) {
         <span>Card <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
         ${isReinf ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">Return to Grade ${payload.preferences.grade}</button>` : ''}
       </div>
-      <div class="progress-track" aria-label="Session progress">
+      <div class="progress-track"
+        role="progressbar"
+        aria-label="Session progress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="${pct}">
         <div class="progress-fill" style="width:${pct}%"></div>
       </div>
     </div>`;
@@ -641,7 +656,7 @@ function renderFeedbackBanner(attempt) {
   if (!attempt.feedbackJa) return '';
   const isCorrect = attempt.status === 'correct';
   return `
-    <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback">
+    <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback" role="status" aria-live="polite">
       ${isCorrect ? HANAMARU_SVG : ''}
       <div>
         <p class="feedback-ja">${escapeHtml(attempt.feedbackJa)}</p>
@@ -768,10 +783,10 @@ function renderReadingStage(payload) {
 
         <div class="action-bar">
           <div class="action-group">
-            <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" ${card.hint.visible ? 'disabled' : ''}>
+            <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
               💡 ${escapeHtml(card.hint.buttonLabel)}
             </button>
-            <button type="button" class="btn btn-hint" data-action="activate-choice-hint" data-testid="choice-hint-btn" ${ex.choiceHintVisible || locked ? 'disabled' : ''}>
+            <button type="button" class="btn btn-hint" data-action="activate-choice-hint" data-testid="choice-hint-btn" aria-pressed="${ex.choiceHintVisible ? 'true' : 'false'}" ${ex.choiceHintVisible || locked ? 'disabled' : ''}>
               🎯 ${escapeHtml(ex.choiceHintButtonLabel)}
             </button>
             <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
@@ -856,7 +871,7 @@ function renderWritingStage(payload, designSlug) {
 
         <div class="action-bar" style="border-top:none;padding-top:4px;">
           <div class="action-group">
-            <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" ${card.hint.visible ? 'disabled' : ''}>
+            <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
               💡 ${escapeHtml(card.hint.buttonLabel)}
             </button>
             <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
@@ -877,7 +892,11 @@ function renderWritingStage(payload, designSlug) {
           <div class="hand-controls">
             ${
               showSwap
-                ? `<button type="button" class="mini-btn" data-action="toggle-hand" data-testid="swap-hand-btn">
+                ? `<button type="button"
+                     class="mini-btn"
+                     data-action="toggle-hand"
+                     data-testid="swap-hand-btn"
+                     aria-pressed="${payload.preferences.handPreference === 'left' ? 'true' : 'false'}">
                      ⇄ ${payload.preferences.handPreference === 'left' ? 'Left-Hand Layout' : 'Right-Hand Layout'}
                    </button>`
                 : ''
@@ -885,7 +904,8 @@ function renderWritingStage(payload, designSlug) {
             <button type="button"
               class="mini-btn ${payload.preferences.pencilOnly ? 'active' : ''}"
               data-action="toggle-pencil-only"
-              data-testid="pencil-only-toggle">
+              data-testid="pencil-only-toggle"
+              aria-pressed="${payload.preferences.pencilOnly ? 'true' : 'false'}">
               ✎ ${payload.preferences.pencilOnly ? 'Apple Pencil Only (Palm Reject ON)' : 'Pencil + Finger'}
             </button>
             ${
@@ -1595,5 +1615,5 @@ initStateStore()
   .catch((err) => {
     bankDrawerOpen = false;
     document.body.classList.remove('drawer-open');
-    rootEl.innerHTML = `<div class="card"><h2>Could not load app</h2><p>${escapeHtml(err.message)}</p></div>`;
+    rootEl.innerHTML = `<div class="card" role="alert"><h2>Could not load app</h2><p>${escapeHtml(err.message)}</p></div>`;
   });

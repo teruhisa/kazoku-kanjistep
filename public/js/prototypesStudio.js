@@ -150,14 +150,16 @@ function renderTop3Cards() {
                   class="pill-btn ${isPreview && viewMode === 'single' ? 'active' : ''}"
                   data-action="preview-candidate"
                   data-slug="${esc(c.slug)}"
-                  data-testid="preview-btn-${esc(c.finalistKey)}">
+                  data-testid="preview-btn-${esc(c.finalistKey)}"
+                  aria-pressed="${isPreview && viewMode === 'single' ? 'true' : 'false'}">
                   👁 Live Preview
                 </button>
                 <button type="button"
                   class="pill-btn ${isSelected ? 'primary' : ''}"
                   data-action="pick-candidate"
                   data-slug="${esc(c.slug)}"
-                  data-testid="pick-btn-${esc(c.finalistKey)}">
+                  data-testid="pick-btn-${esc(c.finalistKey)}"
+                  aria-pressed="${isSelected ? 'true' : 'false'}">
                   ${isSelected ? '✓ Selected' : 'Select Candidate'}
                 </button>
               </div>
@@ -202,15 +204,15 @@ function renderLivePreviewSection() {
           <span style="font-size:13px;color:var(--muted);">Try Reading furigana, English Hint Mode, 4×4 Apple Pencil writing, and Give-Up stroke order live below.</span>
         </div>
         <div class="pill-bar">
-          <button type="button" class="pill-btn ${previewMode === 'reading' ? 'active' : ''}" data-action="set-preview-mode" data-mode="reading">📖 Reading</button>
-          <button type="button" class="pill-btn ${previewMode === 'writing' ? 'active' : ''}" data-action="set-preview-mode" data-mode="writing">✏️ Writing (4×4)</button>
+          <button type="button" class="pill-btn ${previewMode === 'reading' ? 'active' : ''}" data-action="set-preview-mode" data-mode="reading" aria-pressed="${previewMode === 'reading' ? 'true' : 'false'}">📖 Reading</button>
+          <button type="button" class="pill-btn ${previewMode === 'writing' ? 'active' : ''}" data-action="set-preview-mode" data-mode="writing" aria-pressed="${previewMode === 'writing' ? 'true' : 'false'}">✏️ Writing (4×4)</button>
           <select id="preview-grade-select" class="pill-btn" aria-label="Preview Grade">
             ${[1, 2, 3, 4, 5, 6]
               .map((g) => `<option value="${g}" ${g === previewGrade ? 'selected' : ''}>Grade ${g} (小${g})</option>`)
               .join('')}
           </select>
-          <button type="button" class="pill-btn ${viewMode === 'single' ? 'active' : ''}" data-action="set-view-mode" data-view="single">Focused View</button>
-          <button type="button" class="pill-btn ${viewMode === 'three-up' ? 'active' : ''}" data-action="set-view-mode" data-view="three-up">3-Up Compare</button>
+          <button type="button" class="pill-btn ${viewMode === 'single' ? 'active' : ''}" data-action="set-view-mode" data-view="single" aria-pressed="${viewMode === 'single' ? 'true' : 'false'}">Focused View</button>
+          <button type="button" class="pill-btn ${viewMode === 'three-up' ? 'active' : ''}" data-action="set-view-mode" data-view="three-up" aria-pressed="${viewMode === 'three-up' ? 'true' : 'false'}">3-Up Compare</button>
         </div>
       </div>
       ${stageHtml}
@@ -268,11 +270,14 @@ function renderInlineSelectionForm() {
 
       ${
         saveBanner
-          ? `<div class="selection-status" data-testid="selection-confirmation" style="${saveBanner.ok ? '' : 'background:#FEF2F2;color:#B91C1C;'}">
+          ? `<div class="selection-status"
+               data-testid="selection-confirmation"
+               role="${saveBanner.ok ? 'status' : 'alert'}"${saveBanner.ok ? ' aria-live="polite"' : ''}
+               style="${saveBanner.ok ? '' : 'background:#FEF2F2;color:#B91C1C;'}">
                ${esc(saveBanner.message)}
              </div>`
           : catalog.savedSelection
-            ? `<div class="selection-status" data-testid="selection-confirmation">
+            ? `<div class="selection-status" data-testid="selection-confirmation" role="status" aria-live="polite">
                  Currently saved selection: <strong>${esc(catalog.savedSelection.candidateSlug)}</strong>
                  ${catalog.savedSelection.notes ? ` — "${esc(catalog.savedSelection.notes)}"` : ''}
                </div>`
@@ -424,5 +429,5 @@ function render() {
 }
 
 loadCatalog().catch((err) => {
-  rootEl.innerHTML = `<div class="studio-card"><h2>Failed to load design studio</h2><p>${esc(err.message)}</p></div>`;
+  rootEl.innerHTML = `<div class="studio-card" role="alert"><h2>Failed to load design studio</h2><p>${esc(err.message)}</p></div>`;
 });

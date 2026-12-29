@@ -3768,6 +3768,272 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa040LaunchWriting.activeIsPracticeStage, true, 'QA-040: Launching Writing reinforcement must move focus cleanly to .practice-stage');
     assert.equal(qa040LaunchWriting.anyHiddenOrInert, false);
 
+    // 21. QA-041: Valid ARIA tablist semantics, progressbar attributes, aria-pressed toggles, and live-region status roles
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await sleep(100);
+
+    const qa041InitialReading = await browser.evaluate(`(() => {
+      const tablists = [...document.querySelectorAll('[role="tablist"]')].map((tl) => {
+        const directButtons = [...tl.querySelectorAll(':scope > button')];
+        const tabs = [...tl.querySelectorAll(':scope > [role="tab"]')];
+        const selectedTabs = tabs.filter((t) => t.getAttribute('aria-selected') === 'true');
+        const allValidAriaSelected = tabs.every((t) => {
+          const v = t.getAttribute('aria-selected');
+          return v === 'true' || v === 'false';
+        });
+        return {
+          className: tl.className,
+          buttonCount: directButtons.length,
+          tabCount: tabs.length,
+          selectedCount: selectedTabs.length,
+          selectedTestIds: selectedTabs.map((t) => t.dataset.testid),
+          allValidAriaSelected,
+        };
+      });
+      const progressEl = document.querySelector('.progress-track');
+      const designPills = [...document.querySelectorAll('.design-pill')].map((el) => ({
+        testId: el.dataset.testid,
+        slug: el.dataset.designSlug,
+        ariaPressed: el.getAttribute('aria-pressed'),
+      }));
+      return {
+        activeDesign: document.body.dataset.design,
+        tablists,
+        progress: {
+          role: progressEl?.getAttribute('role'),
+          ariaLabel: progressEl?.getAttribute('aria-label'),
+          ariaValuemin: progressEl?.getAttribute('aria-valuemin'),
+          ariaValuemax: progressEl?.getAttribute('aria-valuemax'),
+          ariaValuenow: progressEl?.getAttribute('aria-valuenow'),
+        },
+        designPills,
+        hintPressed: document.querySelector('[data-testid="hint-btn"]')?.getAttribute('aria-pressed'),
+        choiceHintPressed: document.querySelector('[data-testid="choice-hint-btn"]')?.getAttribute('aria-pressed'),
+      };
+    })()`);
+
+    assert.equal(qa041InitialReading.tablists.length, 2, 'QA-041: Expected 2 ARIA tablists (.grade-tabs and .mode-segment)');
+    for (const tl of qa041InitialReading.tablists) {
+      assert.ok(tl.tabCount > 0, `QA-041: tablist "${tl.className}" must contain [role="tab"] children`);
+      assert.equal(
+        tl.tabCount,
+        tl.buttonCount,
+        `QA-041: Every button inside tablist "${tl.className}" must carry role="tab"`
+      );
+      assert.equal(tl.allValidAriaSelected, true, `QA-041: Every tab in "${tl.className}" must carry aria-selected="true"|"false"`);
+      assert.equal(tl.selectedCount, 1, `QA-041: Exactly one tab must be aria-selected="true" in "${tl.className}"`);
+    }
+    assert.deepEqual(qa041InitialReading.tablists[0].selectedTestIds, ['grade-tab-1']);
+    assert.deepEqual(qa041InitialReading.tablists[1].selectedTestIds, ['mode-btn-reading']);
+
+    assert.equal(qa041InitialReading.progress.role, 'progressbar', 'QA-041: .progress-track must carry role="progressbar"');
+    assert.equal(qa041InitialReading.progress.ariaLabel, 'Session progress');
+    assert.equal(qa041InitialReading.progress.ariaValuemin, '0');
+    assert.equal(qa041InitialReading.progress.ariaValuemax, '100');
+    assert.equal(qa041InitialReading.progress.ariaValuenow, '0');
+
+    assert.equal(qa041InitialReading.designPills.length, 3);
+    assert.equal(
+      qa041InitialReading.designPills.filter((p) => p.ariaPressed === 'true').length,
+      1,
+      'QA-041: Exactly one .design-pill must have aria-pressed="true"'
+    );
+    assert.equal(
+      qa041InitialReading.designPills.find((p) => p.slug === qa041InitialReading.activeDesign)?.ariaPressed,
+      'true'
+    );
+    assert.equal(qa041InitialReading.hintPressed, 'false');
+    assert.equal(qa041InitialReading.choiceHintPressed, 'false');
+
+    // Toggle design pill, grade tab, hints, give-up feedback, and advance to verify progressbar aria-valuenow updates
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="design-switch-A"]').click();
+      document.querySelector('[data-testid="grade-tab-2"]').click();
+      document.querySelector('[data-testid="hint-btn"]').click();
+      document.querySelector('[data-testid="choice-hint-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+
+    const qa041ReadingToggled = await browser.evaluate(`(() => {
+      const fb = document.querySelector('[data-testid="attempt-feedback"]');
+      return {
+        designAPressed: document.querySelector('[data-testid="design-switch-A"]')?.getAttribute('aria-pressed'),
+        designBPressed: document.querySelector('[data-testid="design-switch-B"]')?.getAttribute('aria-pressed'),
+        grade1Selected: document.querySelector('[data-testid="grade-tab-1"]')?.getAttribute('aria-selected'),
+        grade2Selected: document.querySelector('[data-testid="grade-tab-2"]')?.getAttribute('aria-selected'),
+        hintPressed: document.querySelector('[data-testid="hint-btn"]')?.getAttribute('aria-pressed'),
+        choiceHintPressed: document.querySelector('[data-testid="choice-hint-btn"]')?.getAttribute('aria-pressed'),
+        feedbackRole: fb?.getAttribute('role'),
+        feedbackAriaLive: fb?.getAttribute('aria-live'),
+      };
+    })()`);
+    assert.equal(qa041ReadingToggled.designAPressed, 'true');
+    assert.equal(qa041ReadingToggled.designBPressed, 'false');
+    assert.equal(qa041ReadingToggled.grade1Selected, 'false');
+    assert.equal(qa041ReadingToggled.grade2Selected, 'true');
+    assert.equal(qa041ReadingToggled.hintPressed, 'true');
+    assert.equal(qa041ReadingToggled.choiceHintPressed, 'true');
+    assert.equal(qa041ReadingToggled.feedbackRole, 'status', 'QA-041: attempt-feedback must have role="status"');
+    assert.equal(qa041ReadingToggled.feedbackAriaLive, 'polite', 'QA-041: attempt-feedback must have aria-live="polite"');
+
+    // Advance one card -> verify progressbar aria-valuenow increases numerically
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await sleep(80);
+    const qa041ProgressAfterAdvance = await browser.evaluate(
+      `Number(document.querySelector('.progress-track')?.getAttribute('aria-valuenow'))`
+    );
+    assert.ok(
+      Number.isFinite(qa041ProgressAfterAdvance) && qa041ProgressAfterAdvance > 0 && qa041ProgressAfterAdvance <= 100,
+      `QA-041: .progress-track aria-valuenow must increase after advancing (got ${qa041ProgressAfterAdvance})`
+    );
+
+    // Switch back to Design B + Grade 1 + Writing Mode to verify mode tablist, writing toggles, and strokeAnimator speed toggle
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="design-switch-B"]').click();
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
+    await sleep(100);
+
+    const qa041WritingToggles = await browser.evaluate(`(() => {
+      const readTabSelected = document.querySelector('[data-testid="mode-btn-reading"]')?.getAttribute('aria-selected');
+      const writeTabSelected = document.querySelector('[data-testid="mode-btn-writing"]')?.getAttribute('aria-selected');
+
+      const swapBefore = document.querySelector('[data-testid="swap-hand-btn"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-testid="swap-hand-btn"]').click();
+      const swapAfter = document.querySelector('[data-testid="swap-hand-btn"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-testid="swap-hand-btn"]').click();
+      const swapRestored = document.querySelector('[data-testid="swap-hand-btn"]')?.getAttribute('aria-pressed');
+
+      const pencilBefore = document.querySelector('[data-testid="pencil-only-toggle"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-testid="pencil-only-toggle"]').click();
+      const pencilAfter = document.querySelector('[data-testid="pencil-only-toggle"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-testid="pencil-only-toggle"]').click();
+      const pencilRestored = document.querySelector('[data-testid="pencil-only-toggle"]')?.getAttribute('aria-pressed');
+
+      const writingHintBefore = document.querySelector('[data-testid="hint-btn"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-testid="hint-btn"]').click();
+      const writingHintAfter = document.querySelector('[data-testid="hint-btn"]')?.getAttribute('aria-pressed');
+
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      const feedbackEl = document.querySelector('[data-testid="attempt-feedback"]');
+      const traceBefore = document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-testid="trace-ghost-toggle"]').click();
+      const traceAfter = document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed');
+
+      const speedBtn = document.querySelector('[data-testid="stroke-order-demo"] [data-action="speed"]');
+      const speedBefore = speedBtn?.getAttribute('aria-pressed');
+      speedBtn?.click();
+      const speedAfter = speedBtn?.getAttribute('aria-pressed');
+      speedBtn?.click();
+      const speedRestored = speedBtn?.getAttribute('aria-pressed');
+
+      return {
+        readTabSelected,
+        writeTabSelected,
+        swapBefore,
+        swapAfter,
+        swapRestored,
+        pencilBefore,
+        pencilAfter,
+        pencilRestored,
+        writingHintBefore,
+        writingHintAfter,
+        feedbackRole: feedbackEl?.getAttribute('role'),
+        feedbackAriaLive: feedbackEl?.getAttribute('aria-live'),
+        traceBefore,
+        traceAfter,
+        speedBefore,
+        speedAfter,
+        speedRestored,
+      };
+    })()`);
+    assert.equal(qa041WritingToggles.readTabSelected, 'false');
+    assert.equal(qa041WritingToggles.writeTabSelected, 'true');
+    assert.equal(qa041WritingToggles.swapBefore, 'false');
+    assert.equal(qa041WritingToggles.swapAfter, 'true');
+    assert.equal(qa041WritingToggles.swapRestored, 'false');
+    assert.equal(qa041WritingToggles.pencilBefore, 'false');
+    assert.equal(qa041WritingToggles.pencilAfter, 'true');
+    assert.equal(qa041WritingToggles.pencilRestored, 'false');
+    assert.equal(qa041WritingToggles.writingHintBefore, 'false');
+    assert.equal(qa041WritingToggles.writingHintAfter, 'true');
+    assert.equal(qa041WritingToggles.feedbackRole, 'status');
+    assert.equal(qa041WritingToggles.feedbackAriaLive, 'polite');
+    assert.equal(qa041WritingToggles.traceBefore, 'true');
+    assert.equal(qa041WritingToggles.traceAfter, 'false');
+    assert.equal(qa041WritingToggles.speedBefore, 'false');
+    assert.equal(qa041WritingToggles.speedAfter, 'true');
+    assert.equal(qa041WritingToggles.speedRestored, 'false');
+
+    // Verify /prototypes ARIA: no invalid tablists, stateful pill buttons expose aria-pressed, and selection-confirmation exposes status/polite
+    await browser.send('Page.navigate', { url: `${baseUrl}/prototypes` });
+    await browser.waitForSelector('[data-testid="design-selection-form"]');
+    await sleep(100);
+
+    const qa041StudioAudit = await browser.evaluate(`(() => {
+      const invalidTablists = [...document.querySelectorAll('[role="tablist"]')].filter(
+        (tl) => tl.querySelectorAll(':scope > [role="tab"]').length === 0
+      ).length;
+
+      const modeReadingBefore = document.querySelector('[data-action="set-preview-mode"][data-mode="reading"]')?.getAttribute('aria-pressed');
+      const modeWritingBefore = document.querySelector('[data-action="set-preview-mode"][data-mode="writing"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-action="set-preview-mode"][data-mode="reading"]').click();
+      const modeReadingAfter = document.querySelector('[data-action="set-preview-mode"][data-mode="reading"]')?.getAttribute('aria-pressed');
+      const modeWritingAfter = document.querySelector('[data-action="set-preview-mode"][data-mode="writing"]')?.getAttribute('aria-pressed');
+
+      const viewSingleBefore = document.querySelector('[data-action="set-view-mode"][data-view="single"]')?.getAttribute('aria-pressed');
+      const viewThreeUpBefore = document.querySelector('[data-action="set-view-mode"][data-view="three-up"]')?.getAttribute('aria-pressed');
+      document.querySelector('[data-action="set-view-mode"][data-view="three-up"]').click();
+      const viewSingleAfter = document.querySelector('[data-action="set-view-mode"][data-view="single"]')?.getAttribute('aria-pressed');
+      const viewThreeUpAfter = document.querySelector('[data-action="set-view-mode"][data-view="three-up"]')?.getAttribute('aria-pressed');
+
+      const pickBtns = [...document.querySelectorAll('[data-action="pick-candidate"]')].map((b) => b.getAttribute('aria-pressed'));
+      const previewBtns = [...document.querySelectorAll('[data-action="preview-candidate"]')].map((b) => b.getAttribute('aria-pressed'));
+
+      return {
+        invalidTablists,
+        modeReadingBefore,
+        modeWritingBefore,
+        modeReadingAfter,
+        modeWritingAfter,
+        viewSingleBefore,
+        viewThreeUpBefore,
+        viewSingleAfter,
+        viewThreeUpAfter,
+        pickBtns,
+        previewBtns,
+      };
+    })()`);
+    assert.equal(qa041StudioAudit.invalidTablists, 0, 'QA-041: /prototypes must have zero invalid [role="tablist"] containers');
+    assert.equal(qa041StudioAudit.modeReadingBefore, 'false');
+    assert.equal(qa041StudioAudit.modeWritingBefore, 'true');
+    assert.equal(qa041StudioAudit.modeReadingAfter, 'true');
+    assert.equal(qa041StudioAudit.modeWritingAfter, 'false');
+    assert.equal(qa041StudioAudit.viewSingleBefore, 'true');
+    assert.equal(qa041StudioAudit.viewThreeUpBefore, 'false');
+    assert.equal(qa041StudioAudit.viewSingleAfter, 'false');
+    assert.equal(qa041StudioAudit.viewThreeUpAfter, 'true');
+    assert.equal(qa041StudioAudit.pickBtns.filter((v) => v === 'true').length, 1);
+    assert.ok(qa041StudioAudit.pickBtns.every((v) => v === 'true' || v === 'false'));
+    assert.ok(qa041StudioAudit.previewBtns.every((v) => v === 'true' || v === 'false'));
+
+    await browser.evaluate(`document.querySelector('[data-testid="submit-design-selection-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="selection-confirmation"]');
+    const qa041StudioConfirm = await browser.evaluate(`(() => {
+      const el = document.querySelector('[data-testid="selection-confirmation"]');
+      return {
+        role: el?.getAttribute('role'),
+        ariaLive: el?.getAttribute('aria-live'),
+      };
+    })()`);
+    assert.equal(qa041StudioConfirm.role, 'status', 'QA-041: /prototypes selection-confirmation must have role="status"');
+    assert.equal(qa041StudioConfirm.ariaLive, 'polite', 'QA-041: /prototypes selection-confirmation must have aria-live="polite"');
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

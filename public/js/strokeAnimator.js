@@ -157,7 +157,7 @@ export class KanjiStrokeAnimator {
       <button type="button" class="mini-btn" data-action="prev" title="Previous stroke" aria-label="Previous stroke">◀</button>
       <button type="button" class="mini-btn" data-action="next" title="Next stroke" aria-label="Next stroke">▶</button>
       <button type="button" class="mini-btn" data-action="replay" title="Replay stroke order">↻ Replay</button>
-      <button type="button" class="mini-btn" data-action="speed" title="Toggle slow speed">1× Speed</button>
+      <button type="button" class="mini-btn" data-action="speed" title="Toggle slow speed" aria-pressed="false">1× Speed</button>
     `;
 
     controls.querySelector('[data-action="replay"]').addEventListener('click', () => {
@@ -175,9 +175,11 @@ export class KanjiStrokeAnimator {
       this.setStep(Math.min(this.strokes.length, this.currentStep + 1));
     });
     const speedBtn = controls.querySelector('[data-action="speed"]');
+    speedBtn.setAttribute('aria-pressed', this.slowMode ? 'true' : 'false');
     speedBtn.addEventListener('click', () => {
       this.slowMode = !this.slowMode;
       speedBtn.textContent = this.slowMode ? '0.5× Slow' : '1× Speed';
+      speedBtn.setAttribute('aria-pressed', this.slowMode ? 'true' : 'false');
     });
 
     card.appendChild(header);
