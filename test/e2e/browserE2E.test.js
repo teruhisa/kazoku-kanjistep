@@ -3323,6 +3323,173 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       );
     }
 
+    // 19. QA-039: Verify Reading Mode .reading-input-row has zero horizontal overflow and keeps
+    //     both .reading-input and [data-testid="reading-submit-btn"] (>= 44x44px) fully visible
+    //     inside narrow /prototypes iframes (3-Up Compare at 1024x768 & Focused View at 390x844)
+    //     and direct 296px / 280px narrow viewports.
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/prototypes` });
+    await browser.waitForSelector('[data-action="set-preview-mode"][data-mode="reading"]');
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-action="set-preview-mode"][data-mode="reading"]').click();
+      document.querySelector('[data-action="set-view-mode"][data-view="three-up"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="three-up-preview"] iframe');
+
+    const waitForIframesReady = async (selector, expectedCount, timeoutMs = 8000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const ready = await browser.evaluate(`(() => {
+          const frames = [...document.querySelectorAll(${JSON.stringify(selector)})];
+          if (frames.length !== ${expectedCount}) return false;
+          return frames.every((f) => {
+            const d = f.contentDocument;
+            return Boolean(
+              d &&
+              d.querySelector('[data-testid="reading-text-input"]') &&
+              d.querySelector('[data-testid="reading-submit-btn"]')
+            );
+          });
+        })()`);
+        if (ready) return;
+        await sleep(80);
+      }
+      throw new Error(`Timed out waiting for Reading Mode iframes ready: ${selector}`);
+    };
+
+    const auditIframeReadingRow = async (selector) =>
+      browser.evaluate(`(() => {
+        return [...document.querySelectorAll(${JSON.stringify(selector)})].map((f) => {
+          const w = f.contentWindow;
+          const d = f.contentDocument;
+          const inp = d.querySelector('[data-testid="reading-text-input"]');
+          const btn = d.querySelector('[data-testid="reading-submit-btn"]');
+          const ir = inp.getBoundingClientRect();
+          const br = btn.getBoundingClientRect();
+          return {
+            src: f.getAttribute('src'),
+            design: d.body.dataset.design,
+            innerWidth: w.innerWidth,
+            scrollWidth: d.documentElement.scrollWidth,
+            clientWidth: d.documentElement.clientWidth,
+            input: {
+              left: Math.round(ir.left * 100) / 100,
+              right: Math.round(ir.right * 100) / 100,
+              width: Math.round(ir.width * 100) / 100,
+              height: Math.round(ir.height * 100) / 100,
+            },
+            submitBtn: {
+              left: Math.round(br.left * 100) / 100,
+              right: Math.round(br.right * 100) / 100,
+              width: Math.round(br.width * 100) / 100,
+              height: Math.round(br.height * 100) / 100,
+              scrollWidth: btn.scrollWidth,
+              clientWidth: btn.clientWidth,
+            },
+          };
+        });
+      })()`);
+
+    const assertReadingRowFits = (audit, label) => {
+      assert.ok(
+        audit.scrollWidth <= audit.clientWidth && audit.scrollWidth <= audit.innerWidth,
+        `QA-039 (${label}): must have zero horizontal overflow (scrollWidth=${audit.scrollWidth}, clientWidth=${audit.clientWidth}, innerWidth=${audit.innerWidth})`
+      );
+      assert.ok(
+        audit.input.left >= 0 &&
+          audit.input.right <= audit.clientWidth + 0.5 &&
+          audit.input.width >= 120 &&
+          audit.input.height >= 44,
+        `QA-039 (${label}): .reading-input must fit comfortably inside ${audit.clientWidth}px viewport (got ${JSON.stringify(audit.input)})`
+      );
+      assert.ok(
+        audit.submitBtn.left >= 0 &&
+          audit.submitBtn.right <= audit.clientWidth + 0.5 &&
+          audit.submitBtn.width >= 44 &&
+          audit.submitBtn.height >= 44 &&
+          audit.submitBtn.scrollWidth <= audit.submitBtn.clientWidth,
+        `QA-039 (${label}): reading-submit-btn must stay fully visible, >= 44x44px, with zero text clipping inside ${audit.clientWidth}px viewport (got ${JSON.stringify(audit.submitBtn)})`
+      );
+    };
+
+    await waitForIframesReady('[data-testid="three-up-preview"] iframe', 3);
+    const qa039ThreeUp = await auditIframeReadingRow('[data-testid="three-up-preview"] iframe');
+    assert.equal(qa039ThreeUp.length, 3, 'QA-039: Expected 3 live iframes in /prototypes 3-Up Compare');
+    for (const frame of qa039ThreeUp) {
+      assertReadingRowFits(frame, `3-Up ${frame.design}`);
+    }
+
+    // Focused View at 390x844 mobile viewport (~296px iframe)
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await browser.evaluate(`document.querySelector('[data-action="set-view-mode"][data-view="single"]').click()`);
+    await waitForIframesReady('[data-testid="prototype-live-iframe"]', 1);
+    const [qa039Focused390] = await auditIframeReadingRow('[data-testid="prototype-live-iframe"]');
+    assertReadingRowFits(qa039Focused390, `Focused 390 ${qa039Focused390.design}`);
+
+    // Direct 296px and 280px narrow Reading viewports (embed mode)
+    for (const narrowWidth of [296, 280]) {
+      await browser.send('Emulation.setDeviceMetricsOverride', {
+        width: narrowWidth,
+        height: 620,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await browser.evaluate(`window.__qa039Stale = true`);
+      await browser.send('Page.navigate', {
+        url: `${baseUrl}/?embed=1&design=bento-garden&grade=1&mode=reading`,
+      });
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 8000) {
+        const ready = await browser.evaluate(`Boolean(
+          !window.__qa039Stale &&
+          document.documentElement.clientWidth === ${narrowWidth} &&
+          document.querySelector('[data-testid="reading-text-input"]') &&
+          document.querySelector('[data-testid="reading-submit-btn"]')
+        )`);
+        if (ready) break;
+        await sleep(60);
+      }
+      const narrowAudit = await browser.evaluate(`(() => {
+        const inp = document.querySelector('[data-testid="reading-text-input"]');
+        const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+        const ir = inp.getBoundingClientRect();
+        const br = btn.getBoundingClientRect();
+        return {
+          stale: Boolean(window.__qa039Stale),
+          innerWidth: window.innerWidth,
+          clientWidth: document.documentElement.clientWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          input: {
+            left: Math.round(ir.left * 100) / 100,
+            right: Math.round(ir.right * 100) / 100,
+            width: Math.round(ir.width * 100) / 100,
+            height: Math.round(ir.height * 100) / 100,
+          },
+          submitBtn: {
+            left: Math.round(br.left * 100) / 100,
+            right: Math.round(br.right * 100) / 100,
+            width: Math.round(br.width * 100) / 100,
+            height: Math.round(br.height * 100) / 100,
+            scrollWidth: btn.scrollWidth,
+            clientWidth: btn.clientWidth,
+          },
+        };
+      })()`);
+      assert.equal(narrowAudit.stale, false, `QA-039 (${narrowWidth}px embed): navigation must have committed cleanly`);
+      assert.equal(narrowAudit.clientWidth, narrowWidth, `QA-039 (${narrowWidth}px embed): expected exact clientWidth`);
+      assertReadingRowFits(narrowAudit, `${narrowWidth}px embed`);
+    }
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
