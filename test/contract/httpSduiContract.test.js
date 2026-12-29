@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { createAppServer } from '../../src/server/createAppServer.js';
+import { PassThrough } from 'node:stream';
+import { createAppServer, readJsonBody } from '../../src/server/createAppServer.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../../src/data/designCandidates.js';
 import { getStrokeDataForChar } from '../../src/domain/curriculum.js';
 import { parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
@@ -713,4 +715,307 @@ test('QA-027: POST /api/command select_grade strictly rejects booleans, arrays, 
   } finally {
     await srv.close();
   }
+});
+
+test('QA-038: Oversized POST bodies (>512KB) flush clean HTTP 413 JSON with Connection: close for fetch and chunked requests without resetting the socket', async () => {
+  const srv = await startTempServer();
+  const { port } = new URL(srv.baseUrl);
+  const oversizedPayload = JSON.stringify({
+    command: 'select_grade',
+    payload: { grade: 1, padding: 'a'.repeat(600 * 1024) },
+  });
+  const oversizedDesignPayload = JSON.stringify({
+    candidateSlug: 'pencil-workbench',
+    notes: 'n'.repeat(600 * 1024),
+  });
+
+  try {
+    // 1. fetch() POSTing ~600KB JSON body (Content-Length > 512KB) to /api/command
+    const cmdRes = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedPayload,
+    });
+    assert.equal(cmdRes.status, 413);
+    assert.match(cmdRes.headers.get('content-type') || '', /application\/json/);
+    assert.equal((cmdRes.headers.get('connection') || '').toLowerCase(), 'close');
+    const cmdBody = await cmdRes.json();
+    assert.equal(cmdBody.ok, false);
+    assert.equal(typeof cmdBody.error, 'string');
+    assert.match(cmdBody.error, /too large/i);
+
+    // 2. fetch() POSTing ~600KB JSON body (Content-Length > 512KB) to /api/design-selection
+    const designRes = await fetch(`${srv.baseUrl}/api/design-selection`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: oversizedDesignPayload,
+    });
+    assert.equal(designRes.status, 413);
+    assert.match(designRes.headers.get('content-type') || '', /application\/json/);
+    assert.equal((designRes.headers.get('connection') || '').toLowerCase(), 'close');
+    const designBody = await designRes.json();
+    assert.equal(designBody.ok, false);
+    assert.equal(typeof designBody.error, 'string');
+    assert.match(designBody.error, /too large/i);
+
+    // 3. Chunked http.request (no Content-Length header) streaming >512KB and ending normally
+    const chunk64k = Buffer.alloc(64 * 1024, 'x');
+    const chunkedResult = await new Promise((resolve, reject) => {
+      let responseRead = false;
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: Number(port),
+          path: '/api/command',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Transfer-Encoding': 'chunked',
+          },
+        },
+        (res) => {
+          let raw = '';
+          res.setEncoding('utf8');
+          res.on('data', (d) => {
+            raw += d;
+          });
+          res.on('error', reject);
+          res.on('aborted', () => {
+            if (!responseRead) reject(new Error('Chunked response aborted before completion'));
+          });
+          res.on('end', () => {
+            responseRead = true;
+            try {
+              resolve({
+                statusCode: res.statusCode,
+                headers: res.headers,
+                body: JSON.parse(raw),
+              });
+            } catch (parseErr) {
+              reject(parseErr);
+            }
+          });
+        }
+      );
+      req.on('error', reject);
+      // 10 * 64KB = 640KB (> 512KB)
+      for (let i = 0; i < 10; i += 1) {
+        req.write(chunk64k);
+      }
+      req.end();
+    });
+    assert.equal(chunkedResult.statusCode, 413);
+    assert.match(chunkedResult.headers['content-type'] || '', /application\/json/);
+    assert.equal((chunkedResult.headers.connection || '').toLowerCase(), 'close');
+    assert.equal(chunkedResult.body.ok, false);
+    assert.equal(typeof chunkedResult.body.error, 'string');
+    assert.match(chunkedResult.body.error, /too large/i);
+
+    // 4. Chunked http.request streaming >512KB without calling req.end() still flushes 413 cleanly
+    const unendedChunkedResult = await new Promise((resolve, reject) => {
+      let responseRead = false;
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: Number(port),
+          path: '/api/design-selection',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Transfer-Encoding': 'chunked',
+          },
+        },
+        (res) => {
+          let raw = '';
+          res.setEncoding('utf8');
+          res.on('data', (d) => {
+            raw += d;
+          });
+          res.on('error', reject);
+          res.on('aborted', () => {
+            if (!responseRead) reject(new Error('Unended chunked response aborted before completion'));
+          });
+          res.on('end', () => {
+            responseRead = true;
+            req.destroy();
+            try {
+              resolve({
+                statusCode: res.statusCode,
+                headers: res.headers,
+                body: JSON.parse(raw),
+              });
+            } catch (parseErr) {
+              reject(parseErr);
+            }
+          });
+        }
+      );
+      req.on('error', (err) => {
+        if (!responseRead) reject(err);
+      });
+      for (let i = 0; i < 10; i += 1) {
+        req.write(chunk64k);
+      }
+      // Deliberately omit req.end() to confirm bounded drain avoids deadlocking the client
+    });
+    assert.equal(unendedChunkedResult.statusCode, 413);
+    assert.match(unendedChunkedResult.headers['content-type'] || '', /application\/json/);
+    assert.equal((unendedChunkedResult.headers.connection || '').toLowerCase(), 'close');
+    assert.equal(unendedChunkedResult.body.ok, false);
+    assert.match(unendedChunkedResult.body.error, /too large/i);
+
+    // 5. Huge declared Content-Length (>4MB drain cap) fast-rejects immediately with 413 + Connection: close
+    const fastRejectStart = Date.now();
+    const hugeDeclaredResult = await new Promise((resolve, reject) => {
+      let responseRead = false;
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: Number(port),
+          path: '/api/command',
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': '10000000',
+          },
+        },
+        (res) => {
+          let raw = '';
+          res.setEncoding('utf8');
+          res.on('data', (d) => {
+            raw += d;
+          });
+          res.on('error', reject);
+          res.on('aborted', () => {
+            if (!responseRead) reject(new Error('Fast-reject response aborted before completion'));
+          });
+          res.on('end', () => {
+            responseRead = true;
+            req.destroy();
+            try {
+              resolve({
+                statusCode: res.statusCode,
+                headers: res.headers,
+                body: JSON.parse(raw),
+              });
+            } catch (parseErr) {
+              reject(parseErr);
+            }
+          });
+        }
+      );
+      req.on('error', (err) => {
+        if (!responseRead) reject(err);
+      });
+      // Send headers only (no 10MB payload) — server must reject immediately without waiting
+      req.flushHeaders();
+    });
+    const fastRejectElapsedMs = Date.now() - fastRejectStart;
+    assert.equal(hugeDeclaredResult.statusCode, 413);
+    assert.match(hugeDeclaredResult.headers['content-type'] || '', /application\/json/);
+    assert.equal((hugeDeclaredResult.headers.connection || '').toLowerCase(), 'close');
+    assert.equal(hugeDeclaredResult.body.ok, false);
+    assert.match(hugeDeclaredResult.body.error, /too large/i);
+    assert.ok(
+      fastRejectElapsedMs < 120,
+      `Expected fast reject for >4MB Content-Length (<120ms), took ${fastRejectElapsedMs}ms`
+    );
+
+    // 6. Mid-body client abort / TCP RST does not crash the server or trigger unhandled rejections
+    await new Promise((resolve) => {
+      let done = false;
+      let abortTimer = null;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        if (abortTimer !== null) {
+          clearTimeout(abortTimer);
+          abortTimer = null;
+        }
+        resolve();
+      };
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: Number(port),
+        path: '/api/command',
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': '2048',
+        },
+      });
+      req.on('error', finish);
+      req.on('close', finish);
+      req.write('{"command":"select_grade"');
+      abortTimer = setTimeout(() => {
+        req.socket?.resetAndDestroy?.();
+        if (!req.destroyed) req.destroy(new Error('Client aborted mid-body'));
+      }, 15);
+    });
+
+    // 7. Server remains healthy and processes subsequent normal requests cleanly
+    const healthRes = await fetch(`${srv.baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const healthBody = await healthRes.json();
+    assert.equal(healthBody.ok, true);
+
+    const normalCmdRes = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: 'select_grade', payload: { grade: 2 } }),
+    });
+    assert.equal(normalCmdRes.status, 200);
+    const normalCmdBody = await normalCmdRes.json();
+    assert.equal(normalCmdBody.preferences.grade, 2);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('QA-038: readJsonBody guards nextTick error after sync aborted on destroy(err) and handles already-destroyed/ended streams', async () => {
+  // 1. Simulate IncomingMessage._destroy(err): emits 'aborted' synchronously, then 'error' on nextTick while !req.complete
+  const abortStream = new PassThrough();
+  abortStream.headers = {};
+  abortStream.complete = false;
+  const origDestroy = abortStream.destroy.bind(abortStream);
+  abortStream.destroy = (err) => {
+    if (!abortStream.complete) {
+      abortStream.emit('aborted');
+    }
+    return origDestroy(err);
+  };
+
+  const abortPromise = readJsonBody(abortStream);
+  abortStream.write('{"partial":');
+  abortStream.destroy(new Error('simulated socket reset'));
+
+  await assert.rejects(abortPromise, (err) => {
+    assert.equal(err.statusCode, 400);
+    assert.equal(err.aborted, true);
+    return true;
+  });
+  // Flush nextTick + event loop turn to prove the deferred 'error' event is safely swallowed with zero uncaught crash
+  await new Promise((resolve) => setImmediate(resolve));
+
+  // 2. Entry guard: already-destroyed stream rejects immediately without stalling
+  const alreadyDestroyed = new PassThrough();
+  alreadyDestroyed.headers = {};
+  alreadyDestroyed.complete = false;
+  alreadyDestroyed.on('error', () => {});
+  alreadyDestroyed.destroy();
+  await assert.rejects(readJsonBody(alreadyDestroyed), (err) => {
+    assert.equal(err.statusCode, 400);
+    assert.equal(err.aborted, true);
+    return true;
+  });
+
+  // 3. Entry guard: already-ended stream resolves {} immediately without stalling
+  const alreadyEnded = new PassThrough();
+  alreadyEnded.headers = {};
+  alreadyEnded.end();
+  alreadyEnded.resume();
+  await new Promise((resolve) => alreadyEnded.once('end', resolve));
+  assert.equal(alreadyEnded.readableEnded, true);
+  const emptyBody = await readJsonBody(alreadyEnded);
+  assert.deepEqual(emptyBody, {});
 });

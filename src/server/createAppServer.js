@@ -49,42 +49,190 @@ const MIME_TYPES = Object.freeze({
   '.ico': 'image/x-icon',
 });
 
+const MAX_JSON_BODY_BYTES = 512 * 1024;
+const MAX_OVERSIZED_DRAIN_BYTES = 4 * 1024 * 1024;
+const OVERSIZED_DRAIN_GRACE_MS = 150;
+
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
-function sendJson(res, statusCode, payload) {
+function createHttpError(message, statusCode, extra = {}) {
+  return Object.assign(new Error(message), { statusCode, ...extra });
+}
+
+function parseContentLength(req) {
+  const raw = req.headers?.['content-length'];
+  if (typeof raw !== 'string') return NaN;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return NaN;
+  return Number(trimmed);
+}
+
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return;
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    ...extraHeaders,
   });
   res.end(body);
 }
 
-function readJsonBody(req, maxBytes = 512 * 1024) {
+export function readJsonBody(req, maxBytes = MAX_JSON_BODY_BYTES) {
+  const maxDrainBytes = Math.max(maxBytes * 8, MAX_OVERSIZED_DRAIN_BYTES);
+
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
-    req.on('data', (chunk) => {
+    let tooLarge = false;
+    let settled = false;
+    let drainTimer = null;
+    const ignoreError = () => {};
+
+    function clearDrainTimer() {
+      if (drainTimer !== null) {
+        clearTimeout(drainTimer);
+        drainTimer = null;
+      }
+    }
+
+    function cleanupListeners() {
+      clearDrainTimer();
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+      req.off('close', onClose);
+    }
+
+    function ensureSilentErrorListener() {
+      if (typeof req.listenerCount === 'function' ? req.listenerCount('error') === 0 : true) {
+        req.on('error', ignoreError);
+      }
+    }
+
+    function settleResolve(value) {
+      if (settled) return;
+      settled = true;
+      cleanupListeners();
+      resolve(value);
+    }
+
+    function settleReject(err) {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      cleanupListeners();
+      // Always guard against trailing/nextTick 'error' events while !req.complete
+      // (e.g., IncomingMessage._destroy emits 'aborted' synchronously and 'error' on nextTick).
+      if (!req.complete) {
+        ensureSilentErrorListener();
+      }
+      // Keep draining silently without tearing down the socket early so HTTP clients
+      // can flush and read the 413 JSON response cleanly without ECONNRESET/EPIPE.
+      if (err.statusCode === 413 && !req.complete && !req.destroyed) {
+        req.resume();
+      }
+      reject(err);
+    }
+
+    function rejectTooLarge() {
+      settleReject(
+        createHttpError('Request body too large', 413, { closeConnection: true })
+      );
+    }
+
+    function markTooLarge() {
+      if (tooLarge) return;
+      tooLarge = true;
+      chunks.length = 0;
+      drainTimer = setTimeout(rejectTooLarge, OVERSIZED_DRAIN_GRACE_MS);
+      drainTimer.unref?.();
+    }
+
+    function onData(chunk) {
       total += chunk.length;
-      if (total > maxBytes) {
-        reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
-        req.destroy();
+      if (!tooLarge && total > maxBytes) {
+        markTooLarge();
+      }
+      if (tooLarge) {
+        if (total > maxDrainBytes) {
+          rejectTooLarge();
+        }
         return;
       }
       chunks.push(chunk);
-    });
-    req.on('end', () => {
-      if (chunks.length === 0) return resolve({});
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch {
-        reject(Object.assign(new Error('Invalid JSON payload'), { statusCode: 400 }));
+    }
+
+    function onEnd() {
+      if (tooLarge) {
+        rejectTooLarge();
+        return;
       }
-    });
-    req.on('error', reject);
+      if (chunks.length === 0) {
+        settleResolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        chunks.length = 0;
+        settleResolve(parsed);
+      } catch {
+        settleReject(createHttpError('Invalid JSON payload', 400));
+      }
+    }
+
+    function onError(err) {
+      settleReject(err);
+    }
+
+    function onAborted() {
+      settleReject(createHttpError('Request aborted by client', 400, { aborted: true }));
+    }
+
+    function onClose() {
+      if (!settled && !req.complete) {
+        settleReject(createHttpError('Request closed before completion', 400, { aborted: true }));
+      }
+    }
+
+    const declaredLength = parseContentLength(req);
+    const hasOversizedHeader = !Number.isNaN(declaredLength) && declaredLength > maxBytes;
+
+    if (req.readableEnded) {
+      if (hasOversizedHeader) {
+        rejectTooLarge();
+      } else {
+        settleResolve({});
+      }
+      return;
+    }
+
+    if (req.destroyed) {
+      settleReject(createHttpError('Request closed before completion', 400, { aborted: true }));
+      return;
+    }
+
+    if (hasOversizedHeader) {
+      if (declaredLength > maxDrainBytes) {
+        rejectTooLarge();
+        return;
+      }
+      markTooLarge();
+    }
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
+    req.on('aborted', onAborted);
+    req.on('close', onClose);
   });
 }
 
@@ -288,8 +436,17 @@ export function createAppServer({ dataDir = path.join(ROOT_DIR, 'data') } = {}) 
 
       sendJson(res, 405, { error: 'Method Not Allowed' });
     } catch (err) {
-      const code = err.statusCode || 500;
-      sendJson(res, code, { error: err.message || 'Internal Server Error' });
+      if (err?.aborted || res.writableEnded || res.destroyed) {
+        return;
+      }
+      const code = err?.statusCode || 500;
+      const extraHeaders = err?.closeConnection || code === 413 ? { Connection: 'close' } : {};
+      sendJson(
+        res,
+        code,
+        { ok: false, error: err?.message || 'Internal Server Error' },
+        extraHeaders
+      );
     }
   });
 
