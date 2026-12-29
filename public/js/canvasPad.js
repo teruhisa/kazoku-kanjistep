@@ -46,6 +46,7 @@ export class KanjiCanvasPad {
     this._handlePointerMove = this._handlePointerMove.bind(this);
     this._handlePointerUp = this._handlePointerUp.bind(this);
     this._handlePointerCancel = this._handlePointerCancel.bind(this);
+    this._handleViewportResize = this._handleViewportResize.bind(this);
 
     this.canvas.style.touchAction = 'none';
     this.canvas.addEventListener('pointerdown', this._handlePointerDown);
@@ -54,17 +55,20 @@ export class KanjiCanvasPad {
     this.canvas.addEventListener('pointercancel', this._handlePointerCancel);
 
     this._lastObservedWidth = null;
+    this._lastObservedDpr = null;
     this._resizeObserver = null;
+    this._windowResizeTarget = null;
     this.resize();
 
     if (typeof ResizeObserver !== 'undefined') {
-      this._resizeObserver = new ResizeObserver(() => {
-        const nextWidth = Math.round(this.canvas.getBoundingClientRect().width || 0);
-        if (nextWidth > 0 && nextWidth !== this._lastObservedWidth) {
-          this.resize();
-        }
-      });
+      this._resizeObserver = new ResizeObserver(this._handleViewportResize);
       this._resizeObserver.observe(this.canvas);
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', this._handleViewportResize);
+      window.addEventListener('orientationchange', this._handleViewportResize);
+      this._windowResizeTarget = window;
     }
   }
 
@@ -86,16 +90,47 @@ export class KanjiCanvasPad {
     return Array.isArray(this.ghostStrokePaths) && this.ghostStrokePaths.length > 0;
   }
 
+  _getDevicePixelRatio() {
+    const rawDpr =
+      typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 0
+        ? window.devicePixelRatio
+        : 1;
+    return Math.min(rawDpr, 3);
+  }
+
+  _handleViewportResize() {
+    const nextWidth = Math.round(this.canvas.getBoundingClientRect().width || 0);
+    if (nextWidth <= 0) return;
+    const nextDpr = this._getDevicePixelRatio();
+    if (nextWidth !== this._lastObservedWidth || nextDpr !== this._lastObservedDpr) {
+      this.resize();
+    }
+  }
+
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     const measuredWidth = Math.round(rect.width || 0);
-    this._lastObservedWidth = measuredWidth;
     const cssSize = Math.max(MIN_CSS_SIZE, measuredWidth || DEFAULT_CSS_SIZE);
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = this._getDevicePixelRatio();
+    const targetWidth = Math.round(cssSize * dpr);
+    const targetHeight = Math.round(cssSize * dpr);
+
+    this._lastObservedWidth = measuredWidth;
+    this._lastObservedDpr = dpr;
+
+    if (
+      this.cssSize === cssSize &&
+      this.dpr === dpr &&
+      this.canvas.width === targetWidth &&
+      this.canvas.height === targetHeight
+    ) {
+      return;
+    }
+
     this.cssSize = cssSize;
     this.dpr = dpr;
-    this.canvas.width = Math.round(cssSize * dpr);
-    this.canvas.height = Math.round(cssSize * dpr);
+    this.canvas.width = targetWidth;
+    this.canvas.height = targetHeight;
     this.redraw();
   }
 
@@ -363,6 +398,11 @@ export class KanjiCanvasPad {
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
+    }
+    if (this._windowResizeTarget && typeof this._windowResizeTarget.removeEventListener === 'function') {
+      this._windowResizeTarget.removeEventListener('resize', this._handleViewportResize);
+      this._windowResizeTarget.removeEventListener('orientationchange', this._handleViewportResize);
+      this._windowResizeTarget = null;
     }
     this._releasePointerCaptureSafe(this.activePointerId);
     this.activeStroke = null;

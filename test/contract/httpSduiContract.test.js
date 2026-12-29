@@ -43,6 +43,21 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     const mainHtml = await (await fetch(`${srv.baseUrl}/`)).text();
     assert.match(mainHtml, /data-testid="kanji-app-root"/);
     assert.match(mainHtml, /<body data-design="pencil-workbench" data-hand="right">/);
+    // QA-020: Viewport meta must preserve pinch-zoom accessibility (no user-scalable=no or maximum-scale=1)
+    const viewportMetaMatch = mainHtml.match(/<meta\s+name="viewport"\s+content="([^"]+)"\s*\/?>/i);
+    assert.ok(viewportMetaMatch, 'QA-020: Main HTML must include a viewport meta tag');
+    assert.doesNotMatch(
+      viewportMetaMatch[1],
+      /user-scalable\s*=\s*no/i,
+      'QA-020: Viewport meta must not contain user-scalable=no'
+    );
+    assert.doesNotMatch(
+      viewportMetaMatch[1],
+      /maximum-scale\s*=\s*1(?:\.0+)?\b/i,
+      'QA-020: Viewport meta must not contain maximum-scale=1'
+    );
+    assert.equal(mainHtml.includes('user-scalable=no'), false);
+    assert.equal(mainHtml.includes('maximum-scale=1'), false);
     const protoHtml = await (await fetch(`${srv.baseUrl}/prototypes`)).text();
     assert.match(protoHtml, /data-testid="prototypes-studio-root"/);
 

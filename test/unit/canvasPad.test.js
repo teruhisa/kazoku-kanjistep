@@ -611,3 +611,185 @@ test('QA-013: undo() and clear() mid-stroke reset active pointer state, release 
     globalThis.window = prevWindow;
   }
 });
+
+function createMockWindow({ devicePixelRatio = 1 } = {}) {
+  const windowListeners = new Map();
+  const mockWin = {
+    devicePixelRatio,
+    addEventListener(type, fn) {
+      if (!windowListeners.has(type)) {
+        windowListeners.set(type, new Set());
+      }
+      windowListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      windowListeners.get(type)?.delete(fn);
+      if (windowListeners.get(type)?.size === 0) {
+        windowListeners.delete(type);
+      }
+    },
+    dispatch(type) {
+      for (const fn of [...(windowListeners.get(type) || [])]) {
+        fn({ type });
+      }
+    },
+  };
+  return { mockWin, windowListeners };
+}
+
+test('QA-020: KanjiCanvasPad falls back to window resize/orientationchange when ResizeObserver is absent, syncs DPR changes, and removes listeners on destroy', () => {
+  const prevWindow = globalThis.window;
+  const prevResizeObserver = globalThis.ResizeObserver;
+  const { mockWin, windowListeners } = createMockWindow({ devicePixelRatio: 1 });
+  globalThis.window = mockWin;
+  globalThis.ResizeObserver = undefined;
+
+  try {
+    let mockWidth = 180;
+    const { canvas, drawOps } = createMockCanvasEnv();
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: mockWidth, height: mockWidth });
+
+    const pad = new KanjiCanvasPad(canvas);
+    assert.equal(pad._resizeObserver, null);
+    assert.equal(windowListeners.get('resize')?.size, 1, 'Must attach window resize fallback listener');
+    assert.equal(windowListeners.get('orientationchange')?.size, 1, 'Must attach window orientationchange listener');
+    assert.equal(pad.cssSize, 180);
+    assert.equal(pad.dpr, 1);
+    assert.equal(canvas.width, 180);
+    assert.equal(canvas.height, 180);
+
+    // Unchanged width and DPR must skip redundant redraw
+    drawOps.length = 0;
+    mockWin.dispatch('resize');
+    mockWin.dispatch('orientationchange');
+    assert.equal(drawOps.length, 0, 'Unchanged width and DPR must not trigger redundant redraw');
+
+    // Window resize updates backing buffer cleanly
+    mockWidth = 240;
+    mockWin.dispatch('resize');
+    assert.equal(pad.cssSize, 240);
+    assert.equal(canvas.width, 240);
+    assert.equal(canvas.height, 240);
+    assert.ok(drawOps.length > 0, 'Window resize width change must redraw');
+
+    // Orientation change updates backing buffer cleanly (e.g. rotating iPad)
+    mockWidth = 200;
+    drawOps.length = 0;
+    mockWin.dispatch('orientationchange');
+    assert.equal(pad.cssSize, 200);
+    assert.equal(canvas.width, 200);
+    assert.equal(canvas.height, 200);
+    assert.ok(drawOps.length > 0, 'orientationchange width change must redraw');
+
+    // DPR change with same CSS width (moving across Retina/non-Retina displays) re-syncs backing dimensions
+    mockWin.devicePixelRatio = 2;
+    drawOps.length = 0;
+    mockWin.dispatch('resize');
+    assert.equal(pad.cssSize, 200);
+    assert.equal(pad.dpr, 2);
+    assert.equal(canvas.width, 400);
+    assert.equal(canvas.height, 400);
+    assert.ok(drawOps.length > 0, 'DPR change must re-sync backing canvas and redraw');
+
+    // Direct resize() also detects DPR changes and skips redundant redraw when unchanged
+    mockWin.devicePixelRatio = 1;
+    drawOps.length = 0;
+    pad.resize();
+    assert.equal(pad.dpr, 1);
+    assert.equal(canvas.width, 200);
+    assert.equal(canvas.height, 200);
+    assert.ok(drawOps.length > 0);
+
+    drawOps.length = 0;
+    pad.resize();
+    assert.equal(drawOps.length, 0, 'Direct resize() with unchanged size and DPR must skip redundant redraw');
+
+    // Hidden element (width 0) on viewport events must not reset backing dimensions
+    mockWidth = 0;
+    drawOps.length = 0;
+    mockWin.dispatch('resize');
+    mockWin.dispatch('orientationchange');
+    assert.equal(pad.cssSize, 200);
+    assert.equal(canvas.width, 200);
+    assert.equal(drawOps.length, 0);
+
+    // destroy() removes both window listeners cleanly and is idempotent
+    pad.destroy();
+    assert.equal(windowListeners.has('resize'), false, 'destroy() must remove window resize listener');
+    assert.equal(windowListeners.has('orientationchange'), false, 'destroy() must remove window orientationchange listener');
+    pad.destroy();
+
+    // Events fired after destroy() must not mutate canvas
+    mockWidth = 260;
+    mockWin.devicePixelRatio = 2;
+    drawOps.length = 0;
+    mockWin.dispatch('resize');
+    mockWin.dispatch('orientationchange');
+    assert.equal(pad.cssSize, 200);
+    assert.equal(canvas.width, 200);
+    assert.equal(drawOps.length, 0);
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.ResizeObserver = prevResizeObserver;
+  }
+});
+
+test('QA-020: KanjiCanvasPad keeps ResizeObserver intact alongside window orientationchange/resize DPR sync and cleans up all listeners on destroy', () => {
+  const prevWindow = globalThis.window;
+  const prevResizeObserver = globalThis.ResizeObserver;
+  const { mockWin, windowListeners } = createMockWindow({ devicePixelRatio: 1 });
+  globalThis.window = mockWin;
+
+  let observerCallback = null;
+  let disconnectCalls = 0;
+  class MockResizeObserver {
+    constructor(cb) {
+      observerCallback = cb;
+    }
+    observe() {}
+    disconnect() {
+      disconnectCalls += 1;
+    }
+  }
+  globalThis.ResizeObserver = MockResizeObserver;
+
+  try {
+    let mockWidth = 210;
+    const { canvas, drawOps } = createMockCanvasEnv();
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: mockWidth, height: mockWidth });
+
+    const pad = new KanjiCanvasPad(canvas);
+    assert.ok(pad._resizeObserver);
+    assert.equal(windowListeners.get('resize')?.size, 1);
+    assert.equal(windowListeners.get('orientationchange')?.size, 1);
+    assert.equal(canvas.width, 210);
+
+    // ResizeObserver handles layout resize, and subsequent window resize with same size does not double-redraw
+    mockWidth = 250;
+    drawOps.length = 0;
+    observerCallback();
+    assert.equal(canvas.width, 250);
+    assert.ok(drawOps.length > 0);
+
+    drawOps.length = 0;
+    mockWin.dispatch('resize');
+    assert.equal(drawOps.length, 0, 'Duplicate window resize after ResizeObserver must not double-redraw');
+
+    // Moving window across Retina display (DPR 1 -> 2) with unchanged CSS width re-syncs via window resize/orientationchange
+    mockWin.devicePixelRatio = 2;
+    drawOps.length = 0;
+    mockWin.dispatch('orientationchange');
+    assert.equal(pad.dpr, 2);
+    assert.equal(canvas.width, 500);
+    assert.equal(canvas.height, 500);
+    assert.ok(drawOps.length > 0);
+
+    pad.destroy();
+    assert.equal(disconnectCalls, 1);
+    assert.equal(windowListeners.has('resize'), false);
+    assert.equal(windowListeners.has('orientationchange'), false);
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.ResizeObserver = prevResizeObserver;
+  }
+});
