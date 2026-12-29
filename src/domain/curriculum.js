@@ -13,8 +13,22 @@ export const MIN_GRADE = 1;
 export const MAX_GRADE = 6;
 export const VALID_GRADES = Object.freeze([1, 2, 3, 4, 5, 6]);
 
+export function parseStrictInteger(value) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? value : Number.NaN;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
+    }
+  }
+  return Number.NaN;
+}
+
 export function clampElementaryGrade(grade) {
-  const n = Number(grade);
+  const n = parseStrictInteger(grade);
   if (!Number.isInteger(n) || n < MIN_GRADE || n > MAX_GRADE) {
     return MIN_GRADE;
   }
@@ -22,7 +36,7 @@ export function clampElementaryGrade(grade) {
 }
 
 export function isValidElementaryGrade(grade) {
-  const n = Number(grade);
+  const n = parseStrictInteger(grade);
   return Number.isInteger(n) && n >= MIN_GRADE && n <= MAX_GRADE;
 }
 

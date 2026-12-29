@@ -32,9 +32,18 @@ function isPlainObject(val) {
 }
 
 function toNonNegativeInt(val, fallback = 0) {
-  const n = Number(val);
-  if (!Number.isFinite(n) || n < 0) return fallback;
-  return Math.floor(n);
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val) || val < 0) return fallback;
+    return Math.floor(val);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return fallback;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n < 0) return fallback;
+    return Math.floor(n);
+  }
+  return fallback;
 }
 
 function sanitizeDesignCandidate(rawSlug, fallbackSlug) {

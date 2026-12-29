@@ -277,3 +277,92 @@ test('QA-012: applyCommand forwards scope on start_reinforcement and preserves r
   assert.equal(fallbackExplicit.mode, 'writing');
   assert.equal(fallbackExplicit.source, 'curriculum');
 });
+
+test('QA-027: hydrateLearnerState ignores coerced booleans/arrays/objects/blanks in counters and grade, and select_grade rejects them', () => {
+  const dirty = {
+    grade: [3],
+    mode: 'reading',
+    source: 'curriculum',
+    learningBank: {
+      'reading:g1-01': {
+        itemId: 'g1-01',
+        mode: 'reading',
+        status: 'active',
+        box: 1,
+        cleanStreak: [1],
+        hintCount: true,
+        giveUpCount: false,
+        skipCount: {},
+        wrongCount: '',
+        correctCount: null,
+      },
+    },
+    session: {
+      source: 'curriculum',
+      queueItemIds: ['g1-01', 'g1-02'],
+      currentIndex: true,
+      completedCount: [1],
+      cleanCorrectCount: true,
+      hintedCount: {},
+      giveUpCount: null,
+      skipCount: '   ',
+      attempt: {
+        status: 'incorrect',
+        writingResult: {
+          passed: false,
+          averageScore: true,
+          selfApproved: false,
+          boxes: [
+            {
+              char: '学',
+              passed: false,
+              score: [75],
+              userStrokeCount: true,
+              expectedStrokeCount: '',
+              strokeCountMatch: false,
+              strokeDetails: [{ strokeIndex: true, score: [80], directionOk: true }],
+            },
+          ],
+        },
+      },
+    },
+  };
+
+  const hydrated = hydrateLearnerState(dirty);
+  assert.equal(hydrated.grade, 1);
+  assert.equal(hydrated.session.currentIndex, 0);
+  assert.equal(hydrated.session.completedCount, 0);
+  assert.equal(hydrated.session.cleanCorrectCount, 0);
+  assert.equal(hydrated.session.hintedCount, 0);
+  assert.equal(hydrated.session.giveUpCount, 0);
+  assert.equal(hydrated.session.skipCount, 0);
+
+  const bankEntry = hydrated.learningBank['reading:g1-01'];
+  assert.equal(bankEntry.cleanStreak, 0);
+  assert.equal(bankEntry.hintCount, 0);
+  assert.equal(bankEntry.giveUpCount, 0);
+  assert.equal(bankEntry.skipCount, 0);
+  assert.equal(bankEntry.wrongCount, 0);
+  assert.equal(bankEntry.correctCount, 0);
+
+  const wr = hydrated.session.attempt.writingResult;
+  assert.equal(wr.averageScore, 0);
+  assert.equal(wr.boxes[0].score, 0);
+  assert.equal(wr.boxes[0].userStrokeCount, 0);
+  assert.equal(wr.boxes[0].expectedStrokeCount, 0);
+  assert.equal(wr.boxes[0].strokeDetails[0].strokeIndex, 0);
+  assert.equal(wr.boxes[0].strokeDetails[0].score, 0);
+
+  // Also ensure grade: true clamps to 1 rather than silently validating via Number(true)
+  assert.equal(hydrateLearnerState({ grade: true }).grade, 1);
+
+  // applyCommand select_grade must reject coerced booleans, arrays, blanks, objects, and floats with 400
+  const base = createInitialAppState({ grade: 2, mode: 'reading' });
+  for (const badGrade of [true, false, [3], '', '   ', {}, null, 1.5]) {
+    assert.throws(
+      () => applyCommand(base, 'select_grade', { grade: badGrade }),
+      (err) => err.statusCode === 400,
+      `select_grade must throw 400 for grade=${JSON.stringify(badGrade)}`
+    );
+  }
+});

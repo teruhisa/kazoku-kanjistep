@@ -668,3 +668,49 @@ test('QA-026: POST /api/command submit_reading with non-string or blank answer k
     await srv.close();
   }
 });
+
+test('QA-027: POST /api/command select_grade strictly rejects booleans, arrays, blanks, objects, and floats with HTTP 400', async () => {
+  const srv = await startTempServer();
+  try {
+    const init = await (await fetch(`${srv.baseUrl}/api/state?grade=1&mode=reading`)).json();
+    const clientState = init.clientState;
+
+    for (const badGrade of [true, false, [3], '', '   ', {}, null, 1.5]) {
+      const res = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: clientState,
+          command: 'select_grade',
+          payload: { grade: badGrade },
+        }),
+      });
+      assert.equal(
+        res.status,
+        400,
+        `Expected HTTP 400 for select_grade with grade=${JSON.stringify(badGrade)}`
+      );
+      const errBody = await res.json();
+      assert.equal(typeof errBody.error, 'string');
+    }
+
+    // Valid integer and digit string grades succeed with HTTP 200
+    for (const validGrade of ['3', 3]) {
+      const res = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: clientState,
+          command: 'select_grade',
+          payload: { grade: validGrade },
+        }),
+      });
+      assert.equal(res.status, 200, `Expected HTTP 200 for select_grade with grade=${JSON.stringify(validGrade)}`);
+      const data = await res.json();
+      assert.equal(data.preferences.grade, 3);
+      assert.equal(data.clientState.grade, 3);
+    }
+  } finally {
+    await srv.close();
+  }
+});

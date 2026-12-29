@@ -4,6 +4,7 @@ import {
   CURRICULUM_ITEMS,
 } from '../../src/data/curriculumItems.js';
 import {
+  clampElementaryGrade,
   getAllGradeSummaries,
   getKanjiMextGrade,
   getMextDatasetMeta,
@@ -12,6 +13,7 @@ import {
   getWritingTargetsForItem,
   isKanjiCharacter,
   isValidElementaryGrade,
+  parseStrictInteger,
 } from '../../src/domain/curriculum.js';
 import {
   extractLeadingWritingParticle,
@@ -495,4 +497,54 @@ test('QA-023: getKanjiMextGrade and getStrokeDataForChar reject Object.prototype
   // Sanity check valid lookups still succeed
   assert.equal(getKanjiMextGrade('学'), 1);
   assert.equal(getStrokeDataForChar('学')?.strokeCount, 8);
+});
+
+test('QA-027: parseStrictInteger, isValidElementaryGrade, and clampElementaryGrade strictly reject booleans, arrays, objects, blanks, and floats', () => {
+  // Valid integers and digit strings
+  assert.equal(parseStrictInteger(3), 3);
+  assert.equal(parseStrictInteger('3'), 3);
+  assert.equal(parseStrictInteger(' 6 '), 6);
+  assert.equal(isValidElementaryGrade(3), true);
+  assert.equal(isValidElementaryGrade('3'), true);
+  assert.equal(isValidElementaryGrade(' 3 '), true);
+  assert.equal(clampElementaryGrade(4), 4);
+  assert.equal(clampElementaryGrade('5'), 5);
+
+  // Invalid coerced types must be strictly rejected
+  const invalidValues = [
+    true,
+    false,
+    [3],
+    [],
+    {},
+    null,
+    undefined,
+    '',
+    '   ',
+    1.5,
+    '1.5',
+    '-1',
+    '3abc',
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ];
+
+  for (const val of invalidValues) {
+    assert.equal(
+      Number.isNaN(parseStrictInteger(val)),
+      true,
+      `parseStrictInteger(${JSON.stringify(val)}) must return NaN`
+    );
+    assert.equal(
+      isValidElementaryGrade(val),
+      false,
+      `isValidElementaryGrade(${JSON.stringify(val)}) must return false`
+    );
+    assert.equal(
+      clampElementaryGrade(val),
+      1,
+      `clampElementaryGrade(${JSON.stringify(val)}) must fall back to grade 1`
+    );
+  }
 });
