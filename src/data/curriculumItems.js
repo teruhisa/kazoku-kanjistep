@@ -749,8 +749,8 @@ export const CURRICULUM_ITEMS = Object.freeze([
     vocabMeaningEn: 'Okinawa (Prefecture)',
     readingSentence: '{南|みなみ}の{島|しま}である[[{沖縄|おきなわ}]]には、きれいなサンゴの{海|うみ}があります。',
     readingSentenceEn: 'Okinawa, a southern island prefecture, has beautiful coral seas.',
-    writingSentence: '[[{沖縄|おきなわ}]]の{伝統|でんとう}{音楽|おんがく}である{三線|さんしん}の{音|おと}を{聞|き}きました。',
-    writingSentenceEn: 'I listened to the sound of the sanshin, traditional music of Okinawa.',
+    writingSentence: '[[{沖縄|おきなわ}]]の{伝統|でんとう}{楽器|がっき}である{三線|さんしん}の{音|おと}を{聞|き}きました。',
+    writingSentenceEn: 'I listened to the sound of the sanshin, a traditional instrument of Okinawa.',
     kanjiNotes: [
       { char: '沖', meaningEn: 'open sea (2020 G4)' },
       { char: '縄', meaningEn: 'rope (2020 G4)' },

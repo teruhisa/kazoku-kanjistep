@@ -382,6 +382,45 @@ test('QA-036: g2-09 (海風) accepts both うみかぜ and かいふう and excl
   assert.equal(payload.card.readingExercise.choices.includes('かいふう'), false);
 });
 
+test('QA-037: g4-06 (沖縄) accurately describes 三線 as a traditional instrument (楽器) with valid Grade 4 furigana and zero target leaks', () => {
+  const g406 = CURRICULUM_ITEMS.find((item) => item.id === 'g4-06');
+  assert.ok(g406);
+  assert.equal(g406.vocab, '沖縄');
+  assert.equal(g406.grade, 4);
+
+  // Accurate pedagogy & translation: 三線 is a traditional instrument (楽器), not traditional music (音楽)
+  assert.equal(g406.writingSentence.includes('{伝統|でんとう}{楽器|がっき}である{三線|さんしん}'), true);
+  assert.equal(g406.writingSentence.includes('{音楽|おんがく}'), false);
+  assert.match(g406.writingSentenceEn, /traditional instrument/i);
+  assert.doesNotMatch(g406.writingSentenceEn, /traditional music/i);
+
+  // Zero writing target kanji leaks outside [[...]]
+  const outsideTarget = g406.writingSentence.replace(/\[\[[^\]]*\]\]/g, '');
+  assert.equal(outsideTarget.includes('沖'), false);
+  assert.equal(outsideTarget.includes('縄'), false);
+
+  // Zero bare unannotated kanji
+  const stripped = g406.writingSentence.replace(/\[\[|\]]/g, '').replace(/\{[^|}]+\|[^}]+\}/g, '');
+  assert.deepEqual([...stripped].filter(isKanjiCharacter), []);
+
+  // Exact MEXT grades & Grade 4 furigana segmentation
+  assert.equal(getKanjiMextGrade('楽'), 2);
+  assert.equal(getKanjiMextGrade('器'), 4);
+  const tokenized = tokenizeSentenceForGrade(g406.writingSentence, {
+    learnerGrade: 4,
+    mode: 'writing',
+    revealTarget: false,
+  });
+  const bySurface = Object.fromEntries(tokenized.tokens.filter((t) => t.surface).map((t) => [t.surface, t]));
+  assert.equal(bySurface['沖縄'].kind, 'target_writing');
+  assert.equal(bySurface['沖縄'].slotCount, 2);
+  assert.equal(bySurface['伝統'].requiredGrade, 5);
+  assert.equal(bySurface['伝統'].showFurigana, true);
+  assert.equal(bySurface['楽器'].requiredGrade, 4);
+  assert.equal(bySurface['楽器'].showFurigana, false);
+  assert.equal(bySurface['楽器'].reading, 'がっき');
+});
+
 test('QA-018: Writing sentences never leak target kanji outside [[...]] target spans across all 72 items', () => {
   assert.equal(CURRICULUM_ITEMS.length, 72);
 
