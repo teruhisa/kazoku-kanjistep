@@ -72,6 +72,9 @@ function createMockCanvasEnv() {
     scale: () => {},
   };
 
+  const capturedPointers = [];
+  const releasedPointers = [];
+
   const canvas = {
     width: 0,
     height: 0,
@@ -79,11 +82,16 @@ function createMockCanvasEnv() {
     getContext: () => ctx,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 240, height: 240 }),
     addEventListener: (type, fn) => listeners.set(type, fn),
-    removeEventListener: (type) => listeners.delete(type),
-    setPointerCapture: () => {},
+    removeEventListener: (type, fn) => {
+      if (!fn || listeners.get(type) === fn) {
+        listeners.delete(type);
+      }
+    },
+    setPointerCapture: (pointerId) => capturedPointers.push(pointerId),
+    releasePointerCapture: (pointerId) => releasedPointers.push(pointerId),
   };
 
-  return { canvas, ctx, drawOps, listeners };
+  return { canvas, ctx, drawOps, listeners, capturedPointers, releasedPointers };
 }
 
 class MockPath2D {
@@ -298,5 +306,308 @@ test('QA-005: KanjiCanvasPad attaches live ResizeObserver, updates backing buffe
   } finally {
     globalThis.window = prevWindow;
     globalThis.ResizeObserver = prevResizeObserver;
+  }
+});
+
+function createPointerEvent({
+  pointerId = 1,
+  pointerType = 'pen',
+  clientX = 24,
+  clientY = 24,
+  button = 0,
+  pressure = 0.6,
+} = {}) {
+  let defaultPrevented = false;
+  return {
+    pointerId,
+    pointerType,
+    clientX,
+    clientY,
+    button,
+    pressure,
+    preventDefault() {
+      defaultPrevented = true;
+    },
+    get defaultPrevented() {
+      return defaultPrevented;
+    },
+  };
+}
+
+test('QA-013: Pen stroke ignores secondary palm touch mid-stroke and completes with full end coordinate', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const changes = [];
+    const { canvas, listeners } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas, {
+      pencilOnly: false,
+      onChange: (evt) => changes.push(evt),
+    });
+
+    // Pen starts stroke at (10%, 10%) -> (24, 24) on 240x240 canvas
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 24, clientY: 24 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 120, clientY: 24 }));
+
+    // Resting palm touch arrives mid-stroke and moves/lifts/cancels
+    const palmDown = createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 200 });
+    listeners.get('pointerdown')(palmDown);
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 210, clientY: 210 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 210, clientY: 210 }));
+    listeners.get('pointercancel')(createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 210, clientY: 210 }));
+
+    // Active pointer must still be the pen
+    assert.equal(pad.activePointerId, 1);
+    assert.equal(pad.activePointerType, 'pen');
+    assert.equal(pad.getStrokeCount(), 1);
+
+    // Pen continues to end coordinate (90%, 10%) -> (216, 24) and lifts cleanly
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 216, clientY: 24 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 216, clientY: 24 }));
+
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+
+    const strokes = pad.getNormalizedStrokes();
+    assert.equal(strokes.length, 1);
+    assert.deepEqual(strokes[0][0], { x: 10, y: 10 });
+    assert.deepEqual(strokes[0][strokes[0].length - 1], { x: 90, y: 10 });
+    assert.equal(changes[changes.length - 1].strokeCount, 1);
+    assert.equal(changes[changes.length - 1].lastPointerType, 'pen');
+
+    pad.destroy();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('QA-013: Resting palm touch promoted to Apple Pencil cancels touch stroke and records only pen stroke', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const changes = [];
+    const { canvas, listeners, capturedPointers, releasedPointers } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas, {
+      pencilOnly: false,
+      onChange: (evt) => changes.push(evt),
+    });
+
+    // Resting palm touches down first in Pencil+Finger mode
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 216, clientY: 216 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 204, clientY: 204 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.activePointerId, 2);
+    assert.equal(pad.activePointerType, 'touch');
+
+    // Apple Pencil arrives while palm touch is still down -> touch stroke is discarded, pen promoted
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 48, clientY: 48 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.activePointerId, 1);
+    assert.equal(pad.activePointerType, 'pen');
+    assert.ok(capturedPointers.includes(2));
+    assert.ok(releasedPointers.includes(2), 'Cancelled touch pointer capture must be released safely');
+    assert.ok(capturedPointers.includes(1));
+
+    // Subsequent palm events must be ignored completely
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 192, clientY: 192 }));
+    listeners.get('pointercancel')(createPointerEvent({ pointerId: 2, pointerType: 'touch', clientX: 192, clientY: 192 }));
+
+    // Pen completes stroke cleanly
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 48, clientY: 192 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 1, pointerType: 'pen', clientX: 48, clientY: 192 }));
+
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+
+    const strokes = pad.getNormalizedStrokes();
+    assert.equal(strokes.length, 1);
+    assert.deepEqual(strokes[0][0], { x: 20, y: 20 });
+    assert.deepEqual(strokes[0][strokes[0].length - 1], { x: 20, y: 80 });
+    assert.equal(changes[changes.length - 1].strokeCount, 1);
+    assert.equal(changes[changes.length - 1].lastPointerType, 'pen');
+
+    pad.destroy();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('QA-013: pointercancel discards active stroke cleanly without creating a 2-point dot and cleans up listener on destroy', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const changes = [];
+    const { canvas, listeners, releasedPointers } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas, {
+      pencilOnly: false,
+      onChange: (evt) => changes.push(evt),
+    });
+
+    // Ensure pointercancel is bound to a dedicated handler (NOT pointerup)
+    assert.notEqual(listeners.get('pointercancel'), listeners.get('pointerup'));
+
+    // Single-point tap cancelled via pointercancel must discard completely (never extend to 2-point dot)
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 5, pointerType: 'touch', clientX: 120, clientY: 120 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.activePointerId, 5);
+
+    listeners.get('pointercancel')(createPointerEvent({ pointerId: 5, pointerType: 'touch', clientX: 120, clientY: 120 }));
+    assert.equal(pad.getStrokeCount(), 0);
+    assert.deepEqual(pad.getNormalizedStrokes(), []);
+    assert.equal(pad.activeStroke, null);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+    assert.ok(releasedPointers.includes(5));
+    assert.equal(changes[changes.length - 1].strokeCount, 0);
+
+    // Completed stroke is preserved when a subsequent stroke is cancelled
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 6, pointerType: 'pen', clientX: 24, clientY: 48 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 6, pointerType: 'pen', clientX: 192, clientY: 48 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 6, pointerType: 'pen', clientX: 192, clientY: 48 }));
+    assert.equal(pad.getStrokeCount(), 1);
+
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 7, pointerType: 'touch', clientX: 120, clientY: 168 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 7, pointerType: 'touch', clientX: 144, clientY: 168 }));
+    assert.equal(pad.getStrokeCount(), 2);
+
+    listeners.get('pointercancel')(createPointerEvent({ pointerId: 7, pointerType: 'touch', clientX: 144, clientY: 168 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+
+    // destroy() must remove all pointer listeners including pointercancel with exact handler match
+    pad.destroy();
+    assert.equal(listeners.has('pointerdown'), false);
+    assert.equal(listeners.has('pointermove'), false);
+    assert.equal(listeners.has('pointerup'), false);
+    assert.equal(listeners.has('pointercancel'), false);
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('QA-013: pencilOnly mode still rejects touch pointers cleanly while accepting pen strokes', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const changes = [];
+    const { canvas, listeners } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas, {
+      pencilOnly: true,
+      onChange: (evt) => changes.push(evt),
+    });
+
+    // Touch events are ignored in pencilOnly mode
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 10, pointerType: 'touch', clientX: 60, clientY: 60 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 10, pointerType: 'touch', clientX: 120, clientY: 120 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 10, pointerType: 'touch', clientX: 120, clientY: 120 }));
+
+    assert.equal(pad.getStrokeCount(), 0);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+    assert.equal(changes.length, 0);
+
+    // Pen events still work normally in pencilOnly mode
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 11, pointerType: 'pen', clientX: 24, clientY: 24 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 11, pointerType: 'pen', clientX: 144, clientY: 144 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 11, pointerType: 'pen', clientX: 144, clientY: 144 }));
+
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+    assert.equal(changes[changes.length - 1].strokeCount, 1);
+    assert.equal(changes[changes.length - 1].lastPointerType, 'pen');
+
+    pad.destroy();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('QA-013: undo() and clear() mid-stroke reset active pointer state, release capture, ignore trailing events, and allow immediate new strokes', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { devicePixelRatio: 1 };
+
+  try {
+    const changes = [];
+    const { canvas, listeners, releasedPointers } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas, {
+      pencilOnly: false,
+      onChange: (evt) => changes.push(evt),
+    });
+
+    // Draw 1 completed stroke first
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 20, pointerType: 'pen', clientX: 24, clientY: 24 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 20, pointerType: 'pen', clientX: 96, clientY: 24 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 20, pointerType: 'pen', clientX: 96, clientY: 24 }));
+    assert.equal(pad.getStrokeCount(), 1);
+
+    // Start a 2nd stroke and call undo() mid-stroke
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 21, pointerType: 'pen', clientX: 48, clientY: 96 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 21, pointerType: 'pen', clientX: 120, clientY: 96 }));
+    assert.equal(pad.getStrokeCount(), 2);
+    assert.equal(pad.activePointerId, 21);
+
+    pad.undo();
+    assert.equal(pad.getStrokeCount(), 1, 'undo() mid-stroke must remove only the active stroke');
+    assert.equal(pad.activeStroke, null);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+    assert.ok(releasedPointers.includes(21), 'undo() mid-stroke must release active pointer capture');
+    assert.equal(changes[changes.length - 1].strokeCount, 1);
+
+    // Trailing move/up from old pointer 21 must be ignored
+    const changeCountAfterUndo = changes.length;
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 21, pointerType: 'pen', clientX: 192, clientY: 96 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 21, pointerType: 'pen', clientX: 192, clientY: 96 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.equal(changes.length, changeCountAfterUndo);
+
+    // New stroke draws immediately after mid-stroke undo()
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 22, pointerType: 'pen', clientX: 24, clientY: 168 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 22, pointerType: 'pen', clientX: 168, clientY: 168 }));
+    assert.equal(pad.getStrokeCount(), 2);
+    assert.equal(pad.activePointerId, 22);
+
+    // Call clear() mid-stroke on pointer 22
+    pad.clear();
+    assert.equal(pad.getStrokeCount(), 0);
+    assert.equal(pad.activeStroke, null);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+    assert.ok(releasedPointers.includes(22), 'clear() mid-stroke must release active pointer capture');
+    assert.equal(changes[changes.length - 1].strokeCount, 0);
+
+    // Trailing move/up from old pointer 22 must be ignored
+    const changeCountAfterClear = changes.length;
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 22, pointerType: 'pen', clientX: 216, clientY: 168 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 22, pointerType: 'pen', clientX: 216, clientY: 168 }));
+    assert.equal(pad.getStrokeCount(), 0);
+    assert.equal(changes.length, changeCountAfterClear);
+
+    // New stroke draws immediately after mid-stroke clear()
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 23, pointerType: 'touch', clientX: 48, clientY: 48 }));
+    listeners.get('pointermove')(createPointerEvent({ pointerId: 23, pointerType: 'touch', clientX: 192, clientY: 192 }));
+    listeners.get('pointerup')(createPointerEvent({ pointerId: 23, pointerType: 'touch', clientX: 192, clientY: 192 }));
+    assert.equal(pad.getStrokeCount(), 1);
+    assert.deepEqual(pad.getNormalizedStrokes()[0][0], { x: 20, y: 20 });
+    assert.deepEqual(pad.getNormalizedStrokes()[0][1], { x: 80, y: 80 });
+
+    // destroy() mid-stroke releases capture and clears active pointer state
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 24, pointerType: 'pen', clientX: 72, clientY: 72 }));
+    assert.equal(pad.activePointerId, 24);
+    pad.destroy();
+    assert.ok(releasedPointers.includes(24), 'destroy() mid-stroke must release active pointer capture');
+    assert.equal(pad.activeStroke, null);
+    assert.equal(pad.activePointerId, null);
+    assert.equal(pad.activePointerType, null);
+  } finally {
+    globalThis.window = prevWindow;
   }
 });

@@ -38,18 +38,20 @@ export class KanjiCanvasPad {
     this.strokes = []; // Array<Array<{x, y, p}>> in [0..100] coords
     this.activeStroke = null;
     this.activePointerId = null;
+    this.activePointerType = null;
     this.ghostStrokePaths = null; // optional KanjiVG stroke objects [{ d }]
     this.lastPointerType = null;
 
     this._handlePointerDown = this._handlePointerDown.bind(this);
     this._handlePointerMove = this._handlePointerMove.bind(this);
     this._handlePointerUp = this._handlePointerUp.bind(this);
+    this._handlePointerCancel = this._handlePointerCancel.bind(this);
 
     this.canvas.style.touchAction = 'none';
     this.canvas.addEventListener('pointerdown', this._handlePointerDown);
     this.canvas.addEventListener('pointermove', this._handlePointerMove);
     this.canvas.addEventListener('pointerup', this._handlePointerUp);
-    this.canvas.addEventListener('pointercancel', this._handlePointerUp);
+    this.canvas.addEventListener('pointercancel', this._handlePointerCancel);
 
     this._lastObservedWidth = null;
     this._resizeObserver = null;
@@ -107,15 +109,47 @@ export class KanjiCanvasPad {
     return { x, y, p: pressure };
   }
 
+  _releasePointerCaptureSafe(pointerId) {
+    if (pointerId === null || typeof this.canvas.releasePointerCapture !== 'function') return;
+    try {
+      this.canvas.releasePointerCapture(pointerId);
+    } catch {
+      // Ignore synthetic pointer events or uncaptured pointers
+    }
+  }
+
+  _discardActiveStroke() {
+    if (this.activeStroke) {
+      const idx = this.strokes.lastIndexOf(this.activeStroke);
+      if (idx !== -1) {
+        this.strokes.splice(idx, 1);
+      }
+    }
+    this._releasePointerCaptureSafe(this.activePointerId);
+    this.activeStroke = null;
+    this.activePointerId = null;
+    this.activePointerType = null;
+  }
+
   _handlePointerDown(e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (this.pencilOnly && e.pointerType === 'touch') {
       // Palm rejection: ignore finger/palm touches when Apple Pencil-only mode is active
       return;
     }
+    if (this.activePointerId !== null) {
+      if (this.activePointerType === 'touch' && e.pointerType === 'pen') {
+        // Apple Pencil arriving right after a resting palm touch: cancel touch stroke and promote pen
+        this._discardActiveStroke();
+      } else {
+        // Ignore secondary touches/pointers so the primary active stroke finishes uninterrupted
+        return;
+      }
+    }
     e.preventDefault();
     this.lastPointerType = e.pointerType;
     this.activePointerId = e.pointerId;
+    this.activePointerType = e.pointerType;
     try {
       this.canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -146,13 +180,29 @@ export class KanjiCanvasPad {
       const p0 = this.activeStroke[0];
       this.activeStroke.push({ x: Math.min(100, p0.x + 0.6), y: Math.min(100, p0.y + 0.6), p: p0.p });
     }
+    this._releasePointerCaptureSafe(this.activePointerId);
     this.activeStroke = null;
     this.activePointerId = null;
+    this.activePointerType = null;
+    this.redraw();
+    this._emitChange();
+  }
+
+  _handlePointerCancel(e) {
+    if (this.activePointerId !== e.pointerId) return;
+    e.preventDefault();
+    this._discardActiveStroke();
     this.redraw();
     this._emitChange();
   }
 
   undo() {
+    if (this.activeStroke !== null || this.activePointerId !== null) {
+      this._discardActiveStroke();
+      this.redraw();
+      this._emitChange();
+      return;
+    }
     if (this.strokes.length === 0) return;
     this.strokes.pop();
     this.redraw();
@@ -160,8 +210,11 @@ export class KanjiCanvasPad {
   }
 
   clear() {
+    this._releasePointerCaptureSafe(this.activePointerId);
     this.strokes = [];
     this.activeStroke = null;
+    this.activePointerId = null;
+    this.activePointerType = null;
     this.redraw();
     this._emitChange();
   }
@@ -311,9 +364,13 @@ export class KanjiCanvasPad {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
     }
+    this._releasePointerCaptureSafe(this.activePointerId);
+    this.activeStroke = null;
+    this.activePointerId = null;
+    this.activePointerType = null;
     this.canvas.removeEventListener('pointerdown', this._handlePointerDown);
     this.canvas.removeEventListener('pointermove', this._handlePointerMove);
     this.canvas.removeEventListener('pointerup', this._handlePointerUp);
-    this.canvas.removeEventListener('pointercancel', this._handlePointerUp);
+    this.canvas.removeEventListener('pointercancel', this._handlePointerCancel);
   }
 }
