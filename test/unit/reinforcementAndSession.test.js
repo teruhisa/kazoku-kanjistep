@@ -818,3 +818,201 @@ test('QA-026: submit_reading and submitReadingAnswer reject non-string or blank 
   assert.equal(typeof afterValid.session.attempt.submittedReading, 'string');
   assert.equal(afterValid.session.attempt.submittedReading, 'がっこう');
 });
+
+test('QA-028: masteredIds aligns with 2-streak Learning Bank graduation and clears on active bank re-entry in Reading & Writing', () => {
+  const gakuStrokes = getStrokeDataForChar('学').strokes.map((s) => parseSvgPathToPoints(s.d));
+  const kouStrokes = getStrokeDataForChar('校').strokes.map((s) => parseSvgPathToPoints(s.d));
+  const validG101Writing = [gakuStrokes, kouStrokes];
+  const wrongG101Writing = [
+    [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
+    [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
+  ];
+
+  // --- 1. READING MODE: 2-streak graduation gate ---
+  let rState = createInitialAppState({ grade: 1, mode: 'reading' });
+  assert.equal(getCurrentSessionItem(rState).id, 'g1-01');
+
+  // Hinting g1-01 puts it into active Learning Bank
+  rState = activateHint(rState);
+  rState = submitReadingAnswer(rState, 'がっこう');
+  assert.equal(rState.learningBank['reading:g1-01'].status, 'active');
+  assert.equal(rState.learningBank['reading:g1-01'].cleanStreak, 0);
+  assert.equal(rState.masteredIds['reading:g1-01'], undefined);
+
+  // 1st clean recall in Reinforcement -> status === 'active', cleanStreak === 1 -> NOT mastered yet!
+  rState = startSession(rState, { source: 'reinforcement', grade: 1, mode: 'reading' });
+  assert.equal(getCurrentSessionItem(rState).id, 'g1-01');
+  rState = submitReadingAnswer(rState, 'がっこう');
+  assert.equal(rState.session.attempt.status, 'correct');
+  assert.equal(rState.learningBank['reading:g1-01'].status, 'active');
+  assert.equal(rState.learningBank['reading:g1-01'].cleanStreak, 1);
+  assert.equal(rState.masteredIds['reading:g1-01'], undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(rState.masteredIds, 'reading:g1-01'), false);
+  assert.equal(buildSduiPayload(rState).grades[0].readingMastered, 0);
+
+  // 2nd clean recall in Reinforcement -> status === 'graduated', cleanStreak === 2 -> mastered!
+  rState = startSession(rState, { source: 'reinforcement', grade: 1, mode: 'reading' });
+  assert.equal(getCurrentSessionItem(rState).id, 'g1-01');
+  rState = submitReadingAnswer(rState, 'がっこう');
+  assert.equal(rState.session.attempt.status, 'correct');
+  assert.equal(rState.learningBank['reading:g1-01'].status, 'graduated');
+  assert.equal(rState.learningBank['reading:g1-01'].cleanStreak, 2);
+  assert.equal(rState.masteredIds['reading:g1-01'], true);
+  assert.equal(buildSduiPayload(rState).grades[0].readingMastered, 1);
+
+  // --- 2. READING MODE: re-entering active Learning Bank clears masteredIds without touching Writing mastery ---
+  let masteredReadingBase = createInitialAppState({
+    grade: 1,
+    mode: 'reading',
+    masteredIds: { 'writing:g1-01': true },
+  });
+  masteredReadingBase = submitReadingAnswer(masteredReadingBase, 'がっこう');
+  assert.equal(masteredReadingBase.masteredIds['reading:g1-01'], true);
+  assert.equal(masteredReadingBase.masteredIds['writing:g1-01'], true);
+
+  // Post-resolution English Hint must NOT clear masteredIds
+  const postResolveHint = activateHint(masteredReadingBase);
+  assert.equal(postResolveHint.masteredIds['reading:g1-01'], true);
+  assert.equal(postResolveHint.learningBank['reading:g1-01'], undefined);
+
+  const restartedReading = startSession(masteredReadingBase, {
+    source: 'curriculum',
+    grade: 1,
+    mode: 'reading',
+  });
+  assert.equal(restartedReading.masteredIds['reading:g1-01'], true);
+
+  const readingTriggers = [
+    ['English Hint', (s) => activateHint(s)],
+    ['4-Choice Hint', (s) => activateChoiceHint(s)],
+    ['Give Up', (s) => giveUpCurrentItem(s)],
+    ['Skip', (s) => skipCurrentItem(s)],
+    ['Wrong Answer', (s) => submitReadingAnswer(s, 'まちがい')],
+  ];
+
+  for (const [label, trigger] of readingTriggers) {
+    const next = trigger(restartedReading);
+    assert.equal(
+      next.learningBank['reading:g1-01'].status,
+      'active',
+      `Reading ${label}: expected active bank entry`
+    );
+    assert.equal(
+      next.masteredIds['reading:g1-01'],
+      undefined,
+      `Reading ${label}: expected reading:g1-01 removed from masteredIds`
+    );
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(next.masteredIds, 'reading:g1-01'),
+      false,
+      `Reading ${label}: expected key deleted from masteredIds`
+    );
+    assert.equal(
+      next.masteredIds['writing:g1-01'],
+      true,
+      `Reading ${label}: expected unrelated writing:g1-01 mastery preserved`
+    );
+    assert.equal(buildSduiPayload(next).grades[0].readingMastered, 0);
+  }
+
+  // Also verify wrong -> retry-correct keeps reading:g1-01 unmastered, and requires 2 clean recalls to re-master
+  let readingRelapse = submitReadingAnswer(restartedReading, 'まちがい');
+  readingRelapse = submitReadingAnswer(readingRelapse, 'がっこう');
+  assert.equal(readingRelapse.learningBank['reading:g1-01'].status, 'active');
+  assert.equal(readingRelapse.masteredIds['reading:g1-01'], undefined);
+
+  readingRelapse = startSession(readingRelapse, { source: 'reinforcement', grade: 1, mode: 'reading' });
+  readingRelapse = submitReadingAnswer(readingRelapse, 'がっこう');
+  assert.equal(readingRelapse.learningBank['reading:g1-01'].cleanStreak, 1);
+  assert.equal(readingRelapse.masteredIds['reading:g1-01'], undefined);
+
+  readingRelapse = startSession(readingRelapse, { source: 'reinforcement', grade: 1, mode: 'reading' });
+  readingRelapse = submitReadingAnswer(readingRelapse, 'がっこう');
+  assert.equal(readingRelapse.learningBank['reading:g1-01'].status, 'graduated');
+  assert.equal(readingRelapse.masteredIds['reading:g1-01'], true);
+
+  // --- 3. WRITING MODE: 2-streak graduation gate ---
+  let wState = createInitialAppState({ grade: 1, mode: 'writing' });
+  assert.equal(getCurrentSessionItem(wState).id, 'g1-01');
+
+  wState = activateHint(wState);
+  wState = submitWritingAttempt(wState, { boxStrokes: validG101Writing });
+  assert.equal(wState.learningBank['writing:g1-01'].status, 'active');
+  assert.equal(wState.learningBank['writing:g1-01'].cleanStreak, 0);
+  assert.equal(wState.masteredIds['writing:g1-01'], undefined);
+
+  // 1st clean recall in Reinforcement -> status === 'active', cleanStreak === 1 -> NOT mastered yet!
+  wState = startSession(wState, { source: 'reinforcement', grade: 1, mode: 'writing' });
+  assert.equal(getCurrentSessionItem(wState).id, 'g1-01');
+  wState = submitWritingAttempt(wState, { boxStrokes: validG101Writing });
+  assert.equal(wState.session.attempt.status, 'correct');
+  assert.equal(wState.learningBank['writing:g1-01'].status, 'active');
+  assert.equal(wState.learningBank['writing:g1-01'].cleanStreak, 1);
+  assert.equal(wState.masteredIds['writing:g1-01'], undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(wState.masteredIds, 'writing:g1-01'), false);
+  assert.equal(buildSduiPayload(wState).grades[0].writingMastered, 0);
+
+  // 2nd clean recall in Reinforcement -> status === 'graduated', cleanStreak === 2 -> mastered!
+  wState = startSession(wState, { source: 'reinforcement', grade: 1, mode: 'writing' });
+  assert.equal(getCurrentSessionItem(wState).id, 'g1-01');
+  wState = submitWritingAttempt(wState, { boxStrokes: validG101Writing });
+  assert.equal(wState.session.attempt.status, 'correct');
+  assert.equal(wState.learningBank['writing:g1-01'].status, 'graduated');
+  assert.equal(wState.learningBank['writing:g1-01'].cleanStreak, 2);
+  assert.equal(wState.masteredIds['writing:g1-01'], true);
+  assert.equal(buildSduiPayload(wState).grades[0].writingMastered, 1);
+
+  // --- 4. WRITING MODE: re-entering active Learning Bank clears masteredIds without touching Reading mastery ---
+  let masteredWritingBase = createInitialAppState({
+    grade: 1,
+    mode: 'writing',
+    masteredIds: { 'reading:g1-01': true },
+  });
+  masteredWritingBase = submitWritingAttempt(masteredWritingBase, { boxStrokes: validG101Writing });
+  assert.equal(masteredWritingBase.masteredIds['writing:g1-01'], true);
+  assert.equal(masteredWritingBase.masteredIds['reading:g1-01'], true);
+
+  // Post-resolution English Hint must NOT clear masteredIds
+  const postResolveWritingHint = activateHint(masteredWritingBase);
+  assert.equal(postResolveWritingHint.masteredIds['writing:g1-01'], true);
+  assert.equal(postResolveWritingHint.learningBank['writing:g1-01'], undefined);
+
+  const restartedWriting = startSession(masteredWritingBase, {
+    source: 'curriculum',
+    grade: 1,
+    mode: 'writing',
+  });
+  assert.equal(restartedWriting.masteredIds['writing:g1-01'], true);
+
+  const writingTriggers = [
+    ['English Hint', (s) => activateHint(s)],
+    ['Give Up', (s) => giveUpCurrentItem(s)],
+    ['Skip', (s) => skipCurrentItem(s)],
+    ['Wrong Attempt', (s) => submitWritingAttempt(s, { boxStrokes: wrongG101Writing })],
+  ];
+
+  for (const [label, trigger] of writingTriggers) {
+    const next = trigger(restartedWriting);
+    assert.equal(
+      next.learningBank['writing:g1-01'].status,
+      'active',
+      `Writing ${label}: expected active bank entry`
+    );
+    assert.equal(
+      next.masteredIds['writing:g1-01'],
+      undefined,
+      `Writing ${label}: expected writing:g1-01 removed from masteredIds`
+    );
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(next.masteredIds, 'writing:g1-01'),
+      false,
+      `Writing ${label}: expected key deleted from masteredIds`
+    );
+    assert.equal(
+      next.masteredIds['reading:g1-01'],
+      true,
+      `Writing ${label}: expected unrelated reading:g1-01 mastery preserved`
+    );
+    assert.equal(buildSduiPayload(next).grades[0].writingMastered, 0);
+  }
+});

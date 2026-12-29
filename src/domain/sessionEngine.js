@@ -166,6 +166,27 @@ export function isAttemptResolved(attempt) {
   return attempt?.status === 'correct' || attempt?.status === 'gave_up';
 }
 
+function syncMasteredIdsForBankEntry(masteredIds, bank, mode, itemId, isCleanCorrect = false) {
+  const key = `${mode}:${itemId}`;
+  const entry = bank?.[key];
+  const current = masteredIds || {};
+
+  if (entry?.status === 'active') {
+    if (!Object.prototype.hasOwnProperty.call(current, key)) {
+      return current;
+    }
+    const next = { ...current };
+    delete next[key];
+    return next;
+  }
+
+  if (isCleanCorrect) {
+    return current[key] === true ? current : { ...current, [key]: true };
+  }
+
+  return current;
+}
+
 function logFirstHintForAttempt(state, item, nowIso) {
   const attempt = state.session.attempt;
   const alreadyHinted = Boolean(attempt.usedHint || attempt.choiceHintVisible);
@@ -174,20 +195,30 @@ function logFirstHintForAttempt(state, item, nowIso) {
   if (alreadyHinted || alreadyResolved) {
     return {
       learningBank: state.learningBank,
+      masteredIds: state.masteredIds,
       hintedCount: state.session.hintedCount,
       recordedInBank: attempt.recordedInBank,
       didLogHint: false,
     };
   }
 
+  const nextBank = recordLearningEvent(state.learningBank, {
+    itemId: item.id,
+    mode: state.mode,
+    grade: item.grade,
+    outcome: 'hint_used',
+    nowIso,
+  });
+
   return {
-    learningBank: recordLearningEvent(state.learningBank, {
-      itemId: item.id,
-      mode: state.mode,
-      grade: item.grade,
-      outcome: 'hint_used',
-      nowIso,
-    }),
+    learningBank: nextBank,
+    masteredIds: syncMasteredIdsForBankEntry(
+      state.masteredIds,
+      nextBank,
+      state.mode,
+      item.id,
+      false
+    ),
     hintedCount: state.session.hintedCount + 1,
     recordedInBank: true,
     didLogHint: true,
@@ -212,6 +243,7 @@ export function activateHint(state, nowIso = new Date().toISOString()) {
   return {
     ...state,
     learningBank: hintLog.learningBank,
+    masteredIds: hintLog.masteredIds,
     session: {
       ...state.session,
       hintedCount: hintLog.hintedCount,
@@ -243,6 +275,7 @@ export function activateChoiceHint(state, nowIso = new Date().toISOString()) {
   return {
     ...state,
     learningBank: hintLog.learningBank,
+    masteredIds: hintLog.masteredIds,
     session: {
       ...state.session,
       hintedCount: hintLog.hintedCount,
@@ -317,6 +350,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
         outcome: 'correct_with_hint',
         nowIso,
       });
+      nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'reading', item.id, false);
       feedbackJa = `せいかい！「${displayReadingJa}」（ヒントを使ったので復習バンクに記録しました）`;
       feedbackEn = `Correct! ${displayReadingEn} (Saved to Learning Bank because Hint Mode was used.)`;
       recordedInBank = true;
@@ -328,6 +362,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
         outcome: 'correct_after_retry',
         nowIso,
       });
+      nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'reading', item.id, false);
       feedbackJa = `せいかい！「${displayReadingJa}」まちがえた問題なので、復習バンクに残しました。`;
       feedbackEn = `Correct! ${displayReadingEn} — ${activeTarget.targetMeaningEn}. Since it took a retry, it stays in your Learning Bank for a clean recall later.`;
       recordedInBank = true;
@@ -339,7 +374,7 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
         outcome: 'clean_correct',
         nowIso,
       });
-      nextMastered = { ...nextMastered, [`reading:${item.id}`]: true };
+      nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'reading', item.id, true);
       cleanCorrectCount += 1;
       feedbackJa = `はなまる！せいかい！「${displayReadingJa}」`;
       feedbackEn = `Great job! ${displayReadingEn} — ${activeTarget.targetMeaningEn}`;
@@ -371,10 +406,12 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
     outcome: 'wrong',
     nowIso,
   });
+  nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'reading', item.id, false);
 
   return {
     ...state,
     learningBank: nextBank,
+    masteredIds: nextMastered,
     session: {
       ...state.session,
       attempt: {
@@ -466,6 +503,7 @@ export function submitWritingAttempt(
         outcome: 'correct_with_hint',
         nowIso,
       });
+      nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'writing', item.id, false);
       feedbackJa = `よく書けました！「${activeTarget.targetSurface}」（ヒントを使ったので復習バンクに記録しました）`;
       feedbackEn = `Well written! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — saved to Learning Bank since Hint Mode was used.`;
       recordedInBank = true;
@@ -477,6 +515,7 @@ export function submitWritingAttempt(
         outcome: 'correct_after_retry',
         nowIso,
       });
+      nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'writing', item.id, false);
       feedbackJa = `せいかい！「${activeTarget.targetSurface}」まちがえた問題なので、復習バンクに残しました。`;
       feedbackEn = `Correct! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — since it took a retry, it stays in your Learning Bank for a clean recall later.`;
       recordedInBank = true;
@@ -488,7 +527,7 @@ export function submitWritingAttempt(
         outcome: 'clean_correct',
         nowIso,
       });
-      nextMastered = { ...nextMastered, [`writing:${item.id}`]: true };
+      nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'writing', item.id, true);
       cleanCorrectCount += 1;
       feedbackJa = `はなまる！「${activeTarget.targetSurface}」をきれいに書けました！`;
       feedbackEn = `Hanamaru! You wrote "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) cleanly!`;
@@ -525,11 +564,13 @@ export function submitWritingAttempt(
     outcome: 'wrong',
     nowIso,
   });
+  nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'writing', item.id, false);
 
   const firstFailed = perBoxResults.find((r) => !r.passed) || perBoxResults[0];
   return {
     ...state,
     learningBank: nextBank,
+    masteredIds: nextMastered,
     session: {
       ...state.session,
       attempt: {
@@ -568,6 +609,13 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
     outcome: 'gave_up',
     nowIso,
   });
+  const nextMastered = syncMasteredIdsForBankEntry(
+    state.masteredIds,
+    nextBank,
+    state.mode,
+    item.id,
+    false
+  );
   const giveUpCount = state.session.giveUpCount + 1;
 
   const activeTarget = getActiveTargetForItem(item, state.mode);
@@ -576,6 +624,7 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
   return {
     ...state,
     learningBank: nextBank,
+    masteredIds: nextMastered,
     session: {
       ...state.session,
       giveUpCount,
@@ -612,6 +661,13 @@ export function skipCurrentItem(state, nowIso = new Date().toISOString()) {
     outcome: 'skipped',
     nowIso,
   });
+  const nextMastered = syncMasteredIdsForBankEntry(
+    state.masteredIds,
+    nextBank,
+    state.mode,
+    item.id,
+    false
+  );
 
   const nextIndex = state.session.currentIndex + 1;
   const finished = nextIndex >= state.session.queueItemIds.length;
@@ -619,6 +675,7 @@ export function skipCurrentItem(state, nowIso = new Date().toISOString()) {
   return {
     ...state,
     learningBank: nextBank,
+    masteredIds: nextMastered,
     session: {
       ...state.session,
       skipCount: state.session.skipCount + 1,
