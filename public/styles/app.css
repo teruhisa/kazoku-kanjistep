@@ -12,7 +12,8 @@
   --surface-muted: #F2ECE0;
   --ink: #1E2430;
   --ink-muted: #5B6475;
-  --accent: #C94A38;
+  --accent: #B53D2C;
+  --accent-text: #9F2F20;
   --accent-soft: #FDECE9;
   --grid: #3A7D7C;
   --grid-border: #2C6665;
@@ -37,6 +38,7 @@ body[data-design="pencil-workbench"] {
   --ink: #0F172A;
   --ink-muted: #475569;
   --accent: #2563EB;
+  --accent-text: #1D4ED8;
   --accent-soft: #E8F0FE;
   --grid: #475569;
   --grid-border: #334155;
@@ -52,7 +54,8 @@ body[data-design="bento-garden"] {
   --surface-muted: #EAF1E6;
   --ink: #1F2937;
   --ink-muted: #52606D;
-  --accent: #2F855A;
+  --accent: #246B47;
+  --accent-text: #1E5A3B;
   --accent-soft: #E6F4EC;
   --grid: #4B8A62;
   --grid-border: #3B7350;
@@ -200,7 +203,7 @@ body.embed-mode .app-shell {
 
 .studio-link:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Curriculum Bar (Grades 1–6 + Mode + Learning Bank Trigger) */
@@ -253,6 +256,10 @@ body.embed-mode .app-shell {
   font-size: 11px;
   font-weight: 600;
   opacity: 0.8;
+}
+
+.grade-tab.active .grade-count {
+  opacity: 1;
 }
 
 .grade-tab .grade-bank-dot {
@@ -531,7 +538,7 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   border-radius: 10px;
   background: var(--accent-soft);
   border-bottom: 3px solid var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 800;
 }
 
@@ -551,7 +558,7 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
 .target-writing-slot .slot-kana {
   font-size: 0.54em;
   font-weight: 800;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .target-writing-slot .slot-boxes-inline {
@@ -983,7 +990,7 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   margin: 0 0 12px;
   font-size: 14px;
   font-weight: 800;
-  color: var(--accent);
+  color: var(--accent-text);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1007,7 +1014,7 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
 .stroke-replay-all-btn {
   border-color: var(--accent);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 800;
   min-height: 44px;
   min-width: 44px;

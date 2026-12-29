@@ -3166,6 +3166,163 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       }
     }
 
+    // 18. QA-035: Sweep all 3 main app designs (pencil-workbench, kokugo-notebook, bento-garden)
+    //     and mathematically assert >= 4.5:1 computed WCAG 2.1 contrast (accounting for inherited
+    //     backgrounds AND element opacity compositing) on:
+    //       - .grade-tab.active .grade-count (must also have opacity === 1)
+    //       - .target-reading-span
+    //       - .target-writing-slot .slot-kana
+    //       - .stroke-demo-title
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="grade-tab-1"]');
+    await sleep(150);
+
+    const measureQa035Selectors = async (selectors) =>
+      browser.evaluate(`(() => {
+        const parseRgba = (str) => {
+          const m = String(str).match(/rgba?\\(\\s*([\\d.]+),\\s*([\\d.]+),\\s*([\\d.]+)(?:,\\s*([\\d.]+))?\\s*\\)/);
+          if (!m) return [0, 0, 0, 0];
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        };
+        const blend = (fg, bg, alpha) => [
+          fg[0] * alpha + bg[0] * (1 - alpha),
+          fg[1] * alpha + bg[1] * (1 - alpha),
+          fg[2] * alpha + bg[2] * (1 - alpha),
+        ];
+        const relLum = ([r, g, b]) => {
+          const lin = [r, g, b].map((v) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        };
+        const measure = (selector) => {
+          const el = document.querySelector(selector);
+          if (!el) return null;
+          const chain = [];
+          for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+            chain.push(cur);
+          }
+          chain.reverse();
+          let bg = [255, 255, 255];
+          let cumulativeOpacity = 1;
+          for (const node of chain) {
+            const cs = getComputedStyle(node);
+            const nodeOpacity = Number.parseFloat(cs.opacity);
+            cumulativeOpacity *= Number.isFinite(nodeOpacity) ? nodeOpacity : 1;
+            const [r, g, b, a] = parseRgba(cs.backgroundColor);
+            const effBgAlpha = a * cumulativeOpacity;
+            if (effBgAlpha > 0) {
+              bg = blend([r, g, b], bg, effBgAlpha);
+            }
+          }
+          const elStyle = getComputedStyle(el);
+          const [fr, fg, fb, fa] = parseRgba(elStyle.color);
+          const effFg = blend([fr, fg, fb], bg, fa * cumulativeOpacity);
+          const l1 = relLum(effFg);
+          const l2 = relLum(bg);
+          const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+          return {
+            selector,
+            opacity: Number.parseFloat(elStyle.opacity),
+            fg: elStyle.color,
+            effectiveFg: 'rgb(' + effFg.map((v) => Math.round(v)).join(', ') + ')',
+            effectiveBg: 'rgb(' + bg.map((v) => Math.round(v)).join(', ') + ')',
+            ratio: Math.round(ratio * 100) / 100,
+          };
+        };
+        const out = { design: document.body.dataset.design, results: {} };
+        for (const sel of ${JSON.stringify(selectors)}) {
+          out.results[sel] = measure(sel);
+        }
+        return out;
+      })()`);
+
+    const qa035Designs = [
+      { key: 'pencil-workbench', switchTestId: 'design-switch-B' },
+      { key: 'kokugo-notebook', switchTestId: 'design-switch-A' },
+      { key: 'bento-garden', switchTestId: 'design-switch-C' },
+    ];
+
+    for (const design of qa035Designs) {
+      await browser.evaluate(`document.querySelector('[data-testid="${design.switchTestId}"]').click()`);
+      await browser.waitForSelector(`body[data-design="${design.key}"]`);
+      await sleep(80);
+
+      await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+      await browser.waitForSelector('[data-testid="mode-btn-reading"].active');
+      await sleep(80);
+
+      await browser.evaluate(`document.querySelector('[data-testid="grade-tab-1"]').click()`);
+      await browser.waitForSelector('[data-testid="grade-tab-1"].active .grade-count');
+      await browser.waitForSelector('.target-reading-span');
+      await sleep(80);
+
+      const readingContrast = await measureQa035Selectors([
+        '.grade-tab.active .grade-count',
+        '.target-reading-span',
+      ]);
+      assert.equal(readingContrast.design, design.key, `QA-035: Expected active design ${design.key}`);
+
+      const activeGradeCount = readingContrast.results['.grade-tab.active .grade-count'];
+      assert.ok(activeGradeCount, `QA-035 (${design.key}): .grade-tab.active .grade-count must exist`);
+      assert.equal(
+        activeGradeCount.opacity,
+        1,
+        `QA-035 (${design.key}): .grade-tab.active .grade-count opacity must be 1 (got ${activeGradeCount.opacity})`
+      );
+      assert.ok(
+        activeGradeCount.ratio >= 4.5,
+        `QA-035 (${design.key}): .grade-tab.active .grade-count must meet WCAG AA >= 4.5:1 (got ${activeGradeCount.ratio}:1, fg=${activeGradeCount.effectiveFg}, bg=${activeGradeCount.effectiveBg})`
+      );
+
+      const targetReading = readingContrast.results['.target-reading-span'];
+      assert.ok(targetReading, `QA-035 (${design.key}): .target-reading-span must exist`);
+      assert.ok(
+        targetReading.ratio >= 4.5,
+        `QA-035 (${design.key}): .target-reading-span must meet WCAG AA >= 4.5:1 (got ${targetReading.ratio}:1, fg=${targetReading.effectiveFg}, bg=${targetReading.effectiveBg})`
+      );
+
+      // Switch to Writing Mode and trigger Give Up so both .target-writing-slot .slot-kana and .stroke-demo-title render
+      await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+      await browser.waitForSelector('[data-testid="mode-btn-writing"].active');
+      await browser.waitForSelector('.target-writing-slot .slot-kana');
+      await sleep(80);
+      await browser.evaluate(`(() => {
+        if (!document.querySelector('.stroke-demo-title')) {
+          document.querySelector('[data-testid="giveup-btn"]')?.click();
+        }
+      })()`);
+      await browser.waitForSelector('.stroke-demo-title');
+      await sleep(80);
+
+      const writingContrast = await measureQa035Selectors([
+        '.target-writing-slot .slot-kana',
+        '.stroke-demo-title',
+      ]);
+      assert.equal(writingContrast.design, design.key);
+
+      const slotKana = writingContrast.results['.target-writing-slot .slot-kana'];
+      assert.ok(slotKana, `QA-035 (${design.key}): .target-writing-slot .slot-kana must exist`);
+      assert.ok(
+        slotKana.ratio >= 4.5,
+        `QA-035 (${design.key}): .target-writing-slot .slot-kana must meet WCAG AA >= 4.5:1 (got ${slotKana.ratio}:1, fg=${slotKana.effectiveFg}, bg=${slotKana.effectiveBg})`
+      );
+
+      const strokeDemoTitle = writingContrast.results['.stroke-demo-title'];
+      assert.ok(strokeDemoTitle, `QA-035 (${design.key}): .stroke-demo-title must exist`);
+      assert.ok(
+        strokeDemoTitle.ratio >= 4.5,
+        `QA-035 (${design.key}): .stroke-demo-title must meet WCAG AA >= 4.5:1 (got ${strokeDemoTitle.ratio}:1, fg=${strokeDemoTitle.effectiveFg}, bg=${strokeDemoTitle.effectiveBg})`
+      );
+    }
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
