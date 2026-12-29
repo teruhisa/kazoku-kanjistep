@@ -6,7 +6,7 @@
   --border: #DCE2EC;
   --accent: #2563EB;
   --accent-soft: #EFF6FF;
-  --success: #15803D;
+  --success: #166534;
   --success-soft: #DCFCE7;
   --warn: #B45309;
   --warn-soft: #FEF3C7;
@@ -89,10 +89,24 @@ body {
   color: var(--ink);
   border-radius: 999px;
   padding: 7px 14px;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   text-decoration: none;
+  touch-action: manipulation;
+}
+
+select.pill-btn {
+  display: inline-block;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
+  touch-action: manipulation;
 }
 
 .pill-btn.active {
@@ -133,6 +147,7 @@ body {
 
 .finalist-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -144,7 +159,7 @@ body {
   padding: 3px 9px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: #1D4ED8;
 }
 
 .score-pill {
@@ -154,6 +169,8 @@ body {
   background: var(--success-soft);
   padding: 3px 9px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .swatch-row {
@@ -200,6 +217,7 @@ body {
 .finalist-actions {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   padding-top: 8px;
 }
@@ -270,10 +288,13 @@ body {
   align-items: flex-start;
   gap: 10px;
   padding: 12px 14px;
+  min-height: 44px;
+  min-width: 44px;
   border: 2px solid var(--border);
   border-radius: 12px;
   background: #fff;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .radio-card.checked {
@@ -283,6 +304,7 @@ body {
 
 .radio-card input {
   margin-top: 3px;
+  touch-action: manipulation;
 }
 
 .notes-textarea {
@@ -311,8 +333,14 @@ body {
   font-size: 14px;
   font-weight: 800;
   padding: 11px 22px;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 12px;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .submit-btn:hover {
@@ -365,6 +393,7 @@ body {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .status-chip.finalist {
@@ -374,7 +403,7 @@ body {
 
 .status-chip.eliminated {
   background: #F1F5F9;
-  color: #64748B;
+  color: #475569;
 }
 
 @media (max-width: 980px) {

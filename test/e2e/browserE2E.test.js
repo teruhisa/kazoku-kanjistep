@@ -3008,6 +3008,164 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       `QA-033: restored swap-hand-btn must be >= 44x44px at 1024x768 Landscape (got ${qa033RestoredLandscape.width}x${qa033RestoredLandscape.height})`
     );
 
+    // 17. QA-034: /prototypes Design Studio at 1024x768 — Apple HIG >= 44x44px + touch-action: manipulation
+    //     on ALL visible button/a/select/label.radio-card controls inside #studio-root, single-line .score-pill
+    //     (no 2-line wrap), and WCAG AA (>= 4.5:1) contrast on .status-chip.eliminated, .status-chip.finalist,
+    //     .score-pill, and .finalist-badge!
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/prototypes` });
+    await browser.waitForSelector('[data-testid="ten-candidate-matrix"]');
+    await sleep(200);
+
+    const qa034StudioAudit = await browser.evaluate(`(() => {
+      const root = document.getElementById('studio-root');
+      const parseRgb = (str) => {
+        const m = String(str).match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3])];
+      };
+      const relLum = ([r, g, b]) => {
+        const lin = [r, g, b].map((v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      const measureContrast = (el) => {
+        const cs = getComputedStyle(el);
+        const fg = parseRgb(cs.color);
+        const bg = parseRgb(cs.backgroundColor);
+        const l1 = relLum(fg);
+        const l2 = relLum(bg);
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        return {
+          text: el.textContent.trim(),
+          fg: cs.color,
+          bg: cs.backgroundColor,
+          ratio: Math.round(ratio * 100) / 100,
+        };
+      };
+      const measureTextRects = (el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length;
+      };
+
+      const interactiveControls = [...root.querySelectorAll('button, a, select, label.radio-card')]
+        .filter((el) => {
+          const cs = getComputedStyle(el);
+          return cs.display !== 'none' && cs.visibility !== 'hidden';
+        })
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          const cs = getComputedStyle(el);
+          return {
+            tag: el.tagName.toLowerCase(),
+            id: el.id || null,
+            testId: el.dataset?.testid || null,
+            text: (el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 48),
+            width: Math.round(r.width * 100) / 100,
+            height: Math.round(r.height * 100) / 100,
+            touchAction: cs.touchAction,
+          };
+        });
+
+      const scorePills = [...root.querySelectorAll('.score-pill')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          text: el.textContent.trim(),
+          clientRects: el.getClientRects().length,
+          textRects: measureTextRects(el),
+          width: Math.round(r.width * 100) / 100,
+          height: Math.round(r.height * 100) / 100,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        };
+      });
+
+      const contrastGroups = {
+        eliminatedChips: [...root.querySelectorAll('.status-chip.eliminated')].map(measureContrast),
+        finalistChips: [...root.querySelectorAll('.status-chip.finalist')].map(measureContrast),
+        scorePills: [...root.querySelectorAll('.score-pill')].map(measureContrast),
+        finalistBadges: [...root.querySelectorAll('.finalist-badge')].map(measureContrast),
+      };
+
+      return {
+        docScrollWidth: document.documentElement.scrollWidth,
+        docClientWidth: document.documentElement.clientWidth,
+        radioCardCount: root.querySelectorAll('label.radio-card').length,
+        radioInputTouchActions: [...root.querySelectorAll('.radio-card input')].map(
+          (el) => getComputedStyle(el).touchAction
+        ),
+        interactiveControls,
+        scorePills,
+        contrastGroups,
+      };
+    })()`);
+
+    assert.ok(
+      qa034StudioAudit.docScrollWidth <= qa034StudioAudit.docClientWidth,
+      `QA-034: /prototypes must have zero document horizontal overflow at 1024x768 (${qa034StudioAudit.docScrollWidth} > ${qa034StudioAudit.docClientWidth})`
+    );
+    assert.equal(qa034StudioAudit.radioCardCount, 3, 'QA-034: Expected 3 label.radio-card controls in #studio-root');
+    assert.deepEqual(
+      qa034StudioAudit.radioInputTouchActions,
+      ['manipulation', 'manipulation', 'manipulation'],
+      'QA-034: All 3 .radio-card input elements must set touch-action: manipulation'
+    );
+    assert.ok(
+      qa034StudioAudit.interactiveControls.length >= 17,
+      `QA-034: Expected >= 17 visible interactive button/a/select/label.radio-card controls in #studio-root (got ${qa034StudioAudit.interactiveControls.length})`
+    );
+    for (const ctrl of qa034StudioAudit.interactiveControls) {
+      assert.ok(
+        ctrl.width >= 44 && ctrl.height >= 44,
+        `QA-034: /prototypes <${ctrl.tag}> ("${ctrl.text}", testId=${ctrl.testId}, id=${ctrl.id}) must be >= 44x44px at 1024x768 (got ${ctrl.width}x${ctrl.height})`
+      );
+      assert.equal(
+        ctrl.touchAction,
+        'manipulation',
+        `QA-034: /prototypes <${ctrl.tag}> ("${ctrl.text}") must set touch-action: manipulation (got ${ctrl.touchAction})`
+      );
+    }
+
+    assert.equal(qa034StudioAudit.scorePills.length, 3, 'QA-034: Expected 3 .score-pill elements on /prototypes');
+    for (const pill of qa034StudioAudit.scorePills) {
+      assert.equal(
+        pill.clientRects,
+        1,
+        `QA-034: .score-pill ("${pill.text}") must have strictly 1 client rect at 1024x768 (got ${pill.clientRects})`
+      );
+      assert.equal(
+        pill.textRects,
+        1,
+        `QA-034: .score-pill ("${pill.text}") text must stay on a single line at 1024x768 (got ${pill.textRects} text rects)`
+      );
+      assert.ok(
+        pill.scrollWidth <= pill.clientWidth,
+        `QA-034: .score-pill ("${pill.text}") must have zero horizontal overflow (${pill.scrollWidth} > ${pill.clientWidth})`
+      );
+    }
+
+    assert.equal(qa034StudioAudit.contrastGroups.eliminatedChips.length, 7, 'QA-034: Expected 7 .status-chip.eliminated badges');
+    assert.equal(qa034StudioAudit.contrastGroups.finalistChips.length, 3, 'QA-034: Expected 3 .status-chip.finalist badges');
+    assert.equal(qa034StudioAudit.contrastGroups.scorePills.length, 3, 'QA-034: Expected 3 .score-pill badges');
+    assert.equal(qa034StudioAudit.contrastGroups.finalistBadges.length, 3, 'QA-034: Expected 3 .finalist-badge badges');
+
+    for (const [groupName, items] of Object.entries(qa034StudioAudit.contrastGroups)) {
+      for (const item of items) {
+        assert.ok(
+          item.ratio >= 4.5,
+          `QA-034: ${groupName} ("${item.text}") must meet WCAG AA >= 4.5:1 (got ${item.ratio}:1, fg=${item.fg}, bg=${item.bg})`
+        );
+      }
+    }
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
