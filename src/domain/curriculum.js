@@ -31,7 +31,9 @@ export function isValidElementaryGrade(grade) {
  * or null if the character is middle school (Grade 7+) / non-elementary / non-kanji.
  */
 export function getKanjiMextGrade(char) {
-  if (!char || typeof char !== 'string') return null;
+  if (!char || typeof char !== 'string' || !Object.hasOwn(mextData.kanjiToGrade, char)) {
+    return null;
+  }
   const g = mextData.kanjiToGrade[char];
   return Number.isInteger(g) ? g : null;
 }
@@ -114,7 +116,9 @@ export function getReadingPromptForItem(item) {
 }
 
 export function getStrokeDataForChar(char) {
-  return strokeData.characters[char] || null;
+  return typeof char === 'string' && Object.hasOwn(strokeData.characters, char)
+    ? strokeData.characters[char]
+    : null;
 }
 
 export function getMextDatasetMeta() {

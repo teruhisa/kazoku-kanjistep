@@ -470,3 +470,29 @@ test('QA-021: extractLeadingWritingParticle groups standalone/non-hiragana-follo
   assert.deepEqual(extractLeadingWritingParticle(null), { particle: '', rest: '' });
   assert.deepEqual(extractLeadingWritingParticle(undefined), { particle: '', rest: '' });
 });
+
+test('QA-023: getKanjiMextGrade and getStrokeDataForChar reject Object.prototype keys and non-strings', () => {
+  const protoKeys = ['toString', 'valueOf', 'constructor', 'hasOwnProperty', '__proto__'];
+
+  for (const key of protoKeys) {
+    assert.equal(
+      getKanjiMextGrade(key),
+      null,
+      `getKanjiMextGrade('${key}') must return null (no prototype lookup)`
+    );
+    assert.equal(
+      getStrokeDataForChar(key),
+      null,
+      `getStrokeDataForChar('${key}') must return null (no prototype lookup)`
+    );
+  }
+
+  for (const nonString of [null, undefined, 0, 123, {}, []]) {
+    assert.equal(getKanjiMextGrade(nonString), null);
+    assert.equal(getStrokeDataForChar(nonString), null);
+  }
+
+  // Sanity check valid lookups still succeed
+  assert.equal(getKanjiMextGrade('学'), 1);
+  assert.equal(getStrokeDataForChar('学')?.strokeCount, 8);
+});

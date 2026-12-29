@@ -503,3 +503,29 @@ test('QA-014: malformed percent-encoding, non-object command payload, and malfor
     await srv.close();
   }
 });
+
+test('QA-023: GET /api/kanji-strokes/:char returns HTTP 404 valid JSON for Object.prototype property names', async () => {
+  const srv = await startTempServer();
+  try {
+    const protoKeys = ['toString', 'valueOf', 'constructor', 'hasOwnProperty', '__proto__'];
+    for (const key of protoKeys) {
+      const res = await fetch(`${srv.baseUrl}/api/kanji-strokes/${encodeURIComponent(key)}`);
+      assert.equal(res.status, 404, `Expected HTTP 404 for /api/kanji-strokes/${key}`);
+      assert.match(res.headers.get('content-type') || '', /application\/json/);
+      const raw = await res.text();
+      assert.ok(raw.length > 0, `Expected non-empty JSON body for /api/kanji-strokes/${key}`);
+      const body = JSON.parse(raw);
+      assert.equal(typeof body.error, 'string');
+      assert.match(body.error, /No stroke data found/);
+    }
+
+    // Valid kanji lookup still returns HTTP 200 valid JSON
+    const validRes = await fetch(`${srv.baseUrl}/api/kanji-strokes/${encodeURIComponent('山')}`);
+    assert.equal(validRes.status, 200);
+    const validBody = await validRes.json();
+    assert.equal(validBody.char, '山');
+    assert.equal(validBody.strokeCount, 3);
+  } finally {
+    await srv.close();
+  }
+});
