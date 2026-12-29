@@ -439,3 +439,44 @@ test('QA-014: evaluateKanjiHandwriting handles null, non-array, empty-object, an
     assert.equal(json.includes('NaN'), false);
   }
 });
+
+test('QA-029: malformed reference strokes (empty d, null, mixed valid/invalid) never throw and return finite [0..100] integer scores', () => {
+  const oneHorizStroke = [[{ x: 10, y: 50 }, { x: 90, y: 50 }]];
+  const twoHorizStrokes = [
+    [{ x: 10, y: 35 }, { x: 90, y: 35 }],
+    [{ x: 10, y: 65 }, { x: 90, y: 65 }],
+  ];
+
+  const allInvalidRefs = [
+    { char: '一', strokes: [{ d: '' }] },
+    { char: '一', strokes: [null] },
+    { char: '一', strokes: [undefined, { d: 123 }, { d: 'Z' }] },
+  ];
+
+  for (const refData of allInvalidRefs) {
+    for (const userInput of [oneHorizStroke, []]) {
+      const res = evaluateKanjiHandwriting(userInput, refData);
+      assert.equal(res.char, '一');
+      assert.equal(res.expectedStrokeCount, 0);
+      assert.equal(Number.isInteger(res.score), true);
+      assert.ok(res.score >= 0 && res.score <= 100, `Expected [0..100] integer score, got ${res.score}`);
+      assert.equal(res.passed, userInput.length > 0);
+      assert.deepEqual(res.strokeDetails, []);
+      const json = JSON.stringify(res);
+      assert.equal(json.includes('NaN'), false);
+      assert.equal(json.includes('null'), false);
+    }
+  }
+
+  const mixedRef = { char: '二', strokes: [{ d: 'M10,50 L90,50' }, null, { d: '' }] };
+  for (const userInput of [oneHorizStroke, twoHorizStrokes, []]) {
+    const res = evaluateKanjiHandwriting(userInput, mixedRef);
+    assert.equal(res.char, '二');
+    assert.equal(res.expectedStrokeCount, 1);
+    assert.equal(Number.isInteger(res.score), true);
+    assert.ok(res.score >= 0 && res.score <= 100, `Expected [0..100] integer score, got ${res.score}`);
+    const json = JSON.stringify(res);
+    assert.equal(json.includes('NaN'), false);
+    assert.equal(json.includes('null'), false);
+  }
+});

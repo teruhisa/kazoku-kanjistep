@@ -296,8 +296,33 @@ function getBoundingBox(strokes) {
   };
 }
 
+function createEmptyStrokeDescriptor() {
+  return {
+    points: [],
+    start: { x: 50, y: 50 },
+    end: { x: 50, y: 50 },
+    chordDx: 0,
+    chordDy: 0,
+    chordLength: 0,
+    arcLength: 0,
+    isShortDot: true,
+    segments: [],
+    validSegments: 0,
+    tangents: [],
+    dx: 0,
+    dy: 0,
+    straightness: 1,
+  };
+}
+
 function buildStrokeDescriptor(scaledPoints) {
+  if (!Array.isArray(scaledPoints) || scaledPoints.length === 0) {
+    return createEmptyStrokeDescriptor();
+  }
   const points = resamplePolyline(scaledPoints, RESAMPLE_POINTS);
+  if (points.length === 0) {
+    return createEmptyStrokeDescriptor();
+  }
   const arcLength = polylineLength(points);
   const tangents = [];
 
@@ -339,6 +364,9 @@ function normalizeCharacterStrokes(strokes, { smoothUserTremor = false } = {}) {
 }
 
 function getRefStrokeDescriptors(refKanjiData) {
+  if (!refKanjiData || !Array.isArray(refKanjiData.strokes)) {
+    return [];
+  }
   const cached = refDescriptorCache.get(refKanjiData);
   if (
     cached &&
@@ -347,8 +375,13 @@ function getRefStrokeDescriptors(refKanjiData) {
   ) {
     return cached.descriptors;
   }
-  const refPolylines = refKanjiData.strokes.map((s) => parseSvgPathToPoints(s.d));
-  const descriptors = normalizeCharacterStrokes(refPolylines, { smoothUserTremor: false });
+  const refPolylines = refKanjiData.strokes
+    .map((s) => parseSvgPathToPoints(typeof s?.d === 'string' ? s.d : ''))
+    .filter((pts) => pts.length > 0);
+  const descriptors =
+    refPolylines.length > 0
+      ? normalizeCharacterStrokes(refPolylines, { smoothUserTremor: false })
+      : [];
   refDescriptorCache.set(refKanjiData, {
     strokesRef: refKanjiData.strokes,
     count: refKanjiData.strokes.length,
@@ -372,6 +405,13 @@ function computeDirectionGate(effectiveDirCos) {
 }
 
 function compareStrokeDescriptors(userStroke, refStroke) {
+  if (
+    !userStroke?.points?.length ||
+    !refStroke?.points?.length ||
+    userStroke.points.length !== refStroke.points.length
+  ) {
+    return { score: 0, meanDist: 100, directionOk: false };
+  }
   let distSum = 0;
   for (let i = 0; i < userStroke.points.length; i += 1) {
     distSum += distance(userStroke.points[i], refStroke.points[i]);
@@ -662,6 +702,20 @@ function buildFeedback({ passed, finalScore, countDiff, userCount, expectedCount
   };
 }
 
+function buildNoReferenceFallback(refKanjiData, cleanUser) {
+  return {
+    char: refKanjiData?.char || '?',
+    passed: cleanUser.length > 0,
+    score: cleanUser.length > 0 ? 75 : 0,
+    userStrokeCount: cleanUser.length,
+    expectedStrokeCount: 0,
+    strokeCountMatch: false,
+    feedbackJa: cleanUser.length > 0 ? '書けました！お手本と見くらべよう。' : 'まずはマスの中に書いてみよう！',
+    feedbackEn: cleanUser.length > 0 ? 'Written! Compare with the model.' : 'Draw inside the 4×4 box first.',
+    strokeDetails: [],
+  };
+}
+
 /**
  * Evaluates user-drawn strokes for one kanji character against KanjiVG reference data.
  *
@@ -672,20 +726,15 @@ export function evaluateKanjiHandwriting(userStrokes, refKanjiData) {
   const cleanUser = sanitizeUserStrokes(userStrokes);
 
   if (!refKanjiData || !Array.isArray(refKanjiData.strokes) || refKanjiData.strokes.length === 0) {
-    return {
-      char: refKanjiData?.char || '?',
-      passed: cleanUser.length > 0,
-      score: cleanUser.length > 0 ? 75 : 0,
-      userStrokeCount: cleanUser.length,
-      expectedStrokeCount: 0,
-      strokeCountMatch: false,
-      feedbackJa: cleanUser.length > 0 ? '書けました！お手本と見くらべよう。' : 'まずはマスの中に書いてみよう！',
-      feedbackEn: cleanUser.length > 0 ? 'Written! Compare with the model.' : 'Draw inside the 4×4 box first.',
-      strokeDetails: [],
-    };
+    return buildNoReferenceFallback(refKanjiData, cleanUser);
   }
 
-  const expectedCount = refKanjiData.strokes.length;
+  const normRef = getRefStrokeDescriptors(refKanjiData);
+  if (normRef.length === 0) {
+    return buildNoReferenceFallback(refKanjiData, cleanUser);
+  }
+
+  const expectedCount = normRef.length;
 
   if (cleanUser.length === 0) {
     return {
@@ -726,7 +775,6 @@ export function evaluateKanjiHandwriting(userStrokes, refKanjiData) {
     };
   }
 
-  const normRef = getRefStrokeDescriptors(refKanjiData);
   const normUser = normalizeCharacterStrokes(cleanUser, { smoothUserTremor: true });
 
   const maxCountDiff = computeAllowedCountDiff(expectedCount);
