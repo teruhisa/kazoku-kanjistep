@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QA Issues Tracker — Elementary Kanji Learner (Finalist B: pencil-workbench)</title>
+  <style>
+    :root {
+      --bg: #F4F6FA;
+      --surface: #FFFFFF;
+      --ink: #0F172A;
+      --muted: #475569;
+      --border: #D9E1EC;
+      --blue: #2563EB;
+      --blue-soft: #EFF6FF;
+      --red: #B91C1C;
+      --red-soft: #FEF2F2;
+      --amber: #92400E;
+      --amber-soft: #FEF3C7;
+      --green: #15803D;
+      --green-soft: #DCFCE7;
+      --purple: #6D28D9;
+      --purple-soft: #F3E8FF;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0 0 100px;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    .shell { max-width: 1180px; margin: 0 auto; padding: 20px 20px 40px; }
+    .header-card {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 22px;
+      margin-bottom: 16px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 14px;
+      align-items: center;
+    }
+    .header-card h1 { margin: 0; font-size: 21px; letter-spacing: -0.02em; }
+    .header-card p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .stat-box {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+    }
+    .stat-box strong { display: block; font-size: 22px; }
+    .stat-box span { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .toolbar {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .pill-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .btn {
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      border-radius: 10px;
+      padding: 7px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn:hover { border-color: var(--blue); }
+    .btn.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+    .btn.flag-active { background: #DC2626; border-color: #DC2626; color: #fff; }
+    .btn.skip-active { background: #475569; border-color: #475569; color: #fff; }
+    .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; padding: 10px 20px; font-size: 14px; }
+    .btn.success { background: var(--green); border-color: var(--green); color: #fff; }
+
+    .finalist-notes {
+      background: var(--blue-soft);
+      border: 1.5px solid #BFDBFE;
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+      font-size: 13px;
+    }
+    .finalist-notes ul { margin: 6px 0 0; padding-left: 18px; }
+
+    .pref-banner {
+      background: var(--green-soft);
+      border: 1.5px solid #86EFAC;
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      color: #14532D;
+      font-size: 13.5px;
+    }
+
+    .issue-list { display: flex; flex-direction: column; gap: 12px; }
+    .issue-card {
+      background: var(--surface);
+      border: 2px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      transition: border-color 0.15s ease;
+    }
+    .issue-card.decision-flag { border-color: #DC2626; background: #FFFCFC; }
+    .issue-card.decision-skip { border-color: #CBD5E1; opacity: 0.78; }
+    .issue-card.status-verified { border-color: var(--green); background: #F7FEF9; }
+    .issue-card.status-fixing, .issue-card.status-egm_review { border-color: var(--purple); }
+
+    .issue-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .badge-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+    .badge {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+    .badge.id { background: #0F172A; color: #fff; font-family: ui-monospace, monospace; }
+    .badge.sev-Critical { background: var(--red-soft); color: var(--red); border-color: #FCA5A5; }
+    .badge.sev-High { background: var(--amber-soft); color: var(--amber); border-color: #FCD34D; }
+    .badge.sev-Medium { background: var(--blue-soft); color: #1D4ED8; border-color: #93C5FD; }
+    .badge.sev-Low { background: #F1F5F9; color: #475569; border-color: #CBD5E1; }
+    .badge.cat { background: #F8FAFC; color: var(--ink); border-color: var(--border); }
+    .badge.area { background: var(--purple-soft); color: var(--purple); }
+    .badge.status-verified { background: var(--green-soft); color: var(--green); }
+    .badge.status-flagged { background: var(--red-soft); color: var(--red); }
+    .badge.status-fixing { background: var(--purple-soft); color: var(--purple); }
+    .badge.status-skipped { background: #E2E8F0; color: #475569; }
+
+    .issue-title { margin: 0; font-size: 16px; font-weight: 800; }
+    .issue-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .compare-box {
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .compare-box strong { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 3px; }
+    .compare-box.actual { background: #FFFBF8; border-color: #FED7AA; }
+
+    details.issue-details {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    details.issue-details summary { cursor: pointer; font-weight: 700; color: var(--ink); }
+
+    .note-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .note-input {
+      flex: 1;
+      padding: 7px 11px;
+      border-radius: 9px;
+      border: 1.5px solid var(--border);
+      font-size: 12.5px;
+      font-family: inherit;
+    }
+
+    .egm-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--green-soft);
+      border: 1px solid #86EFAC;
+      font-size: 12.5px;
+    }
+
+    .sticky-footer {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border-top: 2px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.08);
+      z-index: 20;
+    }
+    @media (max-width: 820px) {
+      .compare-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root" class="shell">Loading QA Issues Tracker…</div>
+
+  <script type="module">
+    const root = document.getElementById('root');
+    let tracker = null;
+    let filterStatus = 'all';
+    let filterCategory = 'all';
+    let filterSeverity = 'all';
+    let filterRound = 'all';
+
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    async function load() {
+      const res = await fetch('/api/tracker', { cache: 'no-store' });
+      tracker = await res.json();
+      render();
+    }
+
+    async function setDecision(id, decision, humanNote) {
+      const body = {};
+      if (decision !== undefined) body.decision = decision;
+      if (humanNote !== undefined) body.humanNote = humanNote;
+      const res = await fetch(`/api/issues/${encodeURIComponent(id)}/decision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (data.tracker) {
+        tracker = data.tracker;
+        render();
+      }
+    }
+
+    async function bulkDecision(mode) {
+      const res = await fetch('/api/issues/bulk-decision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      const data = await res.json();
+      if (data.tracker) {
+        tracker = data.tracker;
+        render();
+      }
+    }
+
+    async function submitReview() {
+      const res = await fetch('/api/review/submit', { method: 'POST' });
+      const data = await res.json();
+      if (data.tracker) {
+        tracker = data.tracker;
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+
+    function render() {
+      const all = tracker.issues;
+      const flagged = all.filter((i) => i.decision === 'flag').length;
+      const skipped = all.filter((i) => i.decision === 'skip').length;
+      const unreviewed = all.filter((i) => !i.decision).length;
+      const verified = all.filter((i) => i.status === 'verified').length;
+      const fixing = all.filter((i) => i.status === 'fixing' || i.status === 'egm_review').length;
+
+      const visible = all.filter((i) => {
+        if (filterRound !== 'all' && String(i.round) !== filterRound) return false;
+        if (filterCategory !== 'all' && i.category !== filterCategory) return false;
+        if (filterSeverity !== 'all' && i.severity !== filterSeverity) return false;
+        if (filterStatus === 'unreviewed' && i.decision !== null) return false;
+        if (filterStatus === 'flagged' && i.decision !== 'flag') return false;
+        if (filterStatus === 'skipped' && i.decision !== 'skip') return false;
+        if (filterStatus === 'verified' && i.status !== 'verified') return false;
+        return true;
+      });
+
+      const rounds = [...new Set(all.map((i) => i.round))];
+
+      root.innerHTML = `
+        <header class="header-card">
+          <div>
+            <h1>QA Issues Tracker · ${esc(tracker.finalist.name)}</h1>
+            <p>Round ${tracker.currentRound} · Initial Human Review Pass → One-by-One Fix Subagents → Elephant-Goldfish Model (EGM) → Preference-Guided Auto-Fix Loop</p>
+          </div>
+          <div class="pill-group">
+            <a class="btn" href="${esc(tracker.targetAppUrl)}/" target="_blank" rel="noopener">Open Kanji App ↗</a>
+            <a class="btn" href="${esc(tracker.targetAppUrl)}/prototypes" target="_blank" rel="noopener">10→3 Studio ↗</a>
+            <button type="button" class="btn" id="refresh-btn">↻ Refresh</button>
+          </div>
+        </header>
+
+        <div class="finalist-notes">
+          <strong>Audited Finalist Product Expectations (from <code>data/design-selection.json</code>):</strong>
+          <ul>${tracker.finalist.notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+        </div>
+
+        ${
+          tracker.round1ReviewSubmitted
+            ? `<div class="pref-banner" data-testid="review-submitted-banner">
+                 <strong>✓ Round 1 Human Review Submitted!</strong>
+                 Flagged <strong>${tracker.learnedPreferences?.round1FlaggedCount ?? flagged}</strong> issues for fixing, skipped <strong>${tracker.learnedPreferences?.round1SkippedCount ?? skipped}</strong>.
+                 <div style="margin-top:6px;">
+                   <strong>Learned Auto-Flag Preferences for Round 2+:</strong>
+                   Categories prioritized: <code>${esc((tracker.learnedPreferences?.preferredCategories || []).join(', ') || 'None')}</code> ·
+                   Severities prioritized: <code>${esc((tracker.learnedPreferences?.preferredSeverities || []).join(', ') || 'None')}</code>
+                 </div>
+                 <div style="margin-top:6px;font-weight:700;">
+                   Tell Antigravity in chat: <em>"Start fixing my flagged issues"</em> to launch the one-by-one fix subagent + Elephant-Goldfish Model review + Round 2+ auto-fix loop!
+                 </div>
+               </div>`
+            : ''
+        }
+
+        <section class="stats-row">
+          <div class="stat-box"><strong>${all.length}</strong><span>Total Issues</span></div>
+          <div class="stat-box"><strong style="color:#DC2626">${flagged}</strong><span>Flagged for Fix</span></div>
+          <div class="stat-box"><strong style="color:#475569">${skipped}</strong><span>Skipped / Won't Fix</span></div>
+          <div class="stat-box"><strong style="color:#2563EB">${unreviewed}</strong><span>Unreviewed</span></div>
+          <div class="stat-box"><strong style="color:#6D28D9">${fixing}</strong><span>Fixing / EGM Review</span></div>
+          <div class="stat-box"><strong style="color:#15803D">${verified}</strong><span>EGM Verified</span></div>
+        </section>
+
+        <section class="toolbar">
+          <div class="pill-group">
+            <select id="sel-status" class="btn">
+              <option value="all" ${filterStatus === 'all' ? 'selected' : ''}>Status: All (${all.length})</option>
+              <option value="unreviewed" ${filterStatus === 'unreviewed' ? 'selected' : ''}>Unreviewed (${unreviewed})</option>
+              <option value="flagged" ${filterStatus === 'flagged' ? 'selected' : ''}>Flagged (${flagged})</option>
+              <option value="skipped" ${filterStatus === 'skipped' ? 'selected' : ''}>Skipped (${skipped})</option>
+              <option value="verified" ${filterStatus === 'verified' ? 'selected' : ''}>EGM Verified (${verified})</option>
+            </select>
+            <select id="sel-cat" class="btn">
+              <option value="all" ${filterCategory === 'all' ? 'selected' : ''}>Category: All</option>
+              <option value="Product Expectation" ${filterCategory === 'Product Expectation' ? 'selected' : ''}>Product Expectation</option>
+              <option value="Correctness" ${filterCategory === 'Correctness' ? 'selected' : ''}>Correctness</option>
+              <option value="Curriculum / Pedagogy" ${filterCategory === 'Curriculum / Pedagogy' ? 'selected' : ''}>Curriculum / Pedagogy</option>
+              <option value="Usability" ${filterCategory === 'Usability' ? 'selected' : ''}>Usability</option>
+            </select>
+            <select id="sel-sev" class="btn">
+              <option value="all" ${filterSeverity === 'all' ? 'selected' : ''}>Severity: All</option>
+              <option value="Critical" ${filterSeverity === 'Critical' ? 'selected' : ''}>Critical</option>
+              <option value="High" ${filterSeverity === 'High' ? 'selected' : ''}>High</option>
+              <option value="Medium" ${filterSeverity === 'Medium' ? 'selected' : ''}>Medium</option>
+              <option value="Low" ${filterSeverity === 'Low' ? 'selected' : ''}>Low</option>
+            </select>
+            ${
+              rounds.length > 1
+                ? `<select id="sel-round" class="btn">
+                     <option value="all" ${filterRound === 'all' ? 'selected' : ''}>All Rounds</option>
+                     ${rounds.map((r) => `<option value="${r}" ${filterRound === String(r) ? 'selected' : ''}>Round ${r}</option>`).join('')}
+                   </select>`
+                : ''
+            }
+          </div>
+          <div class="pill-group">
+            <button type="button" class="btn" data-bulk="flag_product_expectations">🚩 Flag Product Expectations</button>
+            <button type="button" class="btn" data-bulk="flag_critical_high">🚩 Flag Critical & High</button>
+            <button type="button" class="btn" data-bulk="flag_all">🚩 Flag All</button>
+            <button type="button" class="btn" data-bulk="reset">↺ Clear Decisions</button>
+          </div>
+        </section>
+
+        <section class="issue-list" data-testid="issue-list">
+          ${visible
+            .map((it) => {
+              const decCls = it.decision === 'flag' ? 'decision-flag' : it.decision === 'skip' ? 'decision-skip' : '';
+              return `
+                <article class="issue-card ${decCls} status-${esc(it.status)}" data-testid="issue-${esc(it.id)}">
+                  <div class="issue-head">
+                    <div style="flex:1;min-width:260px;">
+                      <div class="badge-row">
+                        <span class="badge id">${esc(it.id)}</span>
+                        <span class="badge sev-${esc(it.severity)}">${esc(it.severity)}</span>
+                        <span class="badge cat">${esc(it.category)}</span>
+                        <span class="badge area">${esc(it.area)}</span>
+                        <span class="badge cat">R${it.round}</span>
+                        <span class="badge status-${esc(it.status)}">${esc(it.status.toUpperCase())}${it.decisionSource === 'auto_preference' ? ' (Auto)' : ''}</span>
+                      </div>
+                      <h2 class="issue-title">${esc(it.title)}</h2>
+                    </div>
+                    <div class="issue-actions">
+                      <button type="button"
+                        class="btn ${it.decision === 'flag' ? 'flag-active' : ''}"
+                        data-act="flag"
+                        data-id="${esc(it.id)}"
+                        data-testid="flag-btn-${esc(it.id)}">
+                        🚩 ${it.decision === 'flag' ? 'Flagged' : 'Flag for Fix'}
+                      </button>
+                      <button type="button"
+                        class="btn ${it.decision === 'skip' ? 'skip-active' : ''}"
+                        data-act="skip"
+                        data-id="${esc(it.id)}"
+                        data-testid="skip-btn-${esc(it.id)}">
+                        ⏭ ${it.decision === 'skip' ? 'Skipped' : 'Skip'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="compare-grid">
+                    <div class="compare-box"><strong>Expected</strong>${esc(it.expected)}</div>
+                    <div class="compare-box actual"><strong>Actual Observed</strong>${esc(it.actual)}</div>
+                  </div>
+
+                  <details class="issue-details">
+                    <summary>Repro Steps, Affected Files & Suggested Fix (${it.affectedFiles.length} file${it.affectedFiles.length === 1 ? '' : 's'})</summary>
+                    <ol style="margin:6px 0;">${it.reproSteps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+                    <div><strong>Files:</strong> <code>${esc(it.affectedFiles.join(', '))}</code></div>
+                    <div style="margin-top:4px;"><strong>Suggested Fix:</strong> ${esc(it.suggestedFix)}</div>
+                  </details>
+
+                  <div class="note-row">
+                    <input type="text"
+                      class="note-input"
+                      data-note-id="${esc(it.id)}"
+                      value="${esc(it.humanNote || '')}"
+                      placeholder="Optional human review note / preference guidance for ${esc(it.id)}…" />
+                  </div>
+
+                  ${
+                    it.egmReview
+                      ? `<div class="egm-box">
+                           <strong>🐘🐠 Elephant-Goldfish Review (${esc(it.egmReview.verdict)}):</strong>
+                           ${esc(it.egmReview.summary)}
+                           ${it.fixCommit ? ` · Commit <code>${esc(it.fixCommit)}</code>` : ''}
+                         </div>`
+                      : ''
+                  }
+                </article>`;
+            })
+            .join('')}
+        </section>
+
+        <div class="sticky-footer">
+          <div style="font-size:13.5px;font-weight:700;">
+            Review Progress:
+            <span style="color:#DC2626">${flagged} Flagged</span> ·
+            <span style="color:#475569">${skipped} Skipped</span> ·
+            <span style="color:#2563EB">${unreviewed} Unreviewed</span>
+            <span style="font-weight:400;color:var(--muted);margin-left:6px;">(Unreviewed items default to Skip on submit)</span>
+          </div>
+          <div class="pill-group">
+            <button type="button" class="btn primary" id="submit-review-btn" data-testid="submit-review-btn">
+              ✓ Submit Round 1 Review (${flagged} Flagged for Fix)
+            </button>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('refresh-btn').addEventListener('click', load);
+      document.getElementById('sel-status').addEventListener('change', (e) => { filterStatus = e.target.value; render(); });
+      document.getElementById('sel-cat').addEventListener('change', (e) => { filterCategory = e.target.value; render(); });
+      document.getElementById('sel-sev').addEventListener('change', (e) => { filterSeverity = e.target.value; render(); });
+      document.getElementById('sel-round')?.addEventListener('change', (e) => { filterRound = e.target.value; render(); });
+
+      root.querySelectorAll('[data-bulk]').forEach((btn) => {
+        btn.addEventListener('click', () => bulkDecision(btn.dataset.bulk));
+      });
+      root.querySelectorAll('[data-act="flag"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const it = tracker.issues.find((x) => x.id === btn.dataset.id);
+          setDecision(btn.dataset.id, it.decision === 'flag' ? null : 'flag');
+        });
+      });
+      root.querySelectorAll('[data-act="skip"]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const it = tracker.issues.find((x) => x.id === btn.dataset.id);
+          setDecision(btn.dataset.id, it.decision === 'skip' ? null : 'skip');
+        });
+      });
+      root.querySelectorAll('[data-note-id]').forEach((input) => {
+        input.addEventListener('change', () => setDecision(input.dataset.noteId, undefined, input.value));
+      });
+      document.getElementById('submit-review-btn').addEventListener('click', submitReview);
+    }
+
+    load();
+  </script>
+</body>
+</html>
