@@ -1,0 +1,895 @@
+/**
+ * Declarative SDUI Client (`uibuilder.v1`) for Elementary Kanji Learner (MEXT G1–G6).
+ *
+ * Renders all 3 narrowed-down product design candidates (`kokugo-notebook`,
+ * `pencil-workbench`, `bento-garden`) from the exact same server-driven JSON contract.
+ */
+
+import { KanjiCanvasPad } from './canvasPad.js';
+import { KanjiStrokeAnimator } from './strokeAnimator.js';
+
+const HANAMARU_SVG = `
+<svg class="hanamaru-stamp" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+  <circle cx="32" cy="32" r="21" stroke="#C94A38" stroke-width="3.2" stroke-dasharray="3 2" />
+  <path d="M32 6 C37 12, 45 10, 47 17 C54 19, 52 27, 58 32 C52 37, 54 45, 47 47 C45 54, 37 52, 32 58 C27 52, 19 54, 17 47 C10 45, 12 37, 6 32 C12 27, 10 19, 17 17 C19 10, 27 12, 32 6 Z" stroke="#C94A38" stroke-width="2.6" fill="#FDECE9"/>
+  <path d="M23 33 L29 39 L42 25" stroke="#C94A38" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+const urlParams = new URLSearchParams(window.location.search);
+const EMBED_MODE = urlParams.get('embed') === '1';
+const LOCKED_DESIGN = urlParams.get('design') || null;
+const INITIAL_GRADE_OVERRIDE = urlParams.get('grade');
+const INITIAL_MODE_OVERRIDE = urlParams.get('mode');
+
+if (EMBED_MODE) {
+  document.body.classList.add('embed-mode');
+}
+
+const rootEl = document.getElementById('app');
+
+let currentPayload = null;
+let bankDrawerOpen = false;
+let traceOverlayOn = false;
+let activePads = []; // KanjiCanvasPad[]
+let activeAnimators = []; // KanjiStrokeAnimator[]
+let padSessionKey = null; // `${mode}:${itemId}` to preserve strokes on Hint/feedback!
+let cachedBoxStrokes = []; // preserved raw stroke arrays across in-item re-renders
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function fetchInitialState() {
+  const qs = new URLSearchParams();
+  if (LOCKED_DESIGN) qs.set('design', LOCKED_DESIGN);
+  if (INITIAL_GRADE_OVERRIDE) qs.set('grade', INITIAL_GRADE_OVERRIDE);
+  if (INITIAL_MODE_OVERRIDE) qs.set('mode', INITIAL_MODE_OVERRIDE);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`/api/state${query}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Failed loading state: HTTP ${res.status}`);
+  return res.json();
+}
+
+async function dispatchCommand(command, payload = {}) {
+  const res = await fetch('/api/command', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ command, payload }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Request failed' }));
+    throw new Error(err.error || `Command failed: HTTP ${res.status}`);
+  }
+  const next = await res.json();
+  render(next);
+}
+
+function renderSentenceTokens(tokens) {
+  return tokens
+    .map((tok) => {
+      if (tok.kind === 'plain') {
+        return escapeHtml(tok.text);
+      }
+      if (tok.kind === 'kanji_span') {
+        if (tok.showFurigana) {
+          return `<ruby data-out-of-grade="${tok.isOutOfGrade}" data-kanji-grade="${tok.requiredGrade}">${escapeHtml(tok.surface)}<rt>${escapeHtml(tok.reading)}</rt></ruby>`;
+        }
+        return `<span data-out-of-grade="false" data-kanji-grade="${tok.requiredGrade}">${escapeHtml(tok.surface)}</span>`;
+      }
+      if (tok.kind === 'target_reading') {
+        if (tok.showFurigana) {
+          return `<span class="target-reading-span" data-testid="reading-target"><ruby>${escapeHtml(tok.surface)}<rt>${escapeHtml(tok.reading)}</rt></ruby></span>`;
+        }
+        return `<span class="target-reading-span" data-testid="reading-target">${escapeHtml(tok.surface)}</span>`;
+      }
+      if (tok.kind === 'target_writing') {
+        const chars = [...tok.surface];
+        const slots = tok.boxIndices
+          .map((boxIdx, i) => {
+            const label = tok.revealed ? escapeHtml(chars[i] || '') : String(boxIdx + 1);
+            return `<span class="slot-mini-box" data-revealed="${tok.revealed}">${label}</span>`;
+          })
+          .join('');
+        return `
+          <span class="target-writing-slot" data-testid="writing-target-slot">
+            <span class="slot-kana">${escapeHtml(tok.reading)}</span>
+            <span class="slot-boxes-inline">${slots}</span>
+          </span>`;
+      }
+      return '';
+    })
+    .join('');
+}
+
+function getEffectiveDesignSlug(payload) {
+  return LOCKED_DESIGN || payload.designCandidate.slug;
+}
+
+function teardownInteractiveWidgets() {
+  for (const pad of activePads) pad.destroy();
+  activePads = [];
+  for (const anim of activeAnimators) anim.destroy();
+  activeAnimators = [];
+}
+
+function snapshotCurrentPadStrokes() {
+  if (activePads.length === 0) return;
+  cachedBoxStrokes = activePads.map((pad) => pad.strokes.map((s) => s.map((pt) => ({ ...pt }))));
+}
+
+function renderTopbar(payload, designSlug) {
+  if (EMBED_MODE) {
+    return `
+      <header class="topbar" data-testid="embed-header" style="padding:8px 12px;margin-bottom:10px;">
+        <div class="brand-group">
+          <div class="brand-mark" style="width:32px;height:32px;font-size:16px;">漢</div>
+          <div>
+            <h1 class="brand-title" style="font-size:14px;">${escapeHtml(payload.designCandidate.name)}</h1>
+            <p class="brand-sub">${escapeHtml(payload.designCandidate.japaneseName)} · Live Interactive Prototype</p>
+          </div>
+        </div>
+        <div class="topbar-controls">
+          <span class="furigana-rule-pill">MEXT G1–G6 · 1,026 Kanji</span>
+        </div>
+      </header>`;
+  }
+
+  const designButtons = payload.availableDesigns
+    .map(
+      (d) => `
+      <button type="button"
+        class="design-pill ${d.slug === designSlug ? 'active' : ''}"
+        data-action="switch-design"
+        data-design-slug="${escapeHtml(d.slug)}"
+        data-testid="design-switch-${escapeHtml(d.finalistKey)}">
+        ${escapeHtml(d.finalistKey)}: ${escapeHtml(d.slug === 'kokugo-notebook' ? 'Notebook' : d.slug === 'pencil-workbench' ? 'Pencil Split' : 'Bento')}
+      </button>`
+    )
+    .join('');
+
+  return `
+    <header class="topbar" data-testid="app-topbar">
+      <div class="brand-group">
+        <div class="brand-mark">漢</div>
+        <div>
+          <h1 class="brand-title">小学生かんじ学習 · Elementary Kanji Learner</h1>
+          <p class="brand-sub">MEXT 2020 Curriculum (Grades 1–6 · 1,026 Kanji · Middle School Excluded for MVP)</p>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <div class="design-switcher" role="group" aria-label="Switch Top 3 Product Designs">
+          ${designButtons}
+        </div>
+        <a class="studio-link" href="/prototypes" data-testid="open-prototypes-link">
+          ✦ 10→3 Design Studio
+        </a>
+      </div>
+    </header>`;
+}
+
+function renderCurriculumBar(payload) {
+  const gradeTabs = payload.grades
+    .map((g) => {
+      const bankBadge = g.bankActiveCount > 0 ? `<span class="grade-bank-dot">${g.bankActiveCount}</span>` : '';
+      return `
+        <button type="button"
+          class="grade-tab ${g.active ? 'active' : ''}"
+          data-action="select-grade"
+          data-grade="${g.grade}"
+          data-testid="grade-tab-${g.grade}">
+          <span>${escapeHtml(g.shortJa)}</span>
+          <span class="grade-count">G${g.grade} (${g.mextKanjiCount})</span>
+          ${bankBadge}
+        </button>`;
+    })
+    .join('');
+
+  const totalBank = payload.learningBank.allGrades.activeCount;
+  const bankLabel = payload.designCandidate.slug === 'kokugo-notebook' ? '苦手ノート · Bank' : 'Learning Bank';
+
+  return `
+    <section class="curriculum-bar" aria-label="Grade and Mode Controls">
+      <div class="grade-tabs" role="tablist" aria-label="Elementary Grades 1 to 6">
+        ${gradeTabs}
+      </div>
+      <div class="mode-bank-group">
+        <div class="mode-segment" role="tablist" aria-label="Learning Mode">
+          <button type="button"
+            class="mode-btn ${payload.preferences.mode === 'reading' ? 'active' : ''}"
+            data-action="set-mode"
+            data-mode="reading"
+            data-testid="mode-btn-reading">
+            📖 Reading (読み)
+          </button>
+          <button type="button"
+            class="mode-btn ${payload.preferences.mode === 'writing' ? 'active' : ''}"
+            data-action="set-mode"
+            data-mode="writing"
+            data-testid="mode-btn-writing">
+            ✏️ Writing (書き)
+          </button>
+        </div>
+        <button type="button"
+          class="bank-trigger-btn ${totalBank === 0 ? 'empty' : ''}"
+          data-action="toggle-bank"
+          data-testid="learning-bank-toggle">
+          <span>${bankLabel}</span>
+          <span class="bank-count-pill" data-testid="learning-bank-count">${totalBank}</span>
+        </button>
+      </div>
+    </section>`;
+}
+
+function renderGardenRibbon(payload) {
+  const g = payload.activeGradeMeta;
+  const activeGradeObj = payload.grades.find((x) => x.active) || payload.grades[0];
+  const masteredTotal = (activeGradeObj?.readingMastered || 0) + (activeGradeObj?.writingMastered || 0);
+  const maxTotal = (activeGradeObj?.practiceItemCount || 12) * 2;
+  return `
+    <div class="garden-ribbon" data-testid="bento-garden-ribbon">
+      <div>
+        <strong>🌸 ${escapeHtml(g.labelEn)} Garden · ${escapeHtml(g.motifJa)} (${escapeHtml(g.motif)})</strong>
+        <span style="color:var(--ink-muted);margin-left:8px;">MEXT ${g.mextKanjiCount} kanji year</span>
+      </div>
+      <div>
+        <strong>${masteredTotal} / ${maxTotal}</strong> clean recalls watered
+      </div>
+    </div>`;
+}
+
+function renderSessionStrip(payload) {
+  const sp = payload.sessionProgress;
+  if (!sp) return '';
+  const pct = sp.totalItems > 0 ? Math.round(((sp.finished ? sp.totalItems : sp.currentIndex) / sp.totalItems) * 100) : 0;
+  const isReinf = sp.source === 'reinforcement';
+  return `
+    <div class="session-strip" data-testid="session-strip">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="session-badge ${isReinf ? 'reinforcement' : ''}" data-testid="session-source-badge">
+          ${isReinf ? '🔁 Reinforcement Bank Review' : `📚 ${escapeHtml(payload.activeGradeMeta.labelJa)} (${escapeHtml(payload.activeGradeMeta.labelEn)})`}
+        </span>
+        <span>Card <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
+        ${isReinf ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">Return to Grade ${payload.preferences.grade}</button>` : ''}
+      </div>
+      <div class="progress-track" aria-label="Session progress">
+        <div class="progress-fill" style="width:${pct}%"></div>
+      </div>
+    </div>`;
+}
+
+function renderHintPanel(card) {
+  if (!card.hint.visible) return '';
+  return `
+    <div class="hint-panel" data-testid="english-hint-panel">
+      <div class="hint-panel-header">
+        <span>💡 English Hint Mode</span>
+        <span>Vocab: ${escapeHtml(card.hint.vocabMeaningEn)}</span>
+      </div>
+      <p class="hint-sentence-en" data-testid="english-hint-sentence">${escapeHtml(card.hint.sentenceEn)}</p>
+      <p class="hint-vocab-en">Target word: <strong>${escapeHtml(card.mode === 'writing' ? card.reading : card.vocab)}</strong> = ${escapeHtml(card.hint.vocabMeaningEn)}</p>
+      <span class="hint-bank-note">★ Saved to Learning Bank so you can practice it again without hints.</span>
+    </div>`;
+}
+
+function renderFeedbackBanner(attempt) {
+  if (attempt.status === 'pending' || !attempt.feedbackJa) return '';
+  const isCorrect = attempt.status === 'correct';
+  return `
+    <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback">
+      ${isCorrect ? HANAMARU_SVG : ''}
+      <div>
+        <p class="feedback-ja">${escapeHtml(attempt.feedbackJa)}</p>
+        <p class="feedback-en">${escapeHtml(attempt.feedbackEn)}</p>
+      </div>
+    </div>`;
+}
+
+function renderMorphemeTiles(card) {
+  const showChars = card.mode === 'reading' || card.attempt.canAdvance;
+  const chips = card.kanjiNotes
+    .map(
+      (n) => `
+      <span class="morpheme-chip">
+        <span class="morpheme-char">${showChars ? escapeHtml(n.char) : '？'}</span>
+        <span class="morpheme-grade">G${n.grade}</span>
+        ${card.hint.visible || card.attempt.canAdvance ? `<span>${escapeHtml(n.meaningEn)}</span>` : ''}
+      </span>`
+    )
+    .join('');
+
+  return `
+    <div class="morpheme-row" data-testid="morpheme-tiles">
+      <span style="font-size:12px;font-weight:700;color:var(--ink-muted);">Vocab context:</span>
+      ${chips}
+    </div>`;
+}
+
+function renderReadingStage(payload) {
+  const card = payload.card;
+  const ex = card.readingExercise;
+  const attempt = card.attempt;
+  const locked = attempt.canAdvance;
+
+  const choicesHtml = ex.choices
+    .map((choice) => {
+      let cls = 'choice-btn';
+      if (attempt.status === 'correct' && choice === ex.expectedReading) cls += ' correct';
+      else if (attempt.status === 'gave_up' && choice === ex.expectedReading) cls += ' correct';
+      else if (attempt.status === 'incorrect' && choice === ex.submittedReading) cls += ' wrong';
+      return `
+        <button type="button"
+          class="${cls}"
+          data-action="choose-reading"
+          data-reading="${escapeHtml(choice)}"
+          data-testid="reading-choice-${escapeHtml(choice)}"
+          ${locked ? 'disabled' : ''}>
+          ${escapeHtml(choice)}
+        </button>`;
+    })
+    .join('');
+
+  return `
+    <main class="practice-stage reading-layout">
+      <section class="card prompt-pane" data-testid="reading-card">
+        <div class="card-eyebrow">
+          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
+            ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)} (${card.sentence.stats.outOfGradeCount} auto-furigana)
+          </span>
+          <span class="furigana-rule-pill">Target: Grade ${card.itemGrade} · Reading</span>
+        </div>
+
+        <div class="sentence-box" data-testid="sentence-display">
+          <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
+        </div>
+
+        ${renderMorphemeTiles(card)}
+        ${renderHintPanel(card)}
+        ${renderFeedbackBanner(attempt)}
+
+        <div class="reading-choices" data-testid="reading-choices">
+          ${choicesHtml}
+        </div>
+
+        <form class="reading-input-row" data-action="reading-form">
+          <input type="text"
+            class="reading-input"
+            name="reading"
+            placeholder="Or type the reading in hiragana (ひらがな)…"
+            autocomplete="off"
+            data-testid="reading-text-input"
+            ${locked ? 'disabled' : ''} />
+          <button type="submit" class="btn btn-primary" data-testid="reading-submit-btn" ${locked ? 'disabled' : ''}>
+            Check
+          </button>
+        </form>
+
+        <div class="action-bar">
+          <div class="action-group">
+            <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" ${card.hint.visible ? 'disabled' : ''}>
+              💡 ${escapeHtml(card.hint.buttonLabel)}
+            </button>
+            <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
+              🏳️ Give Up (Show Reading)
+            </button>
+            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn">
+              ⏭ Skip
+            </button>
+          </div>
+          <div class="action-group">
+            ${
+              attempt.canAdvance
+                ? `<button type="button" class="btn btn-success" data-action="next-item" data-testid="next-item-btn">Next Sentence →</button>`
+                : ''
+            }
+          </div>
+        </div>
+      </section>
+    </main>`;
+}
+
+function renderWritingStage(payload, designSlug) {
+  const card = payload.card;
+  const ex = card.writingExercise;
+  const attempt = card.attempt;
+  const locked = attempt.canAdvance;
+
+  const boxesHtml = ex.boxes
+    .map((box) => {
+      const evalBadge = box.evaluation
+        ? `<span class="box-eval-badge ${box.evaluation.passed ? 'passed' : 'retry'}" data-testid="box-eval-${box.boxIndex}">
+             ${box.evaluation.passed ? `✓ ${box.evaluation.score}%` : `${box.evaluation.score}% (${box.evaluation.userStrokeCount}/${box.evaluation.expectedStrokeCount}画)`}
+           </span>`
+        : '';
+      return `
+        <div class="writing-box-wrapper" data-testid="writing-box-${box.boxIndex}">
+          <div class="writing-box-label">
+            <span>Char ${box.boxIndex + 1} ${box.revealed ? `(${escapeHtml(box.char)})` : '(4×4 dotted grid)'}</span>
+            <span data-stroke-counter="${box.boxIndex}">0 strokes</span>
+          </div>
+          <div class="kanji-canvas-frame">
+            <canvas class="kanji-canvas" data-canvas-index="${box.boxIndex}" data-testid="kanji-canvas-${box.boxIndex}"></canvas>
+            ${evalBadge}
+          </div>
+          <div class="box-mini-actions">
+            <button type="button" class="mini-btn" data-action="undo-box" data-box-index="${box.boxIndex}">↶ Undo</button>
+            <button type="button" class="mini-btn" data-action="clear-box" data-box-index="${box.boxIndex}">✕ Clear</button>
+          </div>
+        </div>`;
+    })
+    .join('');
+
+  const showSwap = designSlug === 'pencil-workbench';
+
+  return `
+    <main class="practice-stage writing-layout">
+      <section class="card prompt-pane" data-testid="writing-prompt-pane">
+        <div class="card-eyebrow">
+          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
+            ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)}
+          </span>
+          <span class="furigana-rule-pill">Write Vocab: 「${escapeHtml(card.reading)}」</span>
+        </div>
+
+        <div class="sentence-box" data-testid="sentence-display">
+          <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
+        </div>
+
+        ${renderMorphemeTiles(card)}
+        ${renderHintPanel(card)}
+        ${renderFeedbackBanner(attempt)}
+
+        <div class="action-bar" style="border-top:none;padding-top:4px;">
+          <div class="action-group">
+            <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" ${card.hint.visible ? 'disabled' : ''}>
+              💡 ${escapeHtml(card.hint.buttonLabel)}
+            </button>
+            <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
+              🏳️ Give Up (Show Stroke Order)
+            </button>
+            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn">
+              ⏭ Skip
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card canvas-pane" data-testid="writing-canvas-pane">
+        <div class="writing-toolbar">
+          <span class="pencil-badge" data-testid="grid-spec-label">
+            ✏️ Free-Form Apple Pencil / Touch · 4×4 Light Dotted Square Grid
+          </span>
+          <div class="hand-controls">
+            ${
+              showSwap
+                ? `<button type="button" class="mini-btn" data-action="toggle-hand" data-testid="swap-hand-btn">
+                     ⇄ ${payload.preferences.handPreference === 'left' ? 'Left-Hand Layout' : 'Right-Hand Layout'}
+                   </button>`
+                : ''
+            }
+            <button type="button"
+              class="mini-btn ${payload.preferences.pencilOnly ? 'active' : ''}"
+              data-action="toggle-pencil-only"
+              data-testid="pencil-only-toggle">
+              ✎ ${payload.preferences.pencilOnly ? 'Apple Pencil Only (Palm Reject ON)' : 'Pencil + Finger'}
+            </button>
+            ${
+              ex.showStrokeOrderDemo
+                ? `<button type="button" class="mini-btn ${traceOverlayOn ? 'active' : ''}" data-action="toggle-trace" data-testid="trace-ghost-toggle">
+                     👻 ${traceOverlayOn ? 'Hide Trace Guide' : 'Trace on Grid'}
+                   </button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        <div class="writing-boxes-grid" data-testid="writing-boxes-grid">
+          ${boxesHtml}
+        </div>
+
+        <div class="action-bar">
+          <div class="action-group">
+            <button type="button" class="btn btn-primary" data-action="check-writing" data-testid="check-writing-btn" ${locked ? 'disabled' : ''}>
+              ✓ Check My Kanji
+            </button>
+            ${
+              attempt.status === 'incorrect'
+                ? `<button type="button" class="btn" data-action="self-approve-writing" data-testid="self-approve-btn">
+                     👍 Looks Right (Self-Check)
+                   </button>`
+                : ''
+            }
+          </div>
+          <div class="action-group">
+            ${
+              attempt.canAdvance
+                ? `<button type="button" class="btn btn-success" data-action="next-item" data-testid="next-item-btn">Next Word →</button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        ${
+          ex.showStrokeOrderDemo
+            ? `<div class="stroke-demo-section" data-testid="stroke-order-demo">
+                 <div class="stroke-demo-title">
+                   <span>🖌️ Stroke-by-Stroke Order Guide (書きじゅん) — ${escapeHtml(card.vocab)}</span>
+                   <span style="font-size:12px;font-weight:600;color:var(--ink-muted);">Follow the numbered start dots in order</span>
+                 </div>
+                 <div class="stroke-demo-list" id="stroke-demo-list"></div>
+               </div>`
+            : ''
+        }
+      </section>
+    </main>`;
+}
+
+function renderSessionComplete(payload) {
+  const sp = payload.sessionProgress;
+  const bankActive = payload.learningBank.allGrades.activeCount;
+  return `
+    <section class="card complete-card" data-testid="session-complete-card">
+      ${HANAMARU_SVG}
+      <h2>おつかれさま！Session Complete!</h2>
+      <p style="color:var(--ink-muted);margin:0;">
+        Finished ${sp.totalItems} ${payload.preferences.mode} items for ${escapeHtml(payload.activeGradeMeta.labelEn)}.
+      </p>
+      <div class="complete-stats">
+        <div class="stat-pill"><strong>${sp.cleanCorrectCount}</strong><span>Clean Recalls</span></div>
+        <div class="stat-pill"><strong>${sp.hintedCount}</strong><span>English Hints Used</span></div>
+        <div class="stat-pill"><strong>${sp.giveUpCount}</strong><span>Give-Ups</span></div>
+        <div class="stat-pill"><strong>${sp.skipCount}</strong><span>Skipped</span></div>
+      </div>
+      <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary" data-action="restart-curriculum" data-testid="restart-session-btn">
+          ↻ Practice Grade ${payload.preferences.grade} Again
+        </button>
+        ${
+          bankActive > 0
+            ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="${payload.preferences.mode}" data-testid="start-reinforcement-from-complete">
+                 🔁 Review Learning Bank (${bankActive})
+               </button>`
+            : ''
+        }
+      </div>
+    </section>`;
+}
+
+function renderLearningBankDrawer(payload) {
+  if (!bankDrawerOpen) return '';
+  const bank = payload.learningBank;
+  const entries = bank.entries;
+
+  const itemsHtml =
+    entries.length === 0
+      ? `<p style="color:var(--ink-muted);margin:6px 0;">Your Learning Bank is currently clear! Items where you use <strong>English Hint</strong>, <strong>Give Up</strong>, or <strong>Skip</strong> will appear here for reinforcement learning.</p>`
+      : `<div class="bank-list">
+          ${entries
+            .map((e) => {
+              const tags = [];
+              if (e.hintCount > 0) tags.push(`<span class="bank-tag reason">Hint ×${e.hintCount}</span>`);
+              if (e.giveUpCount > 0) tags.push(`<span class="bank-tag reason">Give Up ×${e.giveUpCount}</span>`);
+              if (e.skipCount > 0) tags.push(`<span class="bank-tag reason">Skip ×${e.skipCount}</span>`);
+              if (e.wrongCount > 0) tags.push(`<span class="bank-tag reason">Retry ×${e.wrongCount}</span>`);
+              return `
+                <div class="bank-item-card" data-testid="bank-entry-${escapeHtml(e.key)}">
+                  <div class="bank-item-top">
+                    <span class="bank-item-vocab">${escapeHtml(e.vocab)} <small style="font-size:12px;color:var(--ink-muted);">(${escapeHtml(e.reading)})</small></span>
+                    <span class="bank-tag mode-${e.mode}">${e.mode === 'reading' ? 'Reading' : 'Writing'} · G${e.grade}</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--ink-muted);">${escapeHtml(e.vocabMeaningEn)}</div>
+                  <div class="bank-tag-row">
+                    ${tags.join('')}
+                    <span class="bank-tag">Streak: ${e.cleanStreak}/2 to graduate</span>
+                  </div>
+                </div>`;
+            })
+            .join('')}
+        </div>`;
+
+  return `
+    <section class="bank-drawer" data-testid="learning-bank-drawer">
+      <div class="bank-drawer-header">
+        <div>
+          <h2 class="bank-drawer-title">🔁 Reinforcement Learning Bank (苦手ノート)</h2>
+          <span style="font-size:12.5px;color:var(--ink-muted);">
+            Active: <strong>${bank.allGrades.activeCount}</strong> (Reading: ${bank.allGrades.readingCount}, Writing: ${bank.allGrades.writingCount}) · Graduated: <strong>${bank.allGrades.graduatedCount}</strong>
+          </span>
+        </div>
+        <div class="action-group">
+          ${
+            bank.allGrades.readingCount > 0
+              ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-testid="practice-reading-bank-btn">
+                   📖 Practice Reading Bank (${bank.allGrades.readingCount})
+                 </button>`
+              : ''
+          }
+          ${
+            bank.allGrades.writingCount > 0
+              ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-testid="practice-writing-bank-btn">
+                   ✏️ Practice Writing Bank (${bank.allGrades.writingCount})
+                 </button>`
+              : ''
+          }
+          <button type="button" class="btn" data-action="toggle-bank">Close</button>
+        </div>
+      </div>
+      ${itemsHtml}
+    </section>`;
+}
+
+function mountWritingWidgets(payload) {
+  const card = payload.card;
+  if (!card || card.mode !== 'writing' || !card.writingExercise) return;
+
+  const gridColor = getComputedStyle(document.body).getPropertyValue('--grid').trim() || '#3A7D7C';
+  const inkColor = getComputedStyle(document.body).getPropertyValue('--ink').trim() || '#1E2430';
+
+  const newKey = `${card.mode}:${card.itemId}`;
+  const preserveStrokes = padSessionKey === newKey;
+  if (!preserveStrokes) {
+    cachedBoxStrokes = [];
+    traceOverlayOn = false;
+  }
+  padSessionKey = newKey;
+
+  const canvases = rootEl.querySelectorAll('canvas[data-canvas-index]');
+  canvases.forEach((canvas) => {
+    const idx = Number(canvas.dataset.canvasIndex);
+    const box = card.writingExercise.boxes[idx];
+    const counterEl = rootEl.querySelector(`[data-stroke-counter="${idx}"]`);
+
+    const pad = new KanjiCanvasPad(canvas, {
+      pencilOnly: payload.preferences.pencilOnly,
+      gridColor,
+      inkColor,
+      onChange: ({ strokeCount }) => {
+        if (counterEl) {
+          counterEl.textContent = `${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
+        }
+      },
+    });
+
+    if (preserveStrokes && Array.isArray(cachedBoxStrokes[idx])) {
+      pad.strokes = cachedBoxStrokes[idx].map((s) => s.map((pt) => ({ ...pt })));
+      pad.redraw();
+      if (counterEl) {
+        counterEl.textContent = `${pad.strokes.length} stroke${pad.strokes.length === 1 ? '' : 's'}`;
+      }
+    }
+
+    if (traceOverlayOn && box?.strokeData?.strokes) {
+      pad.setGhostStrokes(box.strokeData.strokes);
+    }
+
+    activePads[idx] = pad;
+  });
+
+  // Mount Stroke-by-Stroke Order Animators when learner Gave Up!
+  if (card.writingExercise.showStrokeOrderDemo) {
+    const demoList = rootEl.querySelector('#stroke-demo-list');
+    if (demoList) {
+      const accentColor = getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#C94A38';
+      for (const box of card.writingExercise.boxes) {
+        if (!box.strokeData) continue;
+        const slot = document.createElement('div');
+        demoList.appendChild(slot);
+        const animator = new KanjiStrokeAnimator(slot, box.strokeData, {
+          accentColor,
+          gridColor,
+          autoPlay: true,
+        });
+        activeAnimators.push(animator);
+      }
+      demoList.closest('.stroke-demo-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+}
+
+function wireEvents(payload) {
+  rootEl.querySelectorAll('[data-action="select-grade"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cachedBoxStrokes = [];
+      padSessionKey = null;
+      dispatchCommand('select_grade', { grade: Number(btn.dataset.grade) });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="set-mode"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cachedBoxStrokes = [];
+      padSessionKey = null;
+      dispatchCommand('set_mode', { mode: btn.dataset.mode });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="switch-design"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      dispatchCommand('set_design_candidate', { designCandidate: btn.dataset.designSlug });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="toggle-bank"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      bankDrawerOpen = !bankDrawerOpen;
+      render(currentPayload);
+      if (bankDrawerOpen) {
+        rootEl.querySelector('[data-testid="learning-bank-drawer"]')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="start-reinforcement"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      bankDrawerOpen = false;
+      cachedBoxStrokes = [];
+      padSessionKey = null;
+      dispatchCommand('start_reinforcement', { mode: btn.dataset.mode || payload.preferences.mode });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="back-to-curriculum"], [data-action="restart-curriculum"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cachedBoxStrokes = [];
+      padSessionKey = null;
+      dispatchCommand('start_session', { source: 'curriculum' });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="activate-hint"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      dispatchCommand('activate_hint');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="give-up"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      dispatchCommand('give_up');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="skip-item"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cachedBoxStrokes = [];
+      padSessionKey = null;
+      dispatchCommand('skip_item');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="next-item"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cachedBoxStrokes = [];
+      padSessionKey = null;
+      dispatchCommand('next_item');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="choose-reading"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dispatchCommand('submit_reading', { answer: btn.dataset.reading });
+    });
+  });
+
+  const readingForm = rootEl.querySelector('[data-action="reading-form"]');
+  if (readingForm) {
+    readingForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = readingForm.querySelector('input[name="reading"]');
+      if (input && input.value.trim()) {
+        dispatchCommand('submit_reading', { answer: input.value.trim() });
+      }
+    });
+  }
+
+  rootEl.querySelectorAll('[data-action="undo-box"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.boxIndex);
+      activePads[idx]?.undo();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="clear-box"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.boxIndex);
+      activePads[idx]?.clear();
+    });
+  });
+
+  const checkWritingBtn = rootEl.querySelector('[data-action="check-writing"]');
+  if (checkWritingBtn) {
+    checkWritingBtn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      const boxStrokes = activePads.map((pad) => pad.getNormalizedStrokes());
+      dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
+    });
+  }
+
+  const selfApproveBtn = rootEl.querySelector('[data-action="self-approve-writing"]');
+  if (selfApproveBtn) {
+    selfApproveBtn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      const boxStrokes = activePads.map((pad) => pad.getNormalizedStrokes());
+      dispatchCommand('submit_writing', { boxStrokes, selfApproved: true });
+    });
+  }
+
+  const swapHandBtn = rootEl.querySelector('[data-action="toggle-hand"]');
+  if (swapHandBtn) {
+    swapHandBtn.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      const next = payload.preferences.handPreference === 'left' ? 'right' : 'left';
+      dispatchCommand('set_hand_preference', { handPreference: next });
+    });
+  }
+
+  const pencilToggle = rootEl.querySelector('[data-action="toggle-pencil-only"]');
+  if (pencilToggle) {
+    pencilToggle.addEventListener('click', () => {
+      snapshotCurrentPadStrokes();
+      dispatchCommand('set_pencil_only', { pencilOnly: !payload.preferences.pencilOnly });
+    });
+  }
+
+  const traceToggle = rootEl.querySelector('[data-action="toggle-trace"]');
+  if (traceToggle) {
+    traceToggle.addEventListener('click', () => {
+      traceOverlayOn = !traceOverlayOn;
+      snapshotCurrentPadStrokes();
+      render(currentPayload);
+    });
+  }
+}
+
+function render(payload) {
+  currentPayload = payload;
+  teardownInteractiveWidgets();
+
+  const designSlug = getEffectiveDesignSlug(payload);
+  document.body.dataset.design = designSlug;
+  document.body.dataset.hand = payload.preferences.handPreference || 'right';
+
+  const mainStageHtml =
+    !payload.card || payload.sessionProgress?.finished
+      ? renderSessionComplete(payload)
+      : payload.preferences.mode === 'writing'
+        ? renderWritingStage(payload, designSlug)
+        : renderReadingStage(payload);
+
+  rootEl.innerHTML = `
+    ${renderTopbar(payload, designSlug)}
+    ${renderCurriculumBar(payload)}
+    ${renderLearningBankDrawer(payload)}
+    ${renderGardenRibbon(payload)}
+    ${renderSessionStrip(payload)}
+    ${mainStageHtml}
+    ${
+      EMBED_MODE
+        ? ''
+        : `<footer class="footer-attribution">
+             MEXT 2020 Gakunenbetsu Kanji Haitōhyō (1,026 Kyōiku Kanji, Grades 1–6) · ${escapeHtml(payload.datasetMeta.strokeAttribution)}
+           </footer>`
+    }
+  `;
+
+  mountWritingWidgets(payload);
+  wireEvents(payload);
+}
+
+// Expose safe hook for automated E2E inspection
+window.__KANJI_APP__ = {
+  getState: () => currentPayload,
+  getPads: () => activePads,
+};
+
+fetchInitialState()
+  .then((payload) => render(payload))
+  .catch((err) => {
+    rootEl.innerHTML = `<div class="card"><h2>Could not load app</h2><p>${escapeHtml(err.message)}</p></div>`;
+  });

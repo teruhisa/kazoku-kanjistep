@@ -1,0 +1,483 @@
+/**
+ * Single-responsibility domain module: Practice Session State Machine.
+ *
+ * Coordinates:
+ *  - Grade selection (MEXT Grades 1–6 only)
+ *  - Mode switching (`reading` | `writing`)
+ *  - Practice source (`curriculum` | `reinforcement`)
+ *  - Hint Mode activation (English sentence + word meaning, automatically logging to Learning Bank)
+ *  - Reading answer verification (supports both choice tap and typed hiragana/katakana)
+ *  - Writing multi-box free-form verification (against KanjiVG stroke data + optional self-override)
+ *  - Give-Up handling (reveals reading OR triggers stroke-by-stroke animation + logs to Learning Bank)
+ *  - Skip handling (logs to Learning Bank and advances)
+ */
+
+import {
+  clampElementaryGrade,
+  getItemById,
+  getItemsForGrade,
+  getReadingPromptForItem,
+  getWritingTargetsForItem,
+} from './curriculum.js';
+import {
+  createEmptyLearningBank,
+  getActiveBankEntries,
+  recordLearningEvent,
+} from './reinforcementEngine.js';
+import { evaluateKanjiHandwriting } from './strokeMatcher.js';
+
+export function normalizeJapaneseReading(input) {
+  if (typeof input !== 'string') return '';
+  // Trim whitespace, convert Katakana to Hiragana so kids typing either get fair credit
+  return input
+    .trim()
+    .replace(/\s+/g, '')
+    .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+
+function deterministicShuffle(list, seedStr) {
+  const arr = [...list];
+  let seed = 0;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+  }
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function buildReadingChoices(item) {
+  const prompt = getReadingPromptForItem(item);
+  if (!prompt) return [];
+  const unique = Array.from(new Set([prompt.expectedReading, ...prompt.distractors]));
+  return deterministicShuffle(unique, `${item.id}:${prompt.expectedReading}`);
+}
+
+export function createInitialAppState({
+  grade = 1,
+  mode = 'reading',
+  designCandidate = 'kokugo-notebook',
+  learningBank = createEmptyLearningBank(),
+  masteredIds = {},
+  handPreference = 'right',
+  pencilOnly = false,
+} = {}) {
+  const safeGrade = clampElementaryGrade(grade);
+  const safeMode = mode === 'writing' ? 'writing' : 'reading';
+  const base = {
+    grade: safeGrade,
+    mode: safeMode,
+    source: 'curriculum', // 'curriculum' | 'reinforcement'
+    designCandidate,
+    handPreference: handPreference === 'left' ? 'left' : 'right',
+    pencilOnly: Boolean(pencilOnly),
+    learningBank,
+    masteredIds, // map of `${mode}:${itemId}` -> true
+    session: null,
+  };
+  return startSession(base, { source: 'curriculum' });
+}
+
+function createFreshItemAttempt() {
+  return {
+    hintVisible: false,
+    usedHint: false,
+    gaveUp: false,
+    skipped: false,
+    status: 'pending', // 'pending' | 'correct' | 'incorrect' | 'gave_up'
+    submittedReading: null,
+    writingResult: null,
+    showStrokeOrderDemo: false,
+    feedbackJa: '',
+    feedbackEn: '',
+    recordedInBank: false,
+  };
+}
+
+export function startSession(state, { source = 'curriculum', grade = state.grade, mode = state.mode } = {}) {
+  const safeGrade = clampElementaryGrade(grade);
+  const safeMode = mode === 'writing' ? 'writing' : 'reading';
+
+  let queueItemIds = [];
+  let effectiveSource = source;
+
+  if (source === 'reinforcement') {
+    const activeEntries = getActiveBankEntries(state.learningBank, { grade: safeGrade, mode: safeMode });
+    if (activeEntries.length > 0) {
+      queueItemIds = activeEntries.map((e) => e.itemId);
+    } else {
+      // Fallback: check across all grades for this mode if current grade bank is empty
+      const anyGradeEntries = getActiveBankEntries(state.learningBank, { mode: safeMode });
+      if (anyGradeEntries.length > 0) {
+        queueItemIds = anyGradeEntries.map((e) => e.itemId);
+      } else {
+        effectiveSource = 'curriculum';
+      }
+    }
+  }
+
+  if (effectiveSource === 'curriculum') {
+    queueItemIds = getItemsForGrade(safeGrade).map((item) => item.id);
+  }
+
+  return {
+    ...state,
+    grade: safeGrade,
+    mode: safeMode,
+    source: effectiveSource,
+    session: {
+      source: effectiveSource,
+      queueItemIds,
+      currentIndex: 0,
+      completedCount: 0,
+      cleanCorrectCount: 0,
+      hintedCount: 0,
+      giveUpCount: 0,
+      skipCount: 0,
+      finished: queueItemIds.length === 0,
+      attempt: createFreshItemAttempt(),
+    },
+  };
+}
+
+export function getCurrentSessionItem(state) {
+  if (!state?.session || state.session.finished) return null;
+  const itemId = state.session.queueItemIds[state.session.currentIndex];
+  return getItemById(itemId);
+}
+
+/**
+ * Activates English Hint Mode for the current item and logs `hint_used` to the Learning Bank
+ * so the item is queued for later reinforcement learning.
+ */
+export function activateHint(state, nowIso = new Date().toISOString()) {
+  const item = getCurrentSessionItem(state);
+  if (!item) return state;
+
+  const attempt = state.session.attempt;
+  if (attempt.hintVisible) return state;
+
+  let nextBank = state.learningBank;
+  let hintedCount = state.session.hintedCount;
+  if (!attempt.usedHint) {
+    nextBank = recordLearningEvent(nextBank, {
+      itemId: item.id,
+      mode: state.mode,
+      grade: item.grade,
+      outcome: 'hint_used',
+      nowIso,
+    });
+    hintedCount += 1;
+  }
+
+  return {
+    ...state,
+    learningBank: nextBank,
+    session: {
+      ...state.session,
+      hintedCount,
+      attempt: {
+        ...attempt,
+        hintVisible: true,
+        usedHint: true,
+        recordedInBank: true,
+      },
+    },
+  };
+}
+
+export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOString()) {
+  const item = getCurrentSessionItem(state);
+  if (!item || state.mode !== 'reading') return state;
+
+  const prompt = getReadingPromptForItem(item);
+  const normalized = normalizeJapaneseReading(rawAnswer);
+  const expected = normalizeJapaneseReading(prompt.expectedReading);
+  const isCorrect = normalized === expected;
+
+  const attempt = state.session.attempt;
+  let nextBank = state.learningBank;
+  let nextMastered = state.masteredIds;
+  let cleanCorrectCount = state.session.cleanCorrectCount;
+
+  if (isCorrect) {
+    if (attempt.usedHint || attempt.status === 'incorrect') {
+      nextBank = recordLearningEvent(nextBank, {
+        itemId: item.id,
+        mode: 'reading',
+        grade: item.grade,
+        outcome: 'correct_with_hint',
+        nowIso,
+      });
+    } else {
+      nextBank = recordLearningEvent(nextBank, {
+        itemId: item.id,
+        mode: 'reading',
+        grade: item.grade,
+        outcome: 'clean_correct',
+        nowIso,
+      });
+      nextMastered = { ...nextMastered, [`reading:${item.id}`]: true };
+      cleanCorrectCount += 1;
+    }
+
+    return {
+      ...state,
+      learningBank: nextBank,
+      masteredIds: nextMastered,
+      session: {
+        ...state.session,
+        cleanCorrectCount,
+        attempt: {
+          ...attempt,
+          status: 'correct',
+          submittedReading: rawAnswer,
+          feedbackJa: attempt.usedHint
+            ? `せいかい！「${prompt.expectedReading}」（ヒントを使ったので復習バンクに記録しました）`
+            : `はなまる！せいかい！「${prompt.expectedReading}」`,
+          feedbackEn: attempt.usedHint
+            ? `Correct! "${prompt.expectedReading}" (Saved to Learning Bank because Hint Mode was used.)`
+            : `Great job! "${prompt.expectedReading}" — ${item.vocabMeaningEn}`,
+          recordedInBank: attempt.usedHint || attempt.recordedInBank,
+        },
+      },
+    };
+  }
+
+  nextBank = recordLearningEvent(nextBank, {
+    itemId: item.id,
+    mode: 'reading',
+    grade: item.grade,
+    outcome: 'wrong',
+    nowIso,
+  });
+
+  return {
+    ...state,
+    learningBank: nextBank,
+    session: {
+      ...state.session,
+      attempt: {
+        ...attempt,
+        status: 'incorrect',
+        submittedReading: rawAnswer,
+        recordedInBank: true,
+        feedbackJa: 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
+        feedbackEn: 'Not quite! Try again, use the English Hint, or tap Give Up to see the reading.',
+      },
+    },
+  };
+}
+
+/**
+ * Evaluates free-form writing strokes submitted across all character boxes for the active item.
+ * `boxStrokes` is an array matching `getWritingTargetsForItem(item)` where each element is
+ * an array of strokes (`Array<Array<{x, y}>>`) in [0..100] coordinates.
+ */
+export function submitWritingAttempt(
+  state,
+  { boxStrokes = [], selfApproved = false } = {},
+  nowIso = new Date().toISOString()
+) {
+  const item = getCurrentSessionItem(state);
+  if (!item || state.mode !== 'writing') return state;
+
+  const targets = getWritingTargetsForItem(item);
+  const perBoxResults = targets.map((target, idx) => {
+    const strokes = Array.isArray(boxStrokes[idx]) ? boxStrokes[idx] : [];
+    return evaluateKanjiHandwriting(strokes, target.strokes);
+  });
+
+  const avgScore =
+    perBoxResults.length > 0
+      ? Math.round(perBoxResults.reduce((sum, r) => sum + r.score, 0) / perBoxResults.length)
+      : 0;
+  const allBoxesDrawn = perBoxResults.every((r) => r.userStrokeCount > 0);
+  const allPassed = selfApproved ? allBoxesDrawn : perBoxResults.every((r) => r.passed);
+
+  const attempt = state.session.attempt;
+  let nextBank = state.learningBank;
+  let nextMastered = state.masteredIds;
+  let cleanCorrectCount = state.session.cleanCorrectCount;
+
+  if (allPassed) {
+    if (attempt.usedHint || attempt.gaveUp || attempt.status === 'incorrect') {
+      nextBank = recordLearningEvent(nextBank, {
+        itemId: item.id,
+        mode: 'writing',
+        grade: item.grade,
+        outcome: 'correct_with_hint',
+        nowIso,
+      });
+    } else {
+      nextBank = recordLearningEvent(nextBank, {
+        itemId: item.id,
+        mode: 'writing',
+        grade: item.grade,
+        outcome: 'clean_correct',
+        nowIso,
+      });
+      nextMastered = { ...nextMastered, [`writing:${item.id}`]: true };
+      cleanCorrectCount += 1;
+    }
+
+    return {
+      ...state,
+      learningBank: nextBank,
+      masteredIds: nextMastered,
+      session: {
+        ...state.session,
+        cleanCorrectCount,
+        attempt: {
+          ...attempt,
+          status: 'correct',
+          writingResult: {
+            passed: true,
+            averageScore: Math.max(avgScore, selfApproved ? 80 : avgScore),
+            selfApproved: Boolean(selfApproved),
+            boxes: perBoxResults,
+          },
+          feedbackJa: attempt.usedHint
+            ? `よく書けました！「${item.vocab}」（ヒントを使ったので復習バンクに記録しました）`
+            : `はなまる！「${item.vocab}」をきれいに書けました！`,
+          feedbackEn: attempt.usedHint
+            ? `Well written! "${item.vocab}" (${item.vocabMeaningEn}) — saved to Learning Bank since Hint Mode was used.`
+            : `Hanamaru! You wrote "${item.vocab}" (${item.vocabMeaningEn}) cleanly!`,
+          recordedInBank: attempt.usedHint || attempt.recordedInBank,
+        },
+      },
+    };
+  }
+
+  nextBank = recordLearningEvent(nextBank, {
+    itemId: item.id,
+    mode: 'writing',
+    grade: item.grade,
+    outcome: 'wrong',
+    nowIso,
+  });
+
+  const firstFailed = perBoxResults.find((r) => !r.passed) || perBoxResults[0];
+  return {
+    ...state,
+    learningBank: nextBank,
+    session: {
+      ...state.session,
+      attempt: {
+        ...attempt,
+        status: 'incorrect',
+        recordedInBank: true,
+        writingResult: {
+          passed: false,
+          averageScore: avgScore,
+          selfApproved: false,
+          boxes: perBoxResults,
+        },
+        feedbackJa: firstFailed?.feedbackJa || 'もう少し！書きじゅんをたしかめてみよう。',
+        feedbackEn: firstFailed?.feedbackEn || 'Keep trying! Or tap Give Up to watch the stroke-by-stroke order.',
+      },
+    },
+  };
+}
+
+/**
+ * Handles Give Up:
+ *  - Reading mode: reveals correct reading & English meaning, adds item to Learning Bank.
+ *  - Writing mode: reveals kanji AND triggers on-screen stroke-by-stroke animation, adds item to Learning Bank.
+ */
+export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
+  const item = getCurrentSessionItem(state);
+  if (!item) return state;
+
+  const attempt = state.session.attempt;
+  let nextBank = state.learningBank;
+  let giveUpCount = state.session.giveUpCount;
+
+  if (!attempt.gaveUp) {
+    nextBank = recordLearningEvent(nextBank, {
+      itemId: item.id,
+      mode: state.mode,
+      grade: item.grade,
+      outcome: 'gave_up',
+      nowIso,
+    });
+    giveUpCount += 1;
+  }
+
+  const prompt = getReadingPromptForItem(item);
+  const isWriting = state.mode === 'writing';
+
+  return {
+    ...state,
+    learningBank: nextBank,
+    session: {
+      ...state.session,
+      giveUpCount,
+      attempt: {
+        ...attempt,
+        gaveUp: true,
+        hintVisible: true,
+        status: 'gave_up',
+        showStrokeOrderDemo: isWriting,
+        recordedInBank: true,
+        feedbackJa: isWriting
+          ? `こたえは「${item.vocab}」！書きじゅんアニメを見て、あとで復習バンクでもう一度チャレンジしよう。`
+          : `こたえは「${prompt.expectedReading}」（${item.vocab}）。復習バンクに追加しました！`,
+        feedbackEn: isWriting
+          ? `Answer: "${item.vocab}" (${item.vocabMeaningEn}). Watch the stroke-by-stroke order below — added to your Learning Bank!`
+          : `Answer: "${prompt.expectedReading}" (${item.vocabMeaningEn}). Added to your Learning Bank for reinforcement!`,
+      },
+    },
+  };
+}
+
+/**
+ * Handles Skip: records `skipped` in the Learning Bank and immediately advances to next item.
+ */
+export function skipCurrentItem(state, nowIso = new Date().toISOString()) {
+  const item = getCurrentSessionItem(state);
+  if (!item) return state;
+
+  const nextBank = recordLearningEvent(state.learningBank, {
+    itemId: item.id,
+    mode: state.mode,
+    grade: item.grade,
+    outcome: 'skipped',
+    nowIso,
+  });
+
+  const nextIndex = state.session.currentIndex + 1;
+  const finished = nextIndex >= state.session.queueItemIds.length;
+
+  return {
+    ...state,
+    learningBank: nextBank,
+    session: {
+      ...state.session,
+      skipCount: state.session.skipCount + 1,
+      completedCount: state.session.completedCount + 1,
+      currentIndex: finished ? state.session.currentIndex : nextIndex,
+      finished,
+      attempt: createFreshItemAttempt(),
+    },
+  };
+}
+
+export function advanceToNextItem(state) {
+  if (!state?.session || state.session.finished) return state;
+  const nextIndex = state.session.currentIndex + 1;
+  const finished = nextIndex >= state.session.queueItemIds.length;
+  return {
+    ...state,
+    session: {
+      ...state.session,
+      completedCount: state.session.completedCount + 1,
+      currentIndex: finished ? state.session.currentIndex : nextIndex,
+      finished,
+      attempt: createFreshItemAttempt(),
+    },
+  };
+}

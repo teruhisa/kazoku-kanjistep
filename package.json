@@ -1,0 +1,15 @@
+{
+  "name": "jyouyou-kanji-learner",
+  "version": "1.0.0",
+  "description": "MEXT Elementary (Grades 1–6) Japanese Kanji Reading & Writing Webapp with Grade-Aware Furigana, English Hint Mode, 4x4 Apple Pencil Canvas, KanjiVG Stroke Order Animation, and Reinforcement Learning Bank.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server/main.js",
+    "build:data": "node scripts/build-curriculum-data.mjs",
+    "test": "node --test test/unit/*.test.js test/contract/*.test.js",
+    "test:e2e": "node --test test/e2e/*.test.js",
+    "test:all": "npm test && npm run test:e2e",
+    "lint:syntax": "node --check src/server/main.js src/server/createAppServer.js src/domain/curriculum.js src/domain/furiganaTokenizer.js src/domain/reinforcementEngine.js src/domain/strokeMatcher.js src/domain/sessionEngine.js src/domain/sduiPresenter.js public/js/app.js public/js/canvasPad.js public/js/strokeAnimator.js public/js/prototypesStudio.js"
+  },
+  "license": "MIT"
+}

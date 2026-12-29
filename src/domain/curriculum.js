@@ -1,0 +1,130 @@
+/**
+ * Single-responsibility domain module: MEXT Elementary Curriculum (Grades 1–6) Catalog.
+ * Strictly scopes MVP to Japanese Elementary School (Kyōiku Kanji, 1,026 characters).
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { CURRICULUM_ITEMS, GRADE_METADATA } from '../data/curriculumItems.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = path.resolve(__dirname, '../data');
+
+const mextData = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'mextGrades.json'), 'utf8'));
+const strokeData = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'kanjiStrokes.json'), 'utf8'));
+
+export const MIN_GRADE = 1;
+export const MAX_GRADE = 6;
+export const VALID_GRADES = Object.freeze([1, 2, 3, 4, 5, 6]);
+
+export function clampElementaryGrade(grade) {
+  const n = Number(grade);
+  if (!Number.isInteger(n) || n < MIN_GRADE || n > MAX_GRADE) {
+    return MIN_GRADE;
+  }
+  return n;
+}
+
+export function isValidElementaryGrade(grade) {
+  const n = Number(grade);
+  return Number.isInteger(n) && n >= MIN_GRADE && n <= MAX_GRADE;
+}
+
+/**
+ * Returns the official MEXT 2020 elementary grade (1–6) for a kanji character,
+ * or null if the character is middle school (Grade 7+) / non-elementary / non-kanji.
+ */
+export function getKanjiMextGrade(char) {
+  if (!char || typeof char !== 'string') return null;
+  const g = mextData.kanjiToGrade[char];
+  return Number.isInteger(g) ? g : null;
+}
+
+export function isKanjiCharacter(char) {
+  return typeof char === 'string' && /[\u4e00-\u9faf\u3400-\u4dbf]/.test(char);
+}
+
+/**
+ * Computes the highest MEXT grade required to read a Japanese string without furigana.
+ * Any kanji outside elementary Grades 1–6 is treated as grade 7 (middle school+).
+ */
+export function getMaxKanjiGradeInSpan(text) {
+  let maxGrade = 0;
+  for (const ch of text) {
+    if (!isKanjiCharacter(ch)) continue;
+    const g = getKanjiMextGrade(ch);
+    const effective = g === null ? 7 : g;
+    if (effective > maxGrade) maxGrade = effective;
+  }
+  return maxGrade;
+}
+
+export function getGradeSummary(grade) {
+  const g = clampElementaryGrade(grade);
+  const meta = GRADE_METADATA[g];
+  const items = getItemsForGrade(g);
+  return {
+    ...meta,
+    practiceItemCount: items.length,
+    mextKanjiCount: mextData.counts[String(g)],
+    sampleKanji: mextData.byGrade[String(g)].slice(0, 12),
+  };
+}
+
+export function getAllGradeSummaries() {
+  return VALID_GRADES.map((g) => getGradeSummary(g));
+}
+
+export function getItemsForGrade(grade) {
+  const g = clampElementaryGrade(grade);
+  return CURRICULUM_ITEMS.filter((item) => item.grade === g);
+}
+
+export function getAllCurriculumItems() {
+  return CURRICULUM_ITEMS;
+}
+
+export function getItemById(itemId) {
+  return CURRICULUM_ITEMS.find((item) => item.id === itemId) || null;
+}
+
+/**
+ * Returns the exact list of kanji characters the learner should write for a given item.
+ */
+export function getWritingTargetsForItem(item) {
+  if (!item) return [];
+  const chars = item.writingTargetOverride || item.targetKanji;
+  return chars.map((ch) => ({
+    char: ch,
+    grade: getKanjiMextGrade(ch),
+    strokes: getStrokeDataForChar(ch),
+  }));
+}
+
+export function getReadingPromptForItem(item) {
+  if (!item) return null;
+  const expectedReading = item.readingOverride || item.reading;
+  const distractors = item.distractorOverride || item.distractorReadings;
+  const targetSurface = item.readingTargetOverride || item.vocab;
+  return {
+    targetSurface,
+    expectedReading,
+    distractors,
+  };
+}
+
+export function getStrokeDataForChar(char) {
+  return strokeData.characters[char] || null;
+}
+
+export function getMextDatasetMeta() {
+  return {
+    schema: mextData.schema,
+    source: mextData.source,
+    totalElementaryKanji: mextData.total,
+    countsByGrade: mextData.counts,
+    strokeAttribution: strokeData.attribution,
+    strokeCharacterCount: strokeData.count,
+  };
+}

@@ -1,0 +1,297 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createAppServer } from '../../src/server/createAppServer.js';
+
+const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const SCREENSHOT_DIR = process.env.CAPTURE_SCREENSHOTS_DIR || null;
+
+async function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function launchChromeCdp() {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-chrome-'));
+  const chrome = spawn(
+    CHROME_PATH,
+    [
+      '--headless=new',
+      '--no-sandbox',
+      '--disable-gpu',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${userDataDir}`,
+      '--window-size=1280,920',
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  let wsUrl = null;
+  let stderrBuf = '';
+  chrome.stderr.on('data', (chunk) => {
+    stderrBuf += chunk.toString();
+    const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+    if (m) wsUrl = m[1];
+  });
+
+  for (let i = 0; i < 80 && !wsUrl; i += 1) {
+    await sleep(100);
+  }
+  if (!wsUrl) {
+    chrome.kill('SIGKILL');
+    throw new Error(`Chrome CDP failed to start:\n${stderrBuf}`);
+  }
+
+  const portMatch = wsUrl.match(/:(\d+)\//);
+  const debugPort = portMatch[1];
+  const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+  const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+
+  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let nextId = 1;
+  const pending = new Map();
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(ev.data.toString());
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message));
+      else resolve(msg.result);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      pageErrors.push(msg.params?.exceptionDetails?.text || 'Uncaught exception');
+    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+      consoleErrors.push(msg.params.args?.map((a) => a.value || a.description).join(' ') || 'console.error');
+    }
+  });
+
+  function send(method, params = {}) {
+    const id = nextId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async function evaluate(expression) {
+    const res = await send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      throw new Error(`Eval error: ${res.exceptionDetails.text}`);
+    }
+    return res.result?.value;
+  }
+
+  async function waitForSelector(selector, timeoutMs = 8000) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const found = await evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+      if (found) return;
+      await sleep(80);
+    }
+    throw new Error(`Timed out waiting for selector: ${selector}`);
+  }
+
+  async function saveShot(filename) {
+    if (!SCREENSHOT_DIR) return;
+    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+    const { data } = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    fs.writeFileSync(path.join(SCREENSHOT_DIR, filename), Buffer.from(data, 'base64'));
+  }
+
+  await send('Page.enable');
+  await send('Runtime.enable');
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 920,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+
+  return {
+    send,
+    evaluate,
+    waitForSelector,
+    saveShot,
+    consoleErrors,
+    pageErrors,
+    close: async () => {
+      try { ws.close(); } catch {}
+      chrome.kill('SIGTERM');
+      await new Promise((r) => chrome.once('exit', r));
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writing, Stroke Order Give-Up, Learning Bank & 10->3 Studio', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  try {
+    // 1. Open Main App (Design A — Kokugo Notebook, Grade 1 Reading)
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // Verify out-of-grade kanji have <ruby><rt> furigana (毎日, 元気, 行 are G2 in G1!) while target 学校 has NO furigana
+    const readingAudit = await browser.evaluate(`(() => {
+      const rubies = [...document.querySelectorAll('[data-testid="sentence-display"] ruby[data-out-of-grade="true"]')];
+      const target = document.querySelector('[data-testid="reading-target"]');
+      return {
+        design: document.body.dataset.design,
+        rubyCount: rubies.length,
+        rubyTexts: rubies.map(r => r.textContent),
+        targetText: target?.textContent?.trim(),
+        targetHasRuby: Boolean(target?.querySelector('rt')),
+      };
+    })()`);
+    assert.equal(readingAudit.design, 'kokugo-notebook');
+    assert.ok(readingAudit.rubyCount >= 3, `Expected >= 3 out-of-grade rubies in G1 sentence, got ${readingAudit.rubyCount}`);
+    assert.equal(readingAudit.targetText, '学校');
+    assert.equal(readingAudit.targetHasRuby, false);
+
+    // 2. Activate English Hint Mode in Reading -> check translation appears & Learning Bank increments to 1
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    const hintText = await browser.evaluate(`document.querySelector('[data-testid="english-hint-sentence"]').textContent`);
+    assert.match(hintText, /go to school/i);
+    const bankCount1 = await browser.evaluate(`document.querySelector('[data-testid="learning-bank-count"]').textContent.trim()`);
+    assert.equal(bankCount1, '1');
+    await browser.saveShot('01-reading-notebook-hint.png');
+
+    // 3. Switch to Design B (Pencil Workbench) & Writing Mode -> test 4x4 dotted canvases + synthetic Apple Pencil stroke drawing
+    await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
+    await sleep(200);
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    await sleep(200);
+
+    // Draw free-form Apple Pencil strokes directly on Canvas 0 and Canvas 1
+    const drawRes = await browser.evaluate(`(() => {
+      const drawStroke = (canvas, pts) => {
+        const rect = canvas.getBoundingClientRect();
+        const mk = (type, pt) => new PointerEvent(type, {
+          bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.65, button: 0,
+          clientX: rect.left + (pt.x / 100) * rect.width,
+          clientY: rect.top + (pt.y / 100) * rect.height,
+        });
+        canvas.dispatchEvent(mk('pointerdown', pts[0]));
+        for (let i = 1; i < pts.length; i++) canvas.dispatchEvent(mk('pointermove', pts[i]));
+        canvas.dispatchEvent(mk('pointerup', pts[pts.length - 1]));
+      };
+      const c0 = document.querySelector('[data-testid="kanji-canvas-0"]');
+      const c1 = document.querySelector('[data-testid="kanji-canvas-1"]');
+      drawStroke(c0, [{x:25,y:20},{x:32,y:34}]);
+      drawStroke(c0, [{x:50,y:16},{x:52,y:32}]);
+      drawStroke(c0, [{x:20,y:44},{x:82,y:44},{x:78,y:54}]);
+      drawStroke(c1, [{x:18,y:40},{x:42,y:40}]);
+      drawStroke(c1, [{x:30,y:18},{x:30,y:86}]);
+      const pads = window.__KANJI_APP__.getPads();
+      return {
+        design: document.body.dataset.design,
+        canvas0Size: [c0.width, c0.height],
+        pad0Strokes: pads[0].getStrokeCount(),
+        pad1Strokes: pads[1].getStrokeCount(),
+      };
+    })()`);
+    assert.equal(drawRes.design, 'pencil-workbench');
+    assert.equal(drawRes.canvas0Size[0], drawRes.canvas0Size[1], '4x4 kanji canvas must be strictly square');
+    assert.equal(drawRes.pad0Strokes, 3);
+    assert.equal(drawRes.pad1Strokes, 2);
+    await browser.saveShot('02-writing-pencil-workbench.png');
+
+    // 4. Click Give Up in Writing Mode -> verify Stroke-by-Stroke KanjiVG animator renders + English Hint shown + Bank = 2
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="stroke-order-demo"]');
+    await sleep(700); // allow first stroke animation step to draw visibly
+    const strokeDemoAudit = await browser.evaluate(`(() => {
+      const svgs = [...document.querySelectorAll('[data-testid="stroke-order-demo"] svg.stroke-demo-svg')];
+      const paths = document.querySelectorAll('[data-testid="stroke-order-demo"] path.stroke-demo-path');
+      return {
+        svgCount: svgs.length,
+        animatedStrokePaths: paths.length,
+        hintVisible: Boolean(document.querySelector('[data-testid="english-hint-panel"]')),
+        bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
+      };
+    })()`);
+    assert.equal(strokeDemoAudit.svgCount, 2); // 学校 = 2 animated kanji boxes
+    assert.equal(strokeDemoAudit.animatedStrokePaths, 18); // 学(8) + 校(10) = 18 real KanjiVG strokes!
+    assert.equal(strokeDemoAudit.hintVisible, true);
+    assert.equal(strokeDemoAudit.bankCount, '2');
+    await browser.saveShot('03-writing-giveup-stroke-order.png');
+
+    // 5. Switch to Design C (Bento Garden) + Grade 6 + Open Learning Bank drawer + Start Reinforcement Session
+    await browser.evaluate(`document.querySelector('[data-testid="design-switch-C"]').click()`);
+    await sleep(180);
+    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-6"]').click()`);
+    await sleep(200);
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    await sleep(150);
+    await browser.saveShot('04-bento-garden-learning-bank.png');
+
+    // Launch Reinforcement Bank Writing Review
+    await browser.evaluate(`document.querySelector('[data-testid="practice-writing-bank-btn"]').click()`);
+    await sleep(250);
+    const reinfBadge = await browser.evaluate(`document.querySelector('[data-testid="session-source-badge"]').textContent`);
+    assert.match(reinfBadge, /Reinforcement Bank/i);
+
+    // 6. Open /prototypes (10->3 Product Design Studio) -> verify 10 rows, 3 finalists, live iframe, inline select & submit!
+    await browser.send('Page.navigate', { url: `${baseUrl}/prototypes` });
+    await browser.waitForSelector('[data-testid="ten-candidate-matrix"]');
+    await sleep(500);
+
+    const studioAudit = await browser.evaluate(`(() => ({
+      matrixRows: document.querySelectorAll('[data-testid="ten-candidate-matrix"] tbody tr').length,
+      finalistCards: document.querySelectorAll('[data-testid^="finalist-card-"]').length,
+      hasLiveIframe: Boolean(document.querySelector('[data-testid="prototype-live-iframe"]')),
+    }))()`);
+    assert.equal(studioAudit.matrixRows, 10);
+    assert.equal(studioAudit.finalistCards, 3);
+    assert.equal(studioAudit.hasLiveIframe, true);
+
+    // Inline select Candidate A + add notes + Submit directly on webpage
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="radio-input-A"]').click();
+      const ta = document.querySelector('[data-testid="design-notes-input"]');
+      ta.value = 'Love the Kokugo Notebook 4x4 grid clarity!';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="submit-design-selection-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="selection-confirmation"]');
+    await sleep(300);
+    const confirmText = await browser.evaluate(`document.querySelector('[data-testid="selection-confirmation"]').textContent`);
+    assert.match(confirmText, /Kokugo Notebook Studio/);
+    await browser.saveShot('05-prototypes-10-to-3-studio.png');
+
+    // Assert zero runtime console/page errors across the entire E2E journey
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

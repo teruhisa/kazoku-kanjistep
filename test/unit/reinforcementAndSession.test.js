@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getStrokeDataForChar } from '../../src/domain/curriculum.js';
+import {
+  createEmptyLearningBank,
+  getActiveBankEntries,
+  GRADUATION_CLEAN_STREAK,
+  recordLearningEvent,
+} from '../../src/domain/reinforcementEngine.js';
+import {
+  activateHint,
+  advanceToNextItem,
+  createInitialAppState,
+  getCurrentSessionItem,
+  giveUpCurrentItem,
+  normalizeJapaneseReading,
+  skipCurrentItem,
+  startSession,
+  submitReadingAnswer,
+  submitWritingAttempt,
+} from '../../src/domain/sessionEngine.js';
+import { evaluateKanjiHandwriting, parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
+
+test('reinforcementEngine tracks Hint/GiveUp/Skip independently per mode and graduates after 2 clean recalls', () => {
+  let bank = createEmptyLearningBank();
+
+  // Clean correct on unseen item does not clutter bank
+  bank = recordLearningEvent(bank, { itemId: 'g1-01', mode: 'reading', grade: 1, outcome: 'clean_correct' });
+  assert.equal(getActiveBankEntries(bank).length, 0);
+
+  // Hint in Reading and Give Up in Writing create separate entries
+  bank = recordLearningEvent(bank, { itemId: 'g1-01', mode: 'reading', grade: 1, outcome: 'hint_used' });
+  bank = recordLearningEvent(bank, { itemId: 'g1-01', mode: 'writing', grade: 1, outcome: 'gave_up' });
+  bank = recordLearningEvent(bank, { itemId: 'g1-02', mode: 'reading', grade: 1, outcome: 'skipped' });
+
+  const active = getActiveBankEntries(bank);
+  assert.equal(active.length, 3);
+  // Give-up has highest priority (40+20=60) > skipped (30+20=50) > hint (15+20=35)
+  assert.equal(active[0].key, 'writing:g1-01');
+  assert.equal(active[1].key, 'reading:g1-02');
+  assert.equal(active[2].key, 'reading:g1-01');
+
+  // 1 clean recall promotes box 1 -> 2, still active
+  bank = recordLearningEvent(bank, { itemId: 'g1-01', mode: 'reading', grade: 1, outcome: 'clean_correct' });
+  assert.equal(bank['reading:g1-01'].status, 'active');
+  assert.equal(bank['reading:g1-01'].box, 2);
+  assert.equal(bank['reading:g1-01'].cleanStreak, 1);
+
+  // 2nd consecutive clean recall graduates it out of active queue
+  assert.equal(GRADUATION_CLEAN_STREAK, 2);
+  bank = recordLearningEvent(bank, { itemId: 'g1-01', mode: 'reading', grade: 1, outcome: 'clean_correct' });
+  assert.equal(bank['reading:g1-01'].status, 'graduated');
+  assert.equal(getActiveBankEntries(bank, { mode: 'reading' }).length, 1);
+  // Writing entry for same item remains active!
+  assert.equal(bank['writing:g1-01'].status, 'active');
+});
+
+test('strokeMatcher passes accurate KanjiVG-aligned handwriting and rejects empty or wrong strokes', () => {
+  const gaku = getStrokeDataForChar('学');
+  assert.ok(gaku && gaku.strokeCount === 8);
+
+  // Simulate accurate learner drawing with slight natural jitter
+  const goodStrokes = gaku.strokes.map((s) =>
+    parseSvgPathToPoints(s.d).map((pt) => ({ x: pt.x + 1.2, y: pt.y - 0.8 }))
+  );
+  const passRes = evaluateKanjiHandwriting(goodStrokes, gaku);
+  assert.equal(passRes.passed, true);
+  assert.ok(passRes.score >= 80, `Expected high score >= 80, got ${passRes.score}`);
+  assert.equal(passRes.strokeCountMatch, true);
+
+  // Empty canvas fails
+  const emptyRes = evaluateKanjiHandwriting([], gaku);
+  assert.equal(emptyRes.passed, false);
+  assert.equal(emptyRes.score, 0);
+
+  // Single random diagonal line fails for 8-stroke kanji
+  const singleLine = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
+  const wrongRes = evaluateKanjiHandwriting(singleLine, gaku);
+  assert.equal(wrongRes.passed, false);
+  assert.equal(wrongRes.userStrokeCount, 1);
+  assert.equal(wrongRes.expectedStrokeCount, 8);
+});
+
+test('sessionEngine runs full Reading & Writing flows with Hint, Give Up stroke demo, Skip & Reinforcement Bank', () => {
+  assert.equal(normalizeJapaneseReading(' ガッコウ '), 'がっこう');
+
+  // Reading flow: Hint + Correct queues into Learning Bank
+  let state = createInitialAppState({ grade: 1, mode: 'reading' });
+  const first = getCurrentSessionItem(state);
+  assert.equal(first.id, 'g1-01');
+
+  state = activateHint(state);
+  assert.equal(state.session.attempt.hintVisible, true);
+  assert.equal(state.learningBank['reading:g1-01'].hintCount, 1);
+
+  state = submitReadingAnswer(state, 'ガッコウ');
+  assert.equal(state.session.attempt.status, 'correct');
+  // Because Hint was used, item stays active in Learning Bank!
+  assert.equal(state.learningBank['reading:g1-01'].status, 'active');
+
+  // Advance, then Give Up on g1-02
+  state = advanceToNextItem(state);
+  assert.equal(getCurrentSessionItem(state).id, 'g1-02');
+  state = giveUpCurrentItem(state);
+  assert.equal(state.session.attempt.status, 'gave_up');
+  assert.equal(state.learningBank['reading:g1-02'].giveUpCount, 1);
+
+  // Advance, then Skip g1-03
+  state = advanceToNextItem(state);
+  assert.equal(getCurrentSessionItem(state).id, 'g1-03');
+  state = skipCurrentItem(state);
+  assert.equal(state.learningBank['reading:g1-03'].skipCount, 1);
+  assert.equal(getCurrentSessionItem(state).id, 'g1-04');
+
+  // Start Reinforcement Reading session — priority order puts giveUp (g1-02) first!
+  state = startSession(state, { source: 'reinforcement', mode: 'reading' });
+  assert.equal(state.session.source, 'reinforcement');
+  assert.deepEqual(state.session.queueItemIds, ['g1-02', 'g1-03', 'g1-01']);
+
+  // Writing flow: Give Up reveals Stroke-by-Stroke Order Demo & queues into Writing Bank
+  state = startSession(state, { source: 'curriculum', grade: 1, mode: 'writing' });
+  const wItem = getCurrentSessionItem(state);
+  assert.equal(wItem.id, 'g1-01');
+
+  state = giveUpCurrentItem(state);
+  assert.equal(state.session.attempt.showStrokeOrderDemo, true);
+  assert.equal(state.session.attempt.hintVisible, true);
+  assert.equal(state.learningBank['writing:g1-01'].giveUpCount, 1);
+
+  // Writing submission with accurate KanjiVG strokes passes cleanly on next item
+  state = advanceToNextItem(state);
+  const w2 = getCurrentSessionItem(state); // g1-02: 先生
+  const strokesBox0 = getStrokeDataForChar('先').strokes.map((s) => parseSvgPathToPoints(s.d));
+  const strokesBox1 = getStrokeDataForChar('生').strokes.map((s) => parseSvgPathToPoints(s.d));
+  state = submitWritingAttempt(state, { boxStrokes: [strokesBox0, strokesBox1] });
+  assert.equal(state.session.attempt.status, 'correct');
+  assert.equal(state.masteredIds[`writing:${w2.id}`], true);
+});
