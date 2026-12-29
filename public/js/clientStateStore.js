@@ -25,16 +25,27 @@ function resolveDefaultStorage() {
   }
 }
 
+function isPlainObject(val) {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val));
+}
+
 function safeReadJson(storage, key) {
   if (!storage || typeof storage.getItem !== 'function') {
-    return { readable: false, found: false, value: null };
+    return { readable: false, found: false, parseError: false, raw: null, value: null };
+  }
+  let raw;
+  try {
+    raw = storage.getItem(key);
+  } catch {
+    return { readable: false, found: false, parseError: false, raw: null, value: null };
+  }
+  if (raw == null || raw === '') {
+    return { readable: true, found: false, parseError: false, raw: null, value: null };
   }
   try {
-    const raw = storage.getItem(key);
-    if (raw == null || raw === '') return { readable: true, found: false, value: null };
-    return { readable: true, found: true, value: JSON.parse(raw) };
+    return { readable: true, found: true, parseError: false, raw, value: JSON.parse(raw) };
   } catch {
-    return { readable: false, found: false, value: null };
+    return { readable: true, found: true, parseError: true, raw, value: null };
   }
 }
 
@@ -49,7 +60,7 @@ function safeWriteJson(storage, key, value) {
 }
 
 function sanitizeSelectionRecord(raw) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!isPlainObject(raw)) return null;
   if (!isFinalistSlug(raw.candidateSlug)) {
     return null;
   }
@@ -69,10 +80,12 @@ export function createLocalStateStore({
   let memorySelection = sanitizeSelectionRecord(
     safeReadJson(storage, DESIGN_SELECTION_STORAGE_KEY).value
   );
+  let selectionWriteFailed = false;
+  let failedWriteBaseRaw = null;
 
   const effectiveDefaultDesign = memorySelection?.candidateSlug || baseDefaultDesign;
   const initialStateRead = safeReadJson(storage, STATE_STORAGE_KEY);
-  let hasPersisted = initialStateRead.found && Boolean(initialStateRead.value) && typeof initialStateRead.value === 'object';
+  let hasPersisted = initialStateRead.found && isPlainObject(initialStateRead.value);
   let memoryState = hydrateLearnerState(initialStateRead.value, {
     defaultDesignCandidate: effectiveDefaultDesign,
   });
@@ -96,32 +109,51 @@ export function createLocalStateStore({
 
   function getDesignSelection() {
     const read = safeReadJson(storage, DESIGN_SELECTION_STORAGE_KEY);
-    if (read.readable) {
-      if (!read.found) {
-        memorySelection = null;
-        return null;
-      }
-      const parsed = sanitizeSelectionRecord(read.value);
-      memorySelection = parsed;
-      return parsed;
+    if (!read.readable) {
+      return memorySelection;
     }
-    return memorySelection;
+    if (selectionWriteFailed) {
+      if (read.raw === failedWriteBaseRaw) {
+        return memorySelection;
+      }
+      selectionWriteFailed = false;
+      failedWriteBaseRaw = null;
+    }
+    if (read.parseError) {
+      memorySelection = null;
+      return null;
+    }
+    if (!read.found) {
+      memorySelection = null;
+      return null;
+    }
+    const parsed = sanitizeSelectionRecord(read.value);
+    memorySelection = parsed;
+    return parsed;
   }
 
   function saveDesignSelection({ candidateSlug, notes = '', selectedAt = new Date().toISOString() }) {
     const validSlug = getCandidateBySlug(candidateSlug).slug;
     const record = {
       candidateSlug: validSlug,
-      notes: String(notes || '').slice(0, 1000),
+      notes: typeof notes === 'string' ? notes.slice(0, 1000) : '',
       selectedAt: typeof selectedAt === 'string' ? selectedAt : new Date().toISOString(),
     };
 
     memorySelection = record;
-    safeWriteJson(storage, DESIGN_SELECTION_STORAGE_KEY, record);
+    const wroteSelection = safeWriteJson(storage, DESIGN_SELECTION_STORAGE_KEY, record);
+    if (wroteSelection) {
+      selectionWriteFailed = false;
+      failedWriteBaseRaw = null;
+    } else {
+      selectionWriteFailed = true;
+      const afterFailRead = safeReadJson(storage, DESIGN_SELECTION_STORAGE_KEY);
+      failedWriteBaseRaw = afterFailRead.readable ? afterFailRead.raw : null;
+    }
 
     // Patch ONLY designCandidate on any existing saved learner state so learner progress is never wiped
     const latestRead = safeReadJson(storage, STATE_STORAGE_KEY);
-    if (latestRead.found && latestRead.value && typeof latestRead.value === 'object') {
+    if (latestRead.found && isPlainObject(latestRead.value)) {
       const latestHydrated = hydrateLearnerState(latestRead.value, {
         defaultDesignCandidate: validSlug,
       });
@@ -155,6 +187,8 @@ export function createLocalStateStore({
       // Handle localStorage.clear()
       if (event.key === null) {
         memorySelection = null;
+        selectionWriteFailed = false;
+        failedWriteBaseRaw = null;
         hasPersisted = false;
         memoryState = hydrateLearnerState(null, {
           defaultDesignCandidate: baseDefaultDesign,
@@ -172,10 +206,14 @@ export function createLocalStateStore({
       if (event.key === DESIGN_SELECTION_STORAGE_KEY) {
         if (event.newValue === null || event.newValue === '') {
           memorySelection = null;
+          selectionWriteFailed = false;
+          failedWriteBaseRaw = null;
           return;
         }
         let parsedSel = null;
         if (typeof event.newValue === 'string') {
+          selectionWriteFailed = false;
+          failedWriteBaseRaw = null;
           try {
             parsedSel = sanitizeSelectionRecord(JSON.parse(event.newValue));
           } catch {
@@ -190,6 +228,8 @@ export function createLocalStateStore({
             memoryState = { ...memoryState, designCandidate: parsedSel.candidateSlug };
             onExternalStateChange(memoryState);
           }
+        } else {
+          memorySelection = null;
         }
         return;
       }
@@ -201,14 +241,16 @@ export function createLocalStateStore({
       } else if (typeof event.newValue === 'string') {
         try {
           rawNext = JSON.parse(event.newValue);
-          hasPersisted = Boolean(rawNext && typeof rawNext === 'object');
+          hasPersisted = isPlainObject(rawNext);
         } catch {
           rawNext = null;
+          hasPersisted = false;
         }
       } else {
         const read = safeReadJson(storage, STATE_STORAGE_KEY);
+        if (!read.readable) return;
         rawNext = read.value;
-        hasPersisted = read.found && Boolean(rawNext && typeof rawNext === 'object');
+        hasPersisted = read.found && isPlainObject(rawNext);
       }
 
       const nextState = hydrateLearnerState(rawNext, {
@@ -263,7 +305,7 @@ export function createMemoryStateStore(initialState) {
       memoryState = { ...memoryState, designCandidate: validSlug };
       return {
         candidateSlug: validSlug,
-        notes: String(notes || '').slice(0, 1000),
+        notes: typeof notes === 'string' ? notes.slice(0, 1000) : '',
         selectedAt: typeof selectedAt === 'string' ? selectedAt : new Date().toISOString(),
       };
     },
