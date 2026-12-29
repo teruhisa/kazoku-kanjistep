@@ -230,6 +230,61 @@ function isTeacherOverlayCurrentlyVisible(writingExercise) {
   return writingExercise.boxes.some((box) => shouldShowTeacherOverlayForBox(box));
 }
 
+const EMPTY_BOXES_CHECK_HINT = 'Write in every character box to check';
+
+function getWritingBoxStrokeProgress() {
+  const totalBoxes = currentPayload?.card?.writingExercise?.boxes?.length || 0;
+  if (totalBoxes === 0 || activePads.length !== totalBoxes) {
+    return { drawnCount: 0, totalBoxes, allDrawn: false };
+  }
+  let drawnCount = 0;
+  for (const pad of activePads) {
+    if (pad && pad.getStrokeCount() > 0) drawnCount += 1;
+  }
+  return { drawnCount, totalBoxes, allDrawn: drawnCount === totalBoxes };
+}
+
+function allWritingBoxesHaveStrokes() {
+  return getWritingBoxStrokeProgress().allDrawn;
+}
+
+function syncCheckWritingButtonState() {
+  const checkBtn = rootEl.querySelector('[data-testid="check-writing-btn"]');
+  if (!checkBtn) return;
+
+  const locked = Boolean(currentPayload?.card?.attempt?.canAdvance);
+  const { drawnCount, totalBoxes, allDrawn } = getWritingBoxStrokeProgress();
+  const disabled = locked || !allDrawn;
+  checkBtn.disabled = disabled;
+  checkBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+  if (!locked && !allDrawn) {
+    checkBtn.title = EMPTY_BOXES_CHECK_HINT;
+  } else {
+    checkBtn.removeAttribute('title');
+  }
+
+  const hintEl = rootEl.querySelector('[data-testid="check-boxes-hint"]');
+  if (hintEl) {
+    const showHint = !locked && !allDrawn && totalBoxes > 0;
+    hintEl.hidden = !showHint;
+    if (showHint) {
+      hintEl.textContent = `${drawnCount}/${totalBoxes} boxes · Write in every box`;
+    }
+  }
+
+  const selfApproveBtn = rootEl.querySelector('[data-testid="self-approve-btn"]');
+  if (selfApproveBtn) {
+    const selfDisabled = locked || !allDrawn;
+    selfApproveBtn.disabled = selfDisabled;
+    selfApproveBtn.setAttribute('aria-disabled', selfDisabled ? 'true' : 'false');
+    if (!locked && !allDrawn) {
+      selfApproveBtn.title = EMPTY_BOXES_CHECK_HINT;
+    } else {
+      selfApproveBtn.removeAttribute('title');
+    }
+  }
+}
+
 function syncTeacherOverlayInPlace(writingExercise) {
   if (!writingExercise?.boxes) return;
   const teacherOverlayVisible = isTeacherOverlayCurrentlyVisible(writingExercise);
@@ -413,7 +468,7 @@ function renderHintPanel(card) {
 }
 
 function renderFeedbackBanner(attempt) {
-  if (attempt.status === 'pending' || !attempt.feedbackJa) return '';
+  if (!attempt.feedbackJa) return '';
   const isCorrect = attempt.status === 'correct';
   return `
     <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback">
@@ -683,12 +738,25 @@ function renderWritingStage(payload, designSlug) {
 
         <div class="action-bar">
           <div class="action-group">
-            <button type="button" class="btn btn-primary" data-action="check-writing" data-testid="check-writing-btn" ${locked ? 'disabled' : ''}>
+            <button type="button"
+              class="btn btn-primary"
+              data-action="check-writing"
+              data-testid="check-writing-btn"
+              disabled
+              aria-disabled="true"${locked ? '' : ` title="${EMPTY_BOXES_CHECK_HINT}"`}>
               ✓ Check My Kanji
             </button>
+            <span class="check-boxes-hint" data-testid="check-boxes-hint" aria-live="polite"${locked ? ' hidden' : ''}>
+              0/${ex.boxes.length} boxes · Write in every box
+            </span>
             ${
               attempt.status === 'incorrect'
-                ? `<button type="button" class="btn" data-action="self-approve-writing" data-testid="self-approve-btn">
+                ? `<button type="button"
+                     class="btn"
+                     data-action="self-approve-writing"
+                     data-testid="self-approve-btn"
+                     disabled
+                     aria-disabled="true"${locked ? '' : ` title="${EMPTY_BOXES_CHECK_HINT}"`}>
                      👍 Looks Right (Self-Check)
                    </button>`
                 : ''
@@ -858,6 +926,7 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
         if (counterEl) {
           counterEl.textContent = `${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
         }
+        syncCheckWritingButtonState();
       },
     });
 
@@ -876,6 +945,8 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
 
     activePads[idx] = pad;
   });
+
+  syncCheckWritingButtonState();
 
   // Mount Stroke-by-Stroke Order Animators when learner Gave Up!
   if (card.writingExercise.showStrokeOrderDemo) {
@@ -1048,6 +1119,10 @@ function wireEvents(payload) {
   const checkWritingBtn = rootEl.querySelector('[data-action="check-writing"]');
   if (checkWritingBtn) {
     checkWritingBtn.addEventListener('click', () => {
+      if (!allWritingBoxesHaveStrokes()) {
+        syncCheckWritingButtonState();
+        return;
+      }
       teacherOverlayHidden = false;
       snapshotCurrentPadStrokes();
       const boxStrokes = activePads.map((pad) => pad.getNormalizedStrokes());
@@ -1058,6 +1133,10 @@ function wireEvents(payload) {
   const selfApproveBtn = rootEl.querySelector('[data-action="self-approve-writing"]');
   if (selfApproveBtn) {
     selfApproveBtn.addEventListener('click', () => {
+      if (!allWritingBoxesHaveStrokes()) {
+        syncCheckWritingButtonState();
+        return;
+      }
       snapshotCurrentPadStrokes();
       const boxStrokes = activePads.map((pad) => pad.getNormalizedStrokes());
       dispatchCommand('submit_writing', { boxStrokes, selfApproved: true });

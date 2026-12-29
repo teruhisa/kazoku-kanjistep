@@ -23,6 +23,7 @@ import {
 } from '../../src/domain/sessionEngine.js';
 import { evaluateKanjiHandwriting, parseSvgPathToPoints } from '../../src/domain/strokeMatcher.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
+import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
 
 test('reinforcementEngine tracks Hint/GiveUp/Skip independently per mode and graduates after 2 clean recalls', () => {
   let bank = createEmptyLearningBank();
@@ -494,7 +495,7 @@ test('QA-012: cross-grade reinforcement queues all grades (active grade first), 
 
 test('QA-014: submitWritingAttempt never throws or produces null/NaN scores for malformed boxStrokes or null options', () => {
   const writingState = createInitialAppState({ grade: 1, mode: 'writing' });
-  const cases = [
+  const incompleteCases = [
     null,
     { boxStrokes: null },
     { boxStrokes: 'bad' },
@@ -503,22 +504,34 @@ test('QA-014: submitWritingAttempt never throws or produces null/NaN scores for 
     { boxStrokes: [[[{ x: Number.NaN, y: Number.POSITIVE_INFINITY }, { x: '1', y: 2 }]]] },
   ];
 
-  for (const input of cases) {
+  // Purely malformed/empty payloads sanitize to 0 strokes -> safely guarded without leaking writingResult or penalizing bank
+  for (const input of incompleteCases) {
     const next = submitWritingAttempt(writingState, input);
-    const result = next.session.attempt.writingResult;
-    assert.ok(result);
-    assert.equal(result.passed, false);
-    assert.equal(Number.isInteger(result.averageScore), true);
-    assert.equal(result.averageScore, 0);
-    assert.ok(result.boxes.length >= 1);
-    for (const box of result.boxes) {
-      assert.equal(Number.isInteger(box.score), true);
-      assert.equal(box.score, 0);
-    }
-    const serialized = JSON.stringify(result);
-    assert.equal(serialized.includes('null'), false);
-    assert.equal(serialized.includes('NaN'), false);
+    assert.equal(next.session.attempt.status, 'pending');
+    assert.equal(next.session.attempt.writingResult, null);
+    assert.equal(Object.keys(next.learningBank).length, 0);
+    assert.equal(JSON.stringify(next).includes('NaN'), false);
   }
+
+  // Malformed strokes mixed with valid strokes across every box still grade cleanly with finite integer scores
+  const validLine = [{ x: 20, y: 20 }, { x: 80, y: 80 }];
+  const gradedNext = submitWritingAttempt(writingState, {
+    boxStrokes: [
+      [[null, null], [{ x: Number.NaN, y: Number.POSITIVE_INFINITY }, { x: '1', y: 2 }], validLine],
+      [[{}, {}], validLine],
+    ],
+  });
+  const result = gradedNext.session.attempt.writingResult;
+  assert.ok(result);
+  assert.equal(result.passed, false);
+  assert.equal(Number.isInteger(result.averageScore), true);
+  assert.ok(result.boxes.length >= 1);
+  for (const box of result.boxes) {
+    assert.equal(Number.isInteger(box.score), true);
+  }
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes('null'), false);
+  assert.equal(serialized.includes('NaN'), false);
 });
 
 test('QA-015: Feedback banners and Learning Bank entries use active mode targetSurface/targetReading/targetMeaningEn', () => {
@@ -539,14 +552,18 @@ test('QA-015: Feedback banners and Learning Bank entries use active mode targetS
   assert.equal(g204BankEntry.reading, 'はる・なつ');
   assert.equal(g204BankEntry.vocabMeaningEn, 'spring · summer');
 
-  // 2. g2-04 Writing self-approved correct uses "春・夏"
-  const g204Correct = submitWritingAttempt(state, {
-    boxStrokes: [
-      [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
-      [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
-    ],
+  // 2. g2-04 Writing self-approved correct (after prior failed check) uses "春・夏"
+  const g204JunkStrokes = [
+    [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
+    [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
+  ];
+  const g204Failed = submitWritingAttempt(state, { boxStrokes: g204JunkStrokes });
+  assert.equal(g204Failed.session.attempt.status, 'incorrect');
+  const g204Correct = submitWritingAttempt(g204Failed, {
+    boxStrokes: g204JunkStrokes,
     selfApproved: true,
   });
+  assert.equal(g204Correct.session.attempt.status, 'correct');
   assert.match(g204Correct.session.attempt.feedbackJa, /「春・夏」/);
   assert.equal(g204Correct.session.attempt.feedbackJa.includes('春夏'), false);
   assert.match(g204Correct.session.attempt.feedbackEn, /"春・夏" \(spring · summer\)/);
@@ -629,4 +646,120 @@ test('QA-016: g1-04 (山川) accepts both やまかわ and さんせん while ex
   // Distractor readings are still rejected
   const wrongRes = submitReadingAnswer(baseState, 'かわやま');
   assert.equal(wrongRes.session.attempt.status, 'incorrect');
+});
+
+test('QA-019: blank/partial writing guard avoids Learning Bank penalty, retry-then-correct logs correct_after_retry, and selfApproved cannot bypass pending evaluation', () => {
+  const sampleLine = [[{ x: 20, y: 20 }, { x: 80, y: 80 }]];
+  const gakuStrokes = getStrokeDataForChar('学').strokes.map((s) => parseSvgPathToPoints(s.d));
+  const kouStrokes = getStrokeDataForChar('校').strokes.map((s) => parseSvgPathToPoints(s.d));
+
+  // 1. Blank and partial submitWritingAttempt MUST NOT add to Learning Bank, switch status, or leak writingResult
+  const initWriting = createInitialAppState({ grade: 1, mode: 'writing' });
+  const afterBlank = submitWritingAttempt(initWriting, { boxStrokes: [[], []] });
+  assert.equal(afterBlank.session.attempt.status, 'pending');
+  assert.equal(afterBlank.session.attempt.writingResult, null);
+  assert.equal(afterBlank.session.attempt.recordedInBank, false);
+  assert.equal(Object.keys(afterBlank.learningBank).length, 0);
+  assert.equal(afterBlank.learningBank, initWriting.learningBank);
+  assert.match(afterBlank.session.attempt.feedbackJa, /すべてのマス/);
+  assert.match(afterBlank.session.attempt.feedbackEn, /every character box/i);
+  const blankSdui = buildSduiPayload(afterBlank);
+  assert.equal(blankSdui.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false), true);
+  assert.equal(blankSdui.card.writingExercise.boxes.every((b) => b.evaluation === null), true);
+
+  const afterPartial = submitWritingAttempt(initWriting, { boxStrokes: [sampleLine, []] });
+  assert.equal(afterPartial.session.attempt.status, 'pending');
+  assert.equal(afterPartial.session.attempt.writingResult, null);
+  assert.equal(afterPartial.session.attempt.recordedInBank, false);
+  assert.equal(Object.keys(afterPartial.learningBank).length, 0);
+  assert.equal(afterPartial.learningBank, initWriting.learningBank);
+  assert.match(afterPartial.session.attempt.feedbackJa, /すべてのマス/);
+  assert.match(afterPartial.session.attempt.feedbackEn, /every character box/i);
+  const partialSdui = buildSduiPayload(afterPartial);
+  assert.equal(partialSdui.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false), true);
+  assert.equal(partialSdui.card.writingExercise.boxes.every((b) => b.evaluation === null), true);
+
+  // 2. selfApproved: true on pending item MUST be ignored and graded normally (cannot bypass for clean mastery!)
+  const bypassAttempt = submitWritingAttempt(initWriting, {
+    boxStrokes: [sampleLine, sampleLine],
+    selfApproved: true,
+  });
+  assert.equal(bypassAttempt.session.attempt.status, 'incorrect');
+  assert.equal(bypassAttempt.session.attempt.writingResult.passed, false);
+  assert.equal(bypassAttempt.session.attempt.writingResult.selfApproved, false);
+  assert.equal(bypassAttempt.masteredIds['writing:g1-01'], undefined);
+  assert.equal(bypassAttempt.session.cleanCorrectCount, 0);
+  assert.equal(bypassAttempt.learningBank['writing:g1-01'].wrongCount, 1);
+
+  // Partial submission AFTER status === 'incorrect' preserves 'incorrect', previous writingResult, and does NOT increment wrongCount
+  const partialAfterIncorrect = submitWritingAttempt(bypassAttempt, {
+    boxStrokes: [sampleLine, []],
+    selfApproved: true,
+  });
+  assert.equal(partialAfterIncorrect.session.attempt.status, 'incorrect');
+  assert.equal(partialAfterIncorrect.session.attempt.writingResult, bypassAttempt.session.attempt.writingResult);
+  assert.equal(partialAfterIncorrect.learningBank['writing:g1-01'].wrongCount, 1);
+  assert.match(partialAfterIncorrect.session.attempt.feedbackEn, /every character box/i);
+
+  // 3. Writing retry-then-correct (accurate strokes, NO Hint) logs lastReason='correct_after_retry' & honest feedback
+  const writingRetryAccurate = submitWritingAttempt(bypassAttempt, {
+    boxStrokes: [gakuStrokes, kouStrokes],
+    selfApproved: false,
+  });
+  assert.equal(writingRetryAccurate.session.attempt.status, 'correct');
+  assert.equal(writingRetryAccurate.masteredIds['writing:g1-01'], undefined);
+  assert.equal(writingRetryAccurate.session.cleanCorrectCount, 0);
+  assert.equal(writingRetryAccurate.learningBank['writing:g1-01'].status, 'active');
+  assert.equal(writingRetryAccurate.learningBank['writing:g1-01'].box, 1);
+  assert.equal(writingRetryAccurate.learningBank['writing:g1-01'].cleanStreak, 0);
+  assert.equal(writingRetryAccurate.learningBank['writing:g1-01'].correctCount, 1);
+  assert.equal(writingRetryAccurate.learningBank['writing:g1-01'].hintCount, 0);
+  assert.equal(writingRetryAccurate.learningBank['writing:g1-01'].lastReason, 'correct_after_retry');
+  assert.equal(writingRetryAccurate.session.attempt.feedbackJa.includes('はなまる'), false);
+  assert.match(writingRetryAccurate.session.attempt.feedbackJa, /復習バンク/);
+  assert.match(writingRetryAccurate.session.attempt.feedbackEn, /retry/i);
+  assert.match(writingRetryAccurate.session.attempt.feedbackEn, /Learning Bank/i);
+
+  // Writing retry-then-selfApproved (after status === 'incorrect' with all boxes drawn) succeeds & logs correct_after_retry
+  const writingRetrySelfApproved = submitWritingAttempt(bypassAttempt, {
+    boxStrokes: [sampleLine, sampleLine],
+    selfApproved: true,
+  });
+  assert.equal(writingRetrySelfApproved.session.attempt.status, 'correct');
+  assert.equal(writingRetrySelfApproved.session.attempt.writingResult.selfApproved, true);
+  assert.equal(writingRetrySelfApproved.learningBank['writing:g1-01'].lastReason, 'correct_after_retry');
+  assert.equal(writingRetrySelfApproved.learningBank['writing:g1-01'].hintCount, 0);
+  assert.equal(writingRetrySelfApproved.session.attempt.feedbackJa.includes('はなまる'), false);
+  assert.match(writingRetrySelfApproved.session.attempt.feedbackEn, /Learning Bank/i);
+
+  // 4. Reading retry-then-correct without Hint logs lastReason='correct_after_retry' (NOT 'hint_used') & honest feedback
+  let readingState = createInitialAppState({ grade: 1, mode: 'reading' });
+  readingState = submitReadingAnswer(readingState, 'まちがい');
+  assert.equal(readingState.session.attempt.status, 'incorrect');
+  assert.equal(readingState.learningBank['reading:g1-01'].wrongCount, 1);
+  assert.equal(readingState.learningBank['reading:g1-01'].hintCount, 0);
+
+  const readingRetryCorrect = submitReadingAnswer(readingState, 'がっこう');
+  assert.equal(readingRetryCorrect.session.attempt.status, 'correct');
+  assert.equal(readingRetryCorrect.masteredIds['reading:g1-01'], undefined);
+  assert.equal(readingRetryCorrect.session.cleanCorrectCount, 0);
+  assert.equal(readingRetryCorrect.learningBank['reading:g1-01'].status, 'active');
+  assert.equal(readingRetryCorrect.learningBank['reading:g1-01'].box, 1);
+  assert.equal(readingRetryCorrect.learningBank['reading:g1-01'].cleanStreak, 0);
+  assert.equal(readingRetryCorrect.learningBank['reading:g1-01'].correctCount, 1);
+  assert.equal(readingRetryCorrect.learningBank['reading:g1-01'].hintCount, 0);
+  assert.equal(readingRetryCorrect.learningBank['reading:g1-01'].lastReason, 'correct_after_retry');
+  assert.equal(readingRetryCorrect.session.attempt.feedbackJa.includes('はなまる'), false);
+  assert.match(readingRetryCorrect.session.attempt.feedbackJa, /復習バンク/);
+  assert.match(readingRetryCorrect.session.attempt.feedbackEn, /retry/i);
+  assert.match(readingRetryCorrect.session.attempt.feedbackEn, /Learning Bank/i);
+
+  // Reading retry + Hint still logs lastReason='hint_used'
+  const readingRetryWithHint = submitReadingAnswer(activateHint(readingState), 'がっこう');
+  assert.equal(readingRetryWithHint.learningBank['reading:g1-01'].lastReason, 'hint_used');
+  assert.equal(readingRetryWithHint.learningBank['reading:g1-01'].hintCount, 1);
+
+  // 5. Hydrator preserves lastReason === 'correct_after_retry' across JSON round-trip
+  const rehydrated = hydrateLearnerState(JSON.parse(JSON.stringify(readingRetryCorrect)));
+  assert.equal(rehydrated.learningBank['reading:g1-01'].lastReason, 'correct_after_retry');
 });

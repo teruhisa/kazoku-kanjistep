@@ -276,12 +276,25 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
   const isCorrect = Boolean(matchedReading);
 
   const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
+  const isRetry = attempt.status === 'incorrect';
   let nextBank = state.learningBank;
   let nextMastered = state.masteredIds;
   let cleanCorrectCount = state.session.cleanCorrectCount;
 
   if (isCorrect) {
-    if (usedAnyHint || attempt.status === 'incorrect') {
+    const isAlternateReading = matchedReading !== prompt.expectedReading;
+    const displayReadingJa = isAlternateReading
+      ? `${matchedReading}（${prompt.expectedReading}）`
+      : prompt.expectedReading;
+    const displayReadingEn = isAlternateReading
+      ? `"${matchedReading}" (also "${prompt.expectedReading}")`
+      : `"${prompt.expectedReading}"`;
+
+    let feedbackJa;
+    let feedbackEn;
+    let recordedInBank = attempt.recordedInBank;
+
+    if (usedAnyHint) {
       nextBank = recordLearningEvent(nextBank, {
         itemId: item.id,
         mode: 'reading',
@@ -289,6 +302,20 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
         outcome: 'correct_with_hint',
         nowIso,
       });
+      feedbackJa = `せいかい！「${displayReadingJa}」（ヒントを使ったので復習バンクに記録しました）`;
+      feedbackEn = `Correct! ${displayReadingEn} (Saved to Learning Bank because Hint Mode was used.)`;
+      recordedInBank = true;
+    } else if (isRetry) {
+      nextBank = recordLearningEvent(nextBank, {
+        itemId: item.id,
+        mode: 'reading',
+        grade: item.grade,
+        outcome: 'correct_after_retry',
+        nowIso,
+      });
+      feedbackJa = `せいかい！「${displayReadingJa}」まちがえた問題なので、復習バンクに残しました。`;
+      feedbackEn = `Correct! ${displayReadingEn} — ${activeTarget.targetMeaningEn}. Since it took a retry, it stays in your Learning Bank for a clean recall later.`;
+      recordedInBank = true;
     } else {
       nextBank = recordLearningEvent(nextBank, {
         itemId: item.id,
@@ -299,15 +326,9 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
       });
       nextMastered = { ...nextMastered, [`reading:${item.id}`]: true };
       cleanCorrectCount += 1;
+      feedbackJa = `はなまる！せいかい！「${displayReadingJa}」`;
+      feedbackEn = `Great job! ${displayReadingEn} — ${activeTarget.targetMeaningEn}`;
     }
-
-    const isAlternateReading = matchedReading !== prompt.expectedReading;
-    const displayReadingJa = isAlternateReading
-      ? `${matchedReading}（${prompt.expectedReading}）`
-      : prompt.expectedReading;
-    const displayReadingEn = isAlternateReading
-      ? `"${matchedReading}" (also "${prompt.expectedReading}")`
-      : `"${prompt.expectedReading}"`;
 
     return {
       ...state,
@@ -320,13 +341,9 @@ export function submitReadingAnswer(state, rawAnswer, nowIso = new Date().toISOS
           ...attempt,
           status: 'correct',
           submittedReading: rawAnswer,
-          feedbackJa: usedAnyHint
-            ? `せいかい！「${displayReadingJa}」（ヒントを使ったので復習バンクに記録しました）`
-            : `はなまる！せいかい！「${displayReadingJa}」`,
-          feedbackEn: usedAnyHint
-            ? `Correct! ${displayReadingEn} (Saved to Learning Bank because Hint Mode was used.)`
-            : `Great job! ${displayReadingEn} — ${activeTarget.targetMeaningEn}`,
-          recordedInBank: usedAnyHint || attempt.recordedInBank,
+          feedbackJa,
+          feedbackEn,
+          recordedInBank,
         },
       },
     };
@@ -379,7 +396,7 @@ export function submitWritingAttempt(
 
   const safeOptions = options && typeof options === 'object' ? options : {};
   const safeBoxStrokes = Array.isArray(safeOptions.boxStrokes) ? safeOptions.boxStrokes : [];
-  const selfApproved = Boolean(safeOptions.selfApproved);
+  const requestedSelfApprove = Boolean(safeOptions.selfApproved);
 
   const targets = getWritingTargetsForItem(item);
   const activeTarget = getActiveTargetForItem(item, 'writing');
@@ -396,15 +413,37 @@ export function submitWritingAttempt(
     perBoxResults.length > 0
       ? toSafeScoreInt(perBoxResults.reduce((sum, r) => sum + r.score, 0) / perBoxResults.length)
       : 0;
-  const allBoxesDrawn = perBoxResults.every((r) => r.userStrokeCount > 0);
-  const allPassed = selfApproved ? allBoxesDrawn : perBoxResults.every((r) => r.passed);
+  const allBoxesDrawn = perBoxResults.length > 0 && perBoxResults.every((r) => r.userStrokeCount > 0);
+
+  if (!allBoxesDrawn) {
+    return {
+      ...state,
+      session: {
+        ...state.session,
+        attempt: {
+          ...attempt,
+          feedbackJa: 'すべてのマスに書いてからチェックしよう！',
+          feedbackEn: 'Draw in every character box before checking.',
+        },
+      },
+    };
+  }
+
+  const isRetry = attempt.status === 'incorrect';
+  const canSelfApprove = requestedSelfApprove && isRetry && allBoxesDrawn;
+  const allPassed = canSelfApprove ? true : perBoxResults.every((r) => r.passed);
+  const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
 
   let nextBank = state.learningBank;
   let nextMastered = state.masteredIds;
   let cleanCorrectCount = state.session.cleanCorrectCount;
 
   if (allPassed) {
-    if (attempt.usedHint || attempt.gaveUp || attempt.status === 'incorrect') {
+    let feedbackJa;
+    let feedbackEn;
+    let recordedInBank = attempt.recordedInBank;
+
+    if (usedAnyHint) {
       nextBank = recordLearningEvent(nextBank, {
         itemId: item.id,
         mode: 'writing',
@@ -412,6 +451,20 @@ export function submitWritingAttempt(
         outcome: 'correct_with_hint',
         nowIso,
       });
+      feedbackJa = `よく書けました！「${activeTarget.targetSurface}」（ヒントを使ったので復習バンクに記録しました）`;
+      feedbackEn = `Well written! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — saved to Learning Bank since Hint Mode was used.`;
+      recordedInBank = true;
+    } else if (isRetry) {
+      nextBank = recordLearningEvent(nextBank, {
+        itemId: item.id,
+        mode: 'writing',
+        grade: item.grade,
+        outcome: 'correct_after_retry',
+        nowIso,
+      });
+      feedbackJa = `せいかい！「${activeTarget.targetSurface}」まちがえた問題なので、復習バンクに残しました。`;
+      feedbackEn = `Correct! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — since it took a retry, it stays in your Learning Bank for a clean recall later.`;
+      recordedInBank = true;
     } else {
       nextBank = recordLearningEvent(nextBank, {
         itemId: item.id,
@@ -422,6 +475,8 @@ export function submitWritingAttempt(
       });
       nextMastered = { ...nextMastered, [`writing:${item.id}`]: true };
       cleanCorrectCount += 1;
+      feedbackJa = `はなまる！「${activeTarget.targetSurface}」をきれいに書けました！`;
+      feedbackEn = `Hanamaru! You wrote "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) cleanly!`;
     }
 
     return {
@@ -436,17 +491,13 @@ export function submitWritingAttempt(
           status: 'correct',
           writingResult: {
             passed: true,
-            averageScore: Math.max(avgScore, selfApproved ? 80 : avgScore),
-            selfApproved: Boolean(selfApproved),
+            averageScore: Math.max(avgScore, canSelfApprove ? 80 : avgScore),
+            selfApproved: canSelfApprove,
             boxes: perBoxResults,
           },
-          feedbackJa: attempt.usedHint
-            ? `よく書けました！「${activeTarget.targetSurface}」（ヒントを使ったので復習バンクに記録しました）`
-            : `はなまる！「${activeTarget.targetSurface}」をきれいに書けました！`,
-          feedbackEn: attempt.usedHint
-            ? `Well written! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — saved to Learning Bank since Hint Mode was used.`
-            : `Hanamaru! You wrote "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) cleanly!`,
-          recordedInBank: attempt.usedHint || attempt.recordedInBank,
+          feedbackJa,
+          feedbackEn,
+          recordedInBank,
         },
       },
     };

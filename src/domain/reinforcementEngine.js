@@ -51,7 +51,7 @@ function createInitialEntry({ itemId, mode, grade, nowIso }) {
  * @param {string} event.itemId
  * @param {'reading'|'writing'} event.mode
  * @param {number} event.grade
- * @param {'hint_used'|'gave_up'|'skipped'|'wrong'|'correct_with_hint'|'clean_correct'} event.outcome
+ * @param {'hint_used'|'gave_up'|'skipped'|'wrong'|'correct_with_hint'|'correct_after_retry'|'clean_correct'} event.outcome
  * @param {string} [event.nowIso]
  */
 export function recordLearningEvent(bank, { itemId, mode, grade, outcome, nowIso = new Date().toISOString() }) {
@@ -105,6 +105,13 @@ export function recordLearningEvent(bank, { itemId, mode, grade, outcome, nowIso
       entry.box = 1;
       entry.cleanStreak = 0;
       entry.lastReason = 'hint_used';
+      break;
+    case 'correct_after_retry':
+      entry.correctCount += 1;
+      entry.status = 'active';
+      entry.box = 1;
+      entry.cleanStreak = 0;
+      entry.lastReason = 'correct_after_retry';
       break;
     case 'clean_correct':
       entry.correctCount += 1;

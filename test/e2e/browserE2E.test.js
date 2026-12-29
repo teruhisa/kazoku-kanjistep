@@ -641,7 +641,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.waitForSelector('[data-testid="kanji-canvas-1"]');
     await sleep(150);
 
-    // Draw free-form Apple Pencil strokes directly on Canvas 0 and Canvas 1
+    // QA-019: Verify Check My Kanji button starts disabled on 2-box word (学校), stays disabled with only Box 0 drawn,
+    // enables immediately once Box 1 also has strokes, re-disables on Clear/Undo back to 0 strokes, then re-enables on redraw!
     const drawRes = await browser.evaluate(`(() => {
       const drawStroke = (canvas, pts) => {
         const rect = canvas.getBoundingClientRect();
@@ -656,15 +657,76 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
       const c0 = document.querySelector('[data-testid="kanji-canvas-0"]');
       const c1 = document.querySelector('[data-testid="kanji-canvas-1"]');
+      const checkBtn = document.querySelector('[data-testid="check-writing-btn"]');
+      const boxesHint = document.querySelector('[data-testid="check-boxes-hint"]');
+
+      const disabledInitially = checkBtn.disabled;
+      const ariaDisabledInitially = checkBtn.getAttribute('aria-disabled');
+      const titleInitially = checkBtn.getAttribute('title');
+      const hintHiddenInitially = Boolean(boxesHint?.hidden);
+      const hintTextInitially = boxesHint?.textContent?.trim() || '';
+
       drawStroke(c0, [{x:25,y:20},{x:32,y:34}]);
       drawStroke(c0, [{x:50,y:16},{x:52,y:32}]);
       drawStroke(c0, [{x:20,y:44},{x:82,y:44},{x:78,y:54}]);
+      const disabledAfterBox0Only = checkBtn.disabled;
+      const hintHiddenAfterBox0Only = Boolean(boxesHint?.hidden);
+      const hintTextAfterBox0Only = boxesHint?.textContent?.trim() || '';
+
+      drawStroke(c1, [{x:18,y:40},{x:42,y:40}]);
+      const disabledAfterBothBoxes = checkBtn.disabled;
+      const ariaDisabledAfterBothBoxes = checkBtn.getAttribute('aria-disabled');
+      const titleAfterBothBoxes = checkBtn.getAttribute('title');
+      const hintHiddenAfterBothBoxes = Boolean(boxesHint?.hidden);
+      const hintDisplayAfterBothBoxes = boxesHint ? getComputedStyle(boxesHint).display : 'none';
+
+      // Clicking Clear on Box 1 immediately re-disables Check My Kanji & restores inline hint
+      document.querySelector('[data-action="clear-box"][data-box-index="1"]').click();
+      const disabledAfterClearBox1 = checkBtn.disabled;
+      const hintHiddenAfterClearBox1 = Boolean(boxesHint?.hidden);
+      const hintTextAfterClearBox1 = boxesHint?.textContent?.trim() || '';
+
+      // Drawing 1 stroke in Box 1 enables, then clicking Undo back to 0 strokes immediately re-disables
+      drawStroke(c1, [{x:18,y:40},{x:42,y:40}]);
+      const disabledAfterRedraw1 = checkBtn.disabled;
+      document.querySelector('[data-action="undo-box"][data-box-index="1"]').click();
+      const disabledAfterUndoBox1ToZero = checkBtn.disabled;
+      const hintHiddenAfterUndoBox1ToZero = Boolean(boxesHint?.hidden);
+      const hintTextAfterUndoBox1ToZero = boxesHint?.textContent?.trim() || '';
+
+      // Draw final 2 strokes in Box 1 so both boxes have strokes before grading
       drawStroke(c1, [{x:18,y:40},{x:42,y:40}]);
       drawStroke(c1, [{x:30,y:18},{x:30,y:86}]);
+      const disabledBeforeCheck = checkBtn.disabled;
+      const hintHiddenBeforeCheck = Boolean(boxesHint?.hidden);
+
       const pads = window.__KANJI_APP__.getPads();
       return {
+        vocab: window.__KANJI_APP__.getState().card.vocab,
         design: document.body.dataset.design,
         canvas0Size: [c0.width, c0.height],
+        disabledInitially,
+        ariaDisabledInitially,
+        titleInitially,
+        hintHiddenInitially,
+        hintTextInitially,
+        disabledAfterBox0Only,
+        hintHiddenAfterBox0Only,
+        hintTextAfterBox0Only,
+        disabledAfterBothBoxes,
+        ariaDisabledAfterBothBoxes,
+        titleAfterBothBoxes,
+        hintHiddenAfterBothBoxes,
+        hintDisplayAfterBothBoxes,
+        disabledAfterClearBox1,
+        hintHiddenAfterClearBox1,
+        hintTextAfterClearBox1,
+        disabledAfterRedraw1,
+        disabledAfterUndoBox1ToZero,
+        hintHiddenAfterUndoBox1ToZero,
+        hintTextAfterUndoBox1ToZero,
+        disabledBeforeCheck,
+        hintHiddenBeforeCheck,
         pad0Strokes: pads[0].getStrokeCount(),
         pad1Strokes: pads[1].getStrokeCount(),
         hasGhostBeforeCheck: pads.some((p) => p.hasGhostStrokes()),
@@ -672,8 +734,31 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         hasLegendBeforeCheck: Boolean(document.querySelector('[data-testid="box-teacher-legend-0"]')),
       };
     })()`);
+    assert.equal(drawRes.vocab, '学校');
     assert.equal(drawRes.design, 'pencil-workbench');
     assert.equal(drawRes.canvas0Size[0], drawRes.canvas0Size[1], '4x4 kanji canvas must be strictly square');
+    assert.equal(drawRes.disabledInitially, true, 'QA-019: check-writing-btn must be disabled initially when boxes are empty');
+    assert.equal(drawRes.ariaDisabledInitially, 'true');
+    assert.equal(drawRes.titleInitially, 'Write in every character box to check');
+    assert.equal(drawRes.hintHiddenInitially, false, 'QA-019: inline check-boxes-hint must be visible when boxes are empty');
+    assert.equal(drawRes.hintTextInitially, '0/2 boxes · Write in every box');
+    assert.equal(drawRes.disabledAfterBox0Only, true, 'QA-019: check-writing-btn must remain disabled when only Box 1 of 2 has strokes');
+    assert.equal(drawRes.hintHiddenAfterBox0Only, false);
+    assert.equal(drawRes.hintTextAfterBox0Only, '1/2 boxes · Write in every box');
+    assert.equal(drawRes.disabledAfterBothBoxes, false, 'QA-019: check-writing-btn must enable immediately once all boxes have >= 1 stroke');
+    assert.equal(drawRes.ariaDisabledAfterBothBoxes, 'false');
+    assert.equal(drawRes.titleAfterBothBoxes, null);
+    assert.equal(drawRes.hintHiddenAfterBothBoxes, true, 'QA-019: inline check-boxes-hint must hide once all boxes have strokes');
+    assert.equal(drawRes.hintDisplayAfterBothBoxes, 'none');
+    assert.equal(drawRes.disabledAfterClearBox1, true, 'QA-019: check-writing-btn must re-disable immediately after clicking Clear on Box 2');
+    assert.equal(drawRes.hintHiddenAfterClearBox1, false);
+    assert.equal(drawRes.hintTextAfterClearBox1, '1/2 boxes · Write in every box');
+    assert.equal(drawRes.disabledAfterRedraw1, false);
+    assert.equal(drawRes.disabledAfterUndoBox1ToZero, true, 'QA-019: check-writing-btn must re-disable immediately after Undo back to 0 strokes');
+    assert.equal(drawRes.hintHiddenAfterUndoBox1ToZero, false);
+    assert.equal(drawRes.hintTextAfterUndoBox1ToZero, '1/2 boxes · Write in every box');
+    assert.equal(drawRes.disabledBeforeCheck, false);
+    assert.equal(drawRes.hintHiddenBeforeCheck, true);
     assert.equal(drawRes.pad0Strokes, 3);
     assert.equal(drawRes.pad1Strokes, 2);
     assert.equal(drawRes.hasGhostBeforeCheck, false, 'QA-003: Teacher overlay must be hidden before Check My Kanji');
@@ -751,7 +836,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(afterToggleOn.togglePressed, 'true');
     assert.equal(afterToggleOn.legendVisible, true);
 
-    // Clear Box 0 for retry -> user strokes clear cleanly while Box 1 & teacher guide toggle stay clean
+    // Clear Box 0 for retry -> user strokes clear cleanly, check-writing-btn re-disables, while Box 1 & teacher guide stay clean
     await browser.evaluate(`document.querySelector('[data-action="clear-box"][data-box-index="0"]').click()`);
     const afterClearBox0 = await browser.evaluate(`(() => {
       const pads = window.__KANJI_APP__.getPads();
@@ -759,11 +844,13 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         pad0Strokes: pads[0].getStrokeCount(),
         pad1Strokes: pads[1].getStrokeCount(),
         pad0HasGhost: pads[0].hasGhostStrokes(),
+        checkBtnDisabledAfterClear: document.querySelector('[data-testid="check-writing-btn"]').disabled,
       };
     })()`);
     assert.equal(afterClearBox0.pad0Strokes, 0, 'QA-003: Clearing box 0 must clear user strokes');
     assert.equal(afterClearBox0.pad1Strokes, 2);
     assert.equal(afterClearBox0.pad0HasGhost, true, 'QA-003: Clearing box 0 keeps teacher guide available until toggled off');
+    assert.equal(afterClearBox0.checkBtnDisabledAfterClear, true, 'QA-019: Clearing box 0 back to 0 strokes must re-disable Check My Kanji');
 
     // 4. Click Give Up in Writing Mode -> verify QA-002 sequential Stroke-by-Stroke KanjiVG animator + English Hint + Bank = 2
     await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
@@ -786,6 +873,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         box1PlayingClass: Boolean(cards[1]?.classList.contains('is-playing')),
         hasReplayAllBtn: Boolean(document.querySelector('[data-testid="replay-all-strokes-btn"]')),
         skipDisabledAfterGiveUp: document.querySelector('[data-testid="skip-btn"]').disabled,
+        boxesHintHiddenAfterGiveUp: Boolean(document.querySelector('[data-testid="check-boxes-hint"]')?.hidden),
       };
     })()`);
     assert.equal(strokeDemoAudit.svgCount, 2); // 学校 = 2 animated kanji boxes
@@ -806,6 +894,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(strokeDemoAudit.box1PlayingClass, false, 'QA-002: Box 1 card must not show .is-playing while waiting');
     assert.equal(strokeDemoAudit.hasReplayAllBtn, true, 'QA-002: Replay All in Order button must exist');
     assert.equal(strokeDemoAudit.skipDisabledAfterGiveUp, true, 'QA-011: Writing Skip button must be disabled after Give Up');
+    assert.equal(strokeDemoAudit.boxesHintHiddenAfterGiveUp, true, 'QA-019: Inline check-boxes-hint must hide once card is locked after Give Up');
     await browser.saveShot('03-writing-giveup-stroke-order.png');
 
     // 4b. QA-002: Wait for box 0 (学, 8 strokes) to finish -> box 1 (校) starts advancing sequentially!
@@ -1156,16 +1245,22 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
 
       const c0 = doc.querySelector('[data-testid="kanji-canvas-0"]');
+      const c1 = doc.querySelector('[data-testid="kanji-canvas-1"]');
+      const iframeCheckBtn = doc.querySelector('[data-testid="check-writing-btn"]');
+      const iframeCheckDisabledInitially = iframeCheckBtn.disabled;
       drawStroke(c0, [{x:20,y:20},{x:80,y:80}]);
+      const iframeCheckDisabledWithOneBox = iframeCheckBtn.disabled;
 
-      // Click Check My Kanji inside Writing iframe (only box 0 drawn, box 1 left blank)
-      doc.querySelector('[data-testid="check-writing-btn"]').click();
+      // QA-019: Draw in Box 1 so Check My Kanji enables cleanly, then click Check My Kanji inside Writing iframe
+      drawStroke(c1, [{x:20,y:20},{x:80,y:80}]);
+      const iframeCheckDisabledWithBothBoxes = iframeCheckBtn.disabled;
+      iframeCheckBtn.click();
       const afterCheckMode = win.__KANJI_APP__.getState().preferences.mode;
       const hasWritingPaneAfterCheck = Boolean(doc.querySelector('[data-testid="writing-canvas-pane"]'));
       const hasFeedbackAfterCheck = Boolean(doc.querySelector('[data-testid="attempt-feedback"]'));
       const iframePadsAfterCheck = win.__KANJI_APP__.getPads().map((p) => p.hasGhostStrokes());
 
-      // Click Give Up inside Writing iframe -> reveals teacher overlay on ALL boxes including previously blank box 1
+      // Click Give Up inside Writing iframe -> reveals teacher overlay & stroke order demo
       doc.querySelector('[data-testid="giveup-btn"]').click();
       const afterGiveUpMode = win.__KANJI_APP__.getState().preferences.mode;
       const hasStrokeDemoAfterGiveUp = Boolean(doc.querySelector('[data-testid="stroke-order-demo"]'));
@@ -1173,6 +1268,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
 
       return {
         isIsolated: win.__KANJI_APP__.isIsolated(),
+        iframeCheckDisabledInitially,
+        iframeCheckDisabledWithOneBox,
+        iframeCheckDisabledWithBothBoxes,
         afterCheckMode,
         hasWritingPaneAfterCheck,
         hasFeedbackAfterCheck,
@@ -1185,20 +1283,23 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     })()`);
 
     assert.equal(qa007Check.isIsolated, true);
+    assert.equal(qa007Check.iframeCheckDisabledInitially, true, 'QA-019: Writing iframe Check button starts disabled');
+    assert.equal(qa007Check.iframeCheckDisabledWithOneBox, true, 'QA-019: Writing iframe Check button stays disabled until both boxes are drawn');
+    assert.equal(qa007Check.iframeCheckDisabledWithBothBoxes, false, 'QA-019: Writing iframe Check button enables once both boxes have strokes');
     assert.equal(qa007Check.afterCheckMode, 'writing', 'QA-007: Writing iframe must NOT snap back to Reading Mode on Check');
     assert.equal(qa007Check.hasWritingPaneAfterCheck, true);
     assert.equal(qa007Check.hasFeedbackAfterCheck, true);
     assert.deepEqual(
       qa007Check.iframePadsAfterCheck,
-      [true, false],
-      'QA-003: Drawn box 0 must show teacher overlay on Check while blank box 1 must NOT spoil the kanji'
+      [true, true],
+      'QA-003: Both drawn boxes must show teacher overlay after Check'
     );
     assert.equal(qa007Check.afterGiveUpMode, 'writing', 'QA-007: Writing iframe must NOT snap back to Reading Mode on Give Up');
     assert.equal(qa007Check.hasStrokeDemoAfterGiveUp, true);
     assert.deepEqual(
       qa007Check.iframePadsAfterGiveUp,
       [true, true],
-      'QA-003: Give Up must show teacher overlay on all boxes including blank ones'
+      'QA-003: Give Up must show teacher overlay on all boxes'
     );
     assert.equal(
       qa007Check.localStorageAfterIframe,
@@ -1429,16 +1530,25 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const skipDisabledAfterIncorrect = document.querySelector('[data-testid="skip-btn"]').disabled;
       document.querySelector('[data-testid="self-approve-btn"]').click();
       const state = window.__KANJI_APP__.getState();
+      const writingEntry = state.learningBank.entries.find((e) => e.key === 'writing:' + state.card.itemId);
       return {
         skipDisabledBefore,
         skipDisabledAfterIncorrect,
         statusAfterCorrect: state.card.attempt.status,
+        feedbackJaAfterRetry: state.card.attempt.feedbackJa,
+        feedbackEnAfterRetry: state.card.attempt.feedbackEn,
+        retryLastReason: writingEntry?.lastReason || null,
+        retryHintCount: writingEntry?.hintCount ?? null,
         skipDisabledAfterCorrect: document.querySelector('[data-testid="skip-btn"]').disabled,
       };
     })()`);
     assert.equal(qa011WritingCorrectAudit.skipDisabledBefore, false, 'QA-011: Writing Skip button must be enabled initially');
     assert.equal(qa011WritingCorrectAudit.skipDisabledAfterIncorrect, false, 'QA-011: Writing Skip button stays enabled after incorrect check');
     assert.equal(qa011WritingCorrectAudit.statusAfterCorrect, 'correct');
+    assert.equal(qa011WritingCorrectAudit.retryLastReason, 'correct_after_retry', 'QA-019: Retry-then-self-approve must record correct_after_retry');
+    assert.equal(qa011WritingCorrectAudit.retryHintCount, 0);
+    assert.equal(qa011WritingCorrectAudit.feedbackJaAfterRetry.includes('はなまる'), false);
+    assert.match(qa011WritingCorrectAudit.feedbackEnAfterRetry, /Learning Bank/i);
     assert.equal(qa011WritingCorrectAudit.skipDisabledAfterCorrect, true, 'QA-011: Writing Skip button must be disabled after correct');
 
     // 9. QA-012: Cross-grade Learning Bank reinforcement queue, Grade-accurate furigana,

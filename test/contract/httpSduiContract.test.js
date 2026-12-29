@@ -180,7 +180,7 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
       'QA-003: showTeacherOverlay must reset to false on next writing card'
     );
 
-    // 8a. Blank boxes on submit_writing must NOT spoil the kanji (showTeacherOverlay stays false for blank boxes)
+    // 8a. QA-019: Blank boxes on submit_writing keep status='pending', do NOT leak writingResult, do NOT penalize Learning Bank, and do NOT spoil kanji
     const blankWritten = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -193,14 +193,18 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
       })
     ).json();
     clientState = blankWritten.clientState;
-    assert.equal(blankWritten.card.attempt.status, 'incorrect');
+    assert.equal(blankWritten.card.attempt.status, 'pending');
+    assert.equal(blankWritten.clientState.session.attempt.writingResult, null, 'QA-019: Blank submit must NOT leak ungraded writingResult');
+    assert.equal(blankWritten.card.writingExercise.boxes.every((b) => b.evaluation === null), true);
+    assert.equal(blankWritten.learningBank.allGrades.writingCount, 1, 'QA-019: Blank writing submit must NOT add item to Learning Bank');
+    assert.match(blankWritten.card.attempt.feedbackEn, /every character box/i);
     assert.equal(
       blankWritten.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false),
       true,
-      'QA-003: Blank boxes must NOT show teacher overlay before learner draws any strokes'
+      'QA-003/QA-019: Blank boxes must NOT show teacher overlay before learner draws any strokes'
     );
 
-    // 8b. Partial strokes (box 0 drawn, box 1 blank) -> ONLY box 0 shows teacher overlay; blank box 1 stays hidden
+    // 8b. QA-019: Partial strokes (box 0 drawn, box 1 blank) keep status='pending', do NOT leak writingResult, do NOT penalize Learning Bank, and do NOT reveal overlay
     const partialWritten = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -215,11 +219,14 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
       })
     ).json();
     clientState = partialWritten.clientState;
-    assert.equal(partialWritten.card.attempt.status, 'incorrect');
-    assert.equal(partialWritten.card.writingExercise.boxes[0].showTeacherOverlay, true);
+    assert.equal(partialWritten.card.attempt.status, 'pending');
+    assert.equal(partialWritten.clientState.session.attempt.writingResult, null, 'QA-019: Partial submit must NOT leak ungraded writingResult');
+    assert.equal(partialWritten.card.writingExercise.boxes.every((b) => b.evaluation === null), true);
+    assert.equal(partialWritten.learningBank.allGrades.writingCount, 1, 'QA-019: Partial writing submit must NOT add item to Learning Bank');
+    assert.equal(partialWritten.card.writingExercise.boxes[0].showTeacherOverlay, false);
     assert.equal(partialWritten.card.writingExercise.boxes[1].showTeacherOverlay, false);
 
-    // 8c. Incorrect writing attempt with strokes in both boxes -> showTeacherOverlay becomes true for both
+    // 8c. QA-019: selfApproved: true on pending item is ignored and graded normally -> 'incorrect', showTeacherOverlay=true for both drawn boxes
     const wrongWritten = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -232,19 +239,22 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
               [[{ x: 20, y: 20 }, { x: 40, y: 40 }]],
               [[{ x: 20, y: 20 }, { x: 40, y: 40 }]],
             ],
+            selfApproved: true,
           },
         }),
       })
     ).json();
     clientState = wrongWritten.clientState;
-    assert.equal(wrongWritten.card.attempt.status, 'incorrect');
+    assert.equal(wrongWritten.card.attempt.status, 'incorrect', 'QA-019: selfApproved:true on pending must NOT bypass evaluation');
+    assert.equal(wrongWritten.clientState.session.attempt.writingResult.selfApproved, false);
+    assert.equal(wrongWritten.learningBank.allGrades.writingCount, 2);
     assert.equal(
       wrongWritten.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
       true,
       'QA-003: showTeacherOverlay must be true after incorrect submit_writing on drawn boxes'
     );
 
-    // 8d. Correct writing attempt -> showTeacherOverlay remains true so learner can compare their strokes with teacher style
+    // 8d. Correct writing attempt after retry -> logs lastReason='correct_after_retry' (NOT 'hint_used') & keeps showTeacherOverlay=true
     const strokes0 = getStrokeDataForChar('先').strokes.map((s) => parseSvgPathToPoints(s.d));
     const strokes1 = getStrokeDataForChar('生').strokes.map((s) => parseSvgPathToPoints(s.d));
     const written = await (
@@ -259,6 +269,12 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
       })
     ).json();
     assert.equal(written.card.attempt.status, 'correct');
+    const retryBankEntry = written.learningBank.entries.find((e) => e.key === 'writing:g1-02');
+    assert.ok(retryBankEntry);
+    assert.equal(retryBankEntry.lastReason, 'correct_after_retry', 'QA-019: Retry-then-correct must log correct_after_retry, not hint_used');
+    assert.equal(retryBankEntry.hintCount, 0);
+    assert.equal(written.card.attempt.feedbackJa.includes('はなまる'), false);
+    assert.match(written.card.attempt.feedbackEn, /Learning Bank/i);
     assert.equal(
       written.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
       true,
@@ -428,25 +444,46 @@ test('QA-014: malformed percent-encoding, non-object command payload, and malfor
       assert.equal(rawText.includes('NaN'), false, `Serialized response must not contain NaN for ${label}`);
 
       const data = JSON.parse(rawText);
-      const writingResult = data.clientState.session.attempt.writingResult;
-      assert.ok(writingResult, `Expected writingResult for ${label}`);
-      assert.equal(Number.isInteger(writingResult.averageScore), true, `averageScore must be finite integer for ${label}`);
-      assert.equal(writingResult.averageScore, 0, `Expected averageScore === 0 for ${label}`);
-      assert.ok(writingResult.boxes.length >= 1);
-
-      for (const box of writingResult.boxes) {
-        assert.equal(Number.isInteger(box.score), true, `box.score must be finite integer for ${label}`);
-        assert.equal(box.score, 0, `Expected box.score === 0 for ${label}`);
-      }
+      assert.equal(data.card.attempt.status, 'pending', `Expected status=pending for empty/malformed ${label}`);
+      assert.equal(data.clientState.session.attempt.writingResult, null, `Expected writingResult=null (no leak) for ${label}`);
+      assert.equal(data.learningBank.allGrades.activeCount, 0, `Expected zero Learning Bank penalty for ${label}`);
       for (const sduiBox of data.card.writingExercise.boxes) {
-        assert.equal(Number.isInteger(sduiBox.evaluation.score), true);
-        assert.equal(sduiBox.evaluation.score, 0);
+        assert.equal(sduiBox.evaluation, null);
       }
-
-      const serializedResult = JSON.stringify(writingResult);
-      assert.equal(serializedResult.includes('null'), false, `writingResult JSON must have ZERO null for ${label}`);
-      assert.equal(serializedResult.includes('NaN'), false, `writingResult JSON must have ZERO NaN for ${label}`);
     }
+
+    // Mixed malformed + valid strokes across all boxes -> graded cleanly with finite integer scores and zero null/NaN
+    const validLine = [{ x: 20, y: 20 }, { x: 40, y: 40 }];
+    const mixedRes = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        state: writingState,
+        command: 'submit_writing',
+        payload: {
+          boxStrokes: [
+            [[null, null], [{ x: NaN, y: Infinity }, { x: '1', y: 2 }], validLine],
+            [[{}, {}], validLine],
+          ],
+        },
+      }),
+    });
+    assert.equal(mixedRes.status, 200);
+    const mixedRaw = await mixedRes.text();
+    assert.equal(mixedRaw.includes('NaN'), false);
+    const mixedData = JSON.parse(mixedRaw);
+    const mixedResult = mixedData.clientState.session.attempt.writingResult;
+    assert.ok(mixedResult);
+    assert.equal(Number.isInteger(mixedResult.averageScore), true);
+    for (const box of mixedResult.boxes) {
+      assert.equal(Number.isInteger(box.score), true);
+    }
+    for (const sduiBox of mixedData.card.writingExercise.boxes) {
+      assert.equal(Number.isInteger(sduiBox.evaluation.score), true);
+    }
+    const serializedMixed = JSON.stringify(mixedResult);
+    assert.equal(serializedMixed.includes('null'), false);
+    assert.equal(serializedMixed.includes('NaN'), false);
   } finally {
     await srv.close();
   }

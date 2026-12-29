@@ -22,6 +22,7 @@ const VALID_BANK_REASONS = new Set([
   'skipped',
   'wrong',
   'correct_with_hint',
+  'correct_after_retry',
   'clean_correct',
 ]);
 const MAX_STROKE_DETAILS = 40;
