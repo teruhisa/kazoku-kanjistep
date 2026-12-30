@@ -682,37 +682,51 @@ body[data-design="bento-garden"] .card {
   border-radius: 14px;
   padding: 20px 22px;
   margin-bottom: 14px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: clip;
 }
 
 .sentence-jp {
   margin: 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   font-family: var(--font-jp);
   font-size: clamp(22px, 3vw, 31px);
   line-height: 2.15;
   letter-spacing: 0.03em;
   color: var(--ink);
   line-break: strict;
-  word-break: auto-phrase;
+  word-break: normal;
   overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   font-size: clamp(19px, 2.2vw, 25px);
-  line-height: 2.05;
+  line-height: 2.1;
 }
 
+.ui-ruby,
 .sentence-jp ruby {
   ruby-position: over;
+  ruby-align: center;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .sentence-jp .kanji-token {
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .writing-slot-cluster {
   display: inline-block;
   white-space: nowrap;
+  max-width: 100%;
 }
 
 .sentence-jp rt {
@@ -725,6 +739,7 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
 .target-reading-span {
   display: inline-block;
   white-space: nowrap;
+  max-width: 100%;
   padding: 0 8px;
   margin: 0 2px;
   border-radius: 10px;
@@ -739,7 +754,8 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   flex-direction: column;
   align-items: center;
   vertical-align: middle;
-  margin: 0 4px;
+  max-width: 100%;
+  margin: 4px 4px;
   padding: 2px 8px 4px;
   border-radius: 10px;
   background: var(--accent-soft);
@@ -4793,10 +4809,46 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sentence-box-row .sentence-jp {
-  flex: 1 1 200px;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* In narrow 2-column writing pane, give the sentence 100% width so 2nd line never wraps tight or overflows */
+.writing-layout .sentence-box-row {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.writing-layout .sentence-box-row .sentence-jp {
+  flex: 0 0 auto;
+}
+
+.writing-layout .sentence-box-row .listen-btn {
+  align-self: flex-end;
+}
+
+@media (max-width: 640px) {
+  .sentence-box-row {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .sentence-box-row .sentence-jp {
+    flex: 0 0 auto;
+  }
+  .sentence-box-row .listen-btn {
+    align-self: flex-end;
+  }
 }
 
 .listen-btn {
@@ -6647,18 +6699,47 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   display: grid;
   grid-template-columns: minmax(0, 1.38fr) minmax(270px, 1fr);
   gap: 14px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .home-horizontal-split.is-equal {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.home-horizontal-split > .home-hero-card {
+  height: 100%;
+}
+
+.home-horizontal-split > .home-hero-card .home-cta-area {
+  margin-top: auto;
+}
+
 .home-right-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
+  height: 100%;
+}
+
+.home-right-stack > .home-summary-card {
+  flex: 1 1 auto;
+}
+
+.home-right-stack > .home-summary-card .home-kpi-row {
+  flex: 1 1 auto;
+  align-items: stretch;
+}
+
+.home-right-stack > .home-summary-card .home-kpi-btn {
+  height: 100%;
+  min-height: 88px;
+}
+
+.home-right-stack > .companion-buddy {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 14px 16px;
 }
 
 .home-cockpit-top {
@@ -6671,6 +6752,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  height: 100%;
 }
 
 .home-bottom-companion {
@@ -6687,5 +6769,15 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   .home-horizontal-split,
   .home-horizontal-split.is-equal {
     grid-template-columns: 1fr;
+    align-items: start;
+  }
+  .home-horizontal-split > .home-hero-card,
+  .home-right-stack,
+  .home-action-panel {
+    height: auto;
+  }
+  .home-right-stack > .home-summary-card,
+  .home-right-stack > .companion-buddy {
+    flex: 0 0 auto;
   }
 }

@@ -130,20 +130,26 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     // 1. Kid Home Screen: custom app logo, horizontal layout, NO grade card, NO companion switcher, NO parent buttons
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
     await browser.waitForSelector('[data-testid="home-screen"]');
-    const homeCheck = await browser.evaluate(`(() => ({
-      hasBrandLogoSvg: Boolean(document.querySelector('[data-testid="app-brand-logo"] svg')),
-      hasHomeLogoSvg: Boolean(document.querySelector('[data-testid="home-app-logo"] svg')),
-      hasGradeCard: Boolean(document.querySelector('[data-testid="home-grade-card"]')),
-      hasParentChangeGradeBtn: Boolean(document.querySelector('[data-testid="home-change-grade-btn"]')),
-      hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
-      homeLayout: document.querySelector('[data-testid="home-screen"]')?.dataset?.homeLayout || '',
-    }))()`);
+    const homeCheck = await browser.evaluate(`(() => {
+      const hero = document.querySelector('.home-hero-card')?.getBoundingClientRect();
+      const stats = document.querySelector('[data-testid="home-stats-card"]')?.getBoundingClientRect();
+      return {
+        hasBrandLogoSvg: Boolean(document.querySelector('[data-testid="app-brand-logo"] svg')),
+        hasHomeLogoSvg: Boolean(document.querySelector('[data-testid="home-app-logo"] svg')),
+        hasGradeCard: Boolean(document.querySelector('[data-testid="home-grade-card"]')),
+        hasParentChangeGradeBtn: Boolean(document.querySelector('[data-testid="home-change-grade-btn"]')),
+        hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
+        homeLayout: document.querySelector('[data-testid="home-screen"]')?.dataset?.homeLayout || '',
+        noMascotBottomDiff: hero && stats ? Math.round(Math.abs(hero.bottom - stats.bottom)) : 999,
+      };
+    })()`);
     assert.equal(homeCheck.hasBrandLogoSvg, true);
     assert.equal(homeCheck.hasHomeLogoSvg, true);
     assert.equal(homeCheck.hasGradeCard, false, 'Kid Home Screen must hide current-grade card');
     assert.equal(homeCheck.hasParentChangeGradeBtn, false, 'Kid Home Screen must have zero parent settings buttons');
     assert.equal(homeCheck.hasCompanionSwitcher, false, 'Mascot switcher must be moved out of kid app to /parent');
     assert.equal(homeCheck.homeLayout, 'bento-split');
+    assert.ok(homeCheck.noMascotBottomDiff <= 2, `Right stats card must match left Home card height when mascot is off (diff=${homeCheck.noMascotBottomDiff}px)`);
 
     // Configure Corgi mascot from /parent Settings tab -> verify live sync to Kid App!
     await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
@@ -156,9 +162,18 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     await browser.evaluate(`document.querySelector('[data-testid="pp-companion-corgi"]').click()`);
     await sleep(200);
 
-    // Return to Kid Home -> Corgi (こむぎ) appears -> Start Session
+    // Return to Kid Home -> Corgi (こむぎ) appears & right stack matches left card height -> Start Session
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
     await browser.waitForSelector('[data-testid="companion-buddy"]');
+    const homeHeightCheck = await browser.evaluate(`(() => {
+      const hero = document.querySelector('.home-hero-card')?.getBoundingClientRect();
+      const buddy = document.querySelector('.home-right-stack .companion-buddy')?.getBoundingClientRect();
+      return {
+        heroH: Math.round(hero?.height || 0),
+        bottomDiff: hero && buddy ? Math.round(Math.abs(hero.bottom - buddy.bottom)) : 999,
+      };
+    })()`);
+    assert.ok(homeHeightCheck.bottomDiff <= 2, `Right stack bottom must align with left Home card (diff=${homeHeightCheck.bottomDiff}px)`);
     await browser.evaluate(`document.querySelector('[data-testid="home-start-session-btn"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
@@ -197,12 +212,37 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     const angleT1 = await browser.evaluate(`document.querySelector('[data-testid="auto-advance-marker"]')?.style?.transform || ''`);
     assert.notEqual(angleT0, angleT1, `Circular timer marker must animate continuously smoothly (${angleT0} -> ${angleT1})`);
 
-    // Give up on card 2 (alternating writing card) so we have a real weak kanji for /parent!
+    // Advance to card 2 (alternating writing card): verify full-width non-overflowing sentence box, then Give Up for stroke demo + weak kanji!
     await browser.evaluate(`(() => {
       const app = window.__KANJI_APP__;
       if (app.getState().card?.attempt?.canAdvance) app.dispatchCommand('next_item', {});
-      app.dispatchCommand('give_up', {});
     })()`);
+    await browser.waitForSelector('[data-testid="writing-prompt-pane"]');
+    const writingSentenceCheck = await browser.evaluate(`(() => {
+      const box = document.querySelector('.sentence-box');
+      const p = document.querySelector('.sentence-jp');
+      const btn = document.querySelector('.listen-btn');
+      const br = box.getBoundingClientRect();
+      const pr = p.getBoundingClientRect();
+      const lr = btn ? btn.getBoundingClientRect() : null;
+      const cs = getComputedStyle(box);
+      const innerRight = br.right - parseFloat(cs.paddingRight || '0') - parseFloat(cs.borderRightWidth || '0');
+      const innerBottom = br.bottom - parseFloat(cs.paddingBottom || '0') - parseFloat(cs.borderBottomWidth || '0');
+      return {
+        pOverflowX: p.scrollWidth - p.clientWidth,
+        boxOverflowX: box.scrollWidth - box.clientWidth,
+        rightOver: Math.round(pr.right - innerRight),
+        bottomOver: Math.round(pr.bottom - innerBottom),
+        fullWidth: pr.width >= br.width - 50,
+        listenBelow: Boolean(lr && lr.top >= pr.bottom - 4),
+      };
+    })()`);
+    assert.ok(writingSentenceCheck.pOverflowX <= 1 && writingSentenceCheck.boxOverflowX <= 1 && writingSentenceCheck.rightOver <= 1 && writingSentenceCheck.bottomOver <= 1, `Writing sentence must never overflow box (${JSON.stringify(writingSentenceCheck)})`);
+    assert.equal(writingSentenceCheck.fullWidth, true, 'Writing sentence should span full width of sentence box');
+    assert.equal(writingSentenceCheck.listenBelow, true, 'Writing listen button should sit cleanly below sentence');
+
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('give_up', {})`);
+    await browser.waitForSelector('[data-testid="stroke-order-demo"]');
     await sleep(150);
 
     // 4. Design Review Studio (/design-review): pick coin, logo, corgi name, horizontal home layout -> live apply!
