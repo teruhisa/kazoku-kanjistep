@@ -1573,3 +1573,97 @@ test('Feedback API contract: CSRF/Bearer auth, EGM stage gate, deferred publish-
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-003: stateless /api/command reading incorrect feedback adapts across all 4 hint combinations and normalizes stale state', async () => {
+  const srv = await startTempServer();
+  const postCommand = async (state, command, payload = {}) => {
+    const res = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state, command, payload }),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+
+  try {
+    const init = await (await fetch(`${srv.baseUrl}/api/state?grade=1&mode=reading`)).json();
+
+    // Flow A: wrong with neither hint -> activate 4-Choice -> activate English
+    const wrongNone = await postCommand(init.clientState, 'submit_reading', { answer: 'ちがう' });
+    assert.equal(
+      wrongNone.card.attempt.feedbackJa,
+      'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。'
+    );
+    assert.equal(
+      wrongNone.card.attempt.feedbackEn,
+      'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.'
+    );
+
+    const postChoice = await postCommand(wrongNone.clientState, 'activate_choice_hint');
+    assert.equal(
+      postChoice.card.attempt.feedbackJa,
+      'おしい！もういちど考えるか、英語ヒントを見てみよう。'
+    );
+    assert.equal(
+      postChoice.card.attempt.feedbackEn,
+      'Not quite! Try again, use English Hint, or tap Give Up to see the reading.'
+    );
+
+    const postBoth = await postCommand(postChoice.clientState, 'activate_hint');
+    assert.equal(
+      postBoth.card.attempt.feedbackJa,
+      'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。'
+    );
+    assert.equal(
+      postBoth.card.attempt.feedbackEn,
+      'Not quite! Try again, or tap Give Up to see the reading.'
+    );
+
+    // Flow B: English Hint before wrong submit -> suggests 4-Choice only
+    const engHintFirst = await postCommand(init.clientState, 'activate_hint');
+    const wrongEngOnly = await postCommand(engHintFirst.clientState, 'submit_reading', {
+      answer: 'ちがう',
+    });
+    assert.equal(
+      wrongEngOnly.card.attempt.feedbackJa,
+      'おしい！もういちど考えるか、4択ヒントを見てみよう。'
+    );
+    assert.equal(
+      wrongEngOnly.card.attempt.feedbackEn,
+      'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.'
+    );
+
+    // Flow C: 4-Choice Hint before wrong submit with stale legacy copy normalized via /api/command hydration
+    const staleChoiceState = structuredClone(postChoice.clientState);
+    staleChoiceState.session.attempt.feedbackJa =
+      'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。';
+    staleChoiceState.session.attempt.feedbackEn =
+      'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.';
+    const normalizedRes = await postCommand(staleChoiceState, 'submit_reading', {
+      answer: 'ちがう',
+    });
+    assert.equal(
+      normalizedRes.card.attempt.feedbackJa,
+      'おしい！もういちど考えるか、英語ヒントを見てみよう。'
+    );
+    assert.equal(
+      normalizedRes.card.attempt.feedbackEn,
+      'Not quite! Try again, use English Hint, or tap Give Up to see the reading.'
+    );
+    // Also verify no-op hydration path on stale state via set_hand_preference
+    const noopHydrateRes = await postCommand(staleChoiceState, 'set_hand_preference', {
+      handPreference: 'left',
+    });
+    assert.equal(
+      noopHydrateRes.card.attempt.feedbackJa,
+      'おしい！もういちど考えるか、英語ヒントを見てみよう。'
+    );
+    assert.equal(
+      noopHydrateRes.card.attempt.feedbackEn,
+      'Not quite! Try again, use English Hint, or tap Give Up to see the reading.'
+    );
+  } finally {
+    await srv.close();
+  }
+});

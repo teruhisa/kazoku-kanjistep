@@ -8,7 +8,12 @@
 
 import { clampElementaryGrade, getItemById } from './curriculum.js';
 import { createEmptyLearningBank, makeBankKey } from './reinforcementEngine.js';
-import { createInitialAppState, startSession } from './sessionEngine.js';
+import {
+  buildReadingIncorrectFeedback,
+  createInitialAppState,
+  isReadingIncorrectFeedback,
+  startSession,
+} from './sessionEngine.js';
 import { sanitizeCompanionMode } from './companionPresenter.js';
 import { sanitizeSessionOrder } from './sessionPlanner.js';
 import { sanitizeRewardsState } from './rewardEngine.js';
@@ -255,10 +260,18 @@ function sanitizeAttempt(rawAttempt) {
   }
 
   const status = VALID_ATTEMPT_STATUSES.has(rawAttempt.status) ? rawAttempt.status : 'pending';
+  const hintVisible = Boolean(rawAttempt.hintVisible);
+  const choiceHintVisible = Boolean(rawAttempt.choiceHintVisible);
+  const rawFeedbackJa = typeof rawAttempt.feedbackJa === 'string' ? rawAttempt.feedbackJa : '';
+  const rawFeedbackEn = typeof rawAttempt.feedbackEn === 'string' ? rawAttempt.feedbackEn : '';
+  const normalizedFeedback =
+    status === 'incorrect' && isReadingIncorrectFeedback(rawFeedbackJa)
+      ? buildReadingIncorrectFeedback({ hintVisible, choiceHintVisible })
+      : { feedbackJa: rawFeedbackJa, feedbackEn: rawFeedbackEn };
   return {
-    hintVisible: Boolean(rawAttempt.hintVisible),
+    hintVisible,
     usedHint: Boolean(rawAttempt.usedHint),
-    choiceHintVisible: Boolean(rawAttempt.choiceHintVisible),
+    choiceHintVisible,
     gaveUp: Boolean(rawAttempt.gaveUp),
     skipped: Boolean(rawAttempt.skipped),
     status,
@@ -266,8 +279,8 @@ function sanitizeAttempt(rawAttempt) {
       typeof rawAttempt.submittedReading === 'string' ? rawAttempt.submittedReading : null,
     writingResult: sanitizeWritingResult(rawAttempt.writingResult),
     showStrokeOrderDemo: Boolean(rawAttempt.showStrokeOrderDemo),
-    feedbackJa: typeof rawAttempt.feedbackJa === 'string' ? rawAttempt.feedbackJa : '',
-    feedbackEn: typeof rawAttempt.feedbackEn === 'string' ? rawAttempt.feedbackEn : '',
+    feedbackJa: normalizedFeedback.feedbackJa,
+    feedbackEn: normalizedFeedback.feedbackEn,
     recordedInBank: Boolean(rawAttempt.recordedInBank),
     coinAward: sanitizeCoinAward(rawAttempt.coinAward),
     countedInDailyActivity: Boolean(rawAttempt.countedInDailyActivity),

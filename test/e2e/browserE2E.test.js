@@ -6815,3 +6815,170 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-003: reading incorrect feedback dynamically reflects active English and 4-Choice hints in DOM and across reload', async (t) => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-fb003-e2e-'));
+  const fbStore = new FeedbackStore(tmpDir);
+  const fbDispatcher = new FeedbackDispatcher({
+    store: fbStore,
+    workspaceDir: tmpDir,
+    getAppBaseUrl: () => baseUrl,
+    env: {},
+  });
+  const { server } = createAppServer({
+    dataDir: tmpDir,
+    feedbackStore: fbStore,
+    feedbackDispatcher: fbDispatcher,
+    buildId: 'fb003-test-build',
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  const readFeedbackBanner = async () =>
+    browser.evaluate(`(() => {
+      const fb = document.querySelector('[data-testid="attempt-feedback"]');
+      if (!fb) return null;
+      return {
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+        design: window.__KANJI_APP__.getState().designCandidate.slug,
+        hintVisible: window.__KANJI_APP__.getState().card.hint.visible,
+        choiceHintVisible: window.__KANJI_APP__.getState().card.readingExercise.choiceHintVisible,
+        ja: fb.querySelector('.feedback-ja')?.textContent?.trim() || '',
+        en: fb.querySelector('.feedback-en')?.textContent?.trim() || '',
+      };
+    })()`);
+
+  try {
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await sleep(40);
+
+    // Advance to g1-04 (山川) matching exact FB-003 context
+    for (let i = 0; i < 10; i += 1) {
+      const currentId = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
+      if (currentId === 'g1-04') break;
+      await browser.evaluate(`document.querySelector('[data-testid="skip-btn"]').click()`);
+      await sleep(30);
+    }
+    assert.equal(await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`), 'g1-04');
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().designCandidate.slug`),
+      'pencil-workbench'
+    );
+
+    // 1. Exact FB-003 flow: activate 4-Choice Hint first, then click a wrong choice -> omits 4-Choice Hint
+    await browser.evaluate(`document.querySelector('[data-testid="choice-hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-choices"]');
+    await browser.evaluate(`(() => {
+      const expected = window.__KANJI_APP__.getState().card.readingExercise.expectedReading;
+      const wrongBtn = [...document.querySelectorAll('[data-action="choose-reading"]')]
+        .find((b) => b.dataset.reading !== expected);
+      wrongBtn.click();
+    })()`);
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+
+    const choiceOnlyBanner = await readFeedbackBanner();
+    assert.deepEqual(choiceOnlyBanner, {
+      itemId: 'g1-04',
+      design: 'pencil-workbench',
+      hintVisible: false,
+      choiceHintVisible: true,
+      ja: 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
+      en: 'Not quite! Try again, use English Hint, or tap Give Up to see the reading.',
+    });
+
+    // Reloading persists the accurate 4-choice-only banner
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+    assert.deepEqual(await readFeedbackBanner(), choiceOnlyBanner);
+
+    // 2. Activating English Hint after wrong 4-Choice attempt updates banner live to omit BOTH hints
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    const bothAfterChoiceBanner = await readFeedbackBanner();
+    assert.deepEqual(bothAfterChoiceBanner, {
+      itemId: 'g1-04',
+      design: 'pencil-workbench',
+      hintVisible: true,
+      choiceHintVisible: true,
+      ja: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+      en: 'Not quite! Try again, or tap Give Up to see the reading.',
+    });
+
+    // 3. Fresh card: wrong typed attempt with neither hint -> suggests both; English Hint -> omits English; 4-Choice -> omits both
+    await browser.evaluate(`document.querySelector('[data-testid="skip-btn"]').click()`);
+    await sleep(40);
+    const nextItemId = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
+    assert.notEqual(nextItemId, 'g1-04');
+
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'ちがう';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+    assert.deepEqual(await readFeedbackBanner(), {
+      itemId: nextItemId,
+      design: 'pencil-workbench',
+      hintVisible: false,
+      choiceHintVisible: false,
+      ja: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
+      en: 'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
+    });
+
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    assert.deepEqual(await readFeedbackBanner(), {
+      itemId: nextItemId,
+      design: 'pencil-workbench',
+      hintVisible: true,
+      choiceHintVisible: false,
+      ja: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
+      en: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
+    });
+
+    await browser.evaluate(`document.querySelector('[data-testid="choice-hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-choices"]');
+    assert.deepEqual(await readFeedbackBanner(), {
+      itemId: nextItemId,
+      design: 'pencil-workbench',
+      hintVisible: true,
+      choiceHintVisible: true,
+      ja: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+      en: 'Not quite! Try again, or tap Give Up to see the reading.',
+    });
+
+    // 4. Fresh card: English Hint activated BEFORE wrong typed submit -> omits English Hint immediately
+    await browser.evaluate(`document.querySelector('[data-testid="skip-btn"]').click()`);
+    await sleep(40);
+    const thirdItemId = await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`);
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'ちがう';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+    assert.deepEqual(await readFeedbackBanner(), {
+      itemId: thirdItemId,
+      design: 'pencil-workbench',
+      hintVisible: true,
+      choiceHintVisible: false,
+      ja: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
+      en: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
+    });
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

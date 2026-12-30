@@ -11,10 +11,12 @@ import {
   activateChoiceHint,
   activateHint,
   advanceToNextItem,
+  buildReadingIncorrectFeedback,
   createInitialAppState,
   getCurrentSessionItem,
   giveUpCurrentItem,
   isAttemptResolved,
+  isReadingIncorrectFeedback,
   normalizeJapaneseReading,
   skipCurrentItem,
   startSession,
@@ -1154,4 +1156,144 @@ test('Give Up and Skip clear prior submittedReading and stale writingResult so i
     wGiveUpPayload.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
     'Writing Give Up preserves teacher overlay guide'
   );
+});
+
+test('FB-003: reading incorrect feedback adapts JP/EN copy to active hint states across submit, post-wrong toggle, writing safety, and hydration', () => {
+  const expectedNone = {
+    feedbackJa: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
+    feedbackEn:
+      'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
+  };
+  const expectedChoiceOnly = {
+    feedbackJa: 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
+    feedbackEn: 'Not quite! Try again, use English Hint, or tap Give Up to see the reading.',
+  };
+  const expectedEnglishOnly = {
+    feedbackJa: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
+    feedbackEn: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
+  };
+  const expectedBoth = {
+    feedbackJa: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+    feedbackEn: 'Not quite! Try again, or tap Give Up to see the reading.',
+  };
+
+  // 1. Pure helper covers all 4 combinations verbatim and isReadingIncorrectFeedback matches only those 4
+  assert.deepEqual(
+    buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: false }),
+    expectedNone
+  );
+  assert.deepEqual(
+    buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: true }),
+    expectedChoiceOnly
+  );
+  assert.deepEqual(
+    buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: false }),
+    expectedEnglishOnly
+  );
+  assert.deepEqual(
+    buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: true }),
+    expectedBoth
+  );
+
+  for (const exp of [expectedNone, expectedChoiceOnly, expectedEnglishOnly, expectedBoth]) {
+    assert.equal(isReadingIncorrectFeedback(exp.feedbackJa), true);
+  }
+  assert.equal(isReadingIncorrectFeedback('よみかたを入力してからチェックしよう！'), false);
+  assert.equal(isReadingIncorrectFeedback('もう少し！書きじゅんをたしかめてみよう。'), false);
+  assert.equal(isReadingIncorrectFeedback(''), false);
+
+  // Advance to g1-04 (山川) in Grade 1 Reading mode to mirror FB-003 directly
+  let g104Base = createInitialAppState({ grade: 1, mode: 'reading' });
+  while (getCurrentSessionItem(g104Base)?.id !== 'g1-04') {
+    g104Base = advanceToNextItem(g104Base);
+  }
+
+  // 2a. Neither hint active before wrong submit
+  const wrongNone = submitReadingAnswer(g104Base, 'ちがう');
+  assert.equal(wrongNone.session.attempt.feedbackJa, expectedNone.feedbackJa);
+  assert.equal(wrongNone.session.attempt.feedbackEn, expectedNone.feedbackEn);
+
+  // 2b. Toggling 4-Choice Hint AFTER wrong submit updates feedback immediately
+  const toggledChoiceAfterWrong = activateChoiceHint(wrongNone);
+  assert.equal(toggledChoiceAfterWrong.session.attempt.feedbackJa, expectedChoiceOnly.feedbackJa);
+  assert.equal(toggledChoiceAfterWrong.session.attempt.feedbackEn, expectedChoiceOnly.feedbackEn);
+  assert.equal(toggledChoiceAfterWrong.session.attempt.feedbackJa.includes('4択'), false);
+  assert.equal(toggledChoiceAfterWrong.session.attempt.feedbackEn.includes('4-Choice'), false);
+
+  // 2c. Toggling English Hint AFTER 4-Choice Hint updates feedback to omit both hints
+  const toggledBothAfterWrong = activateHint(toggledChoiceAfterWrong);
+  assert.equal(toggledBothAfterWrong.session.attempt.feedbackJa, expectedBoth.feedbackJa);
+  assert.equal(toggledBothAfterWrong.session.attempt.feedbackEn, expectedBoth.feedbackEn);
+  assert.equal(toggledBothAfterWrong.session.attempt.feedbackJa.includes('英語ヒント'), false);
+  assert.equal(toggledBothAfterWrong.session.attempt.feedbackJa.includes('4択'), false);
+  assert.equal(toggledBothAfterWrong.session.attempt.feedbackEn.includes('English Hint'), false);
+  assert.equal(toggledBothAfterWrong.session.attempt.feedbackEn.includes('4-Choice'), false);
+
+  // 3a. 4-Choice Hint active BEFORE wrong submit (exact FB-003 repro)
+  const wrongChoiceBefore = submitReadingAnswer(activateChoiceHint(g104Base), 'ちがう');
+  assert.equal(wrongChoiceBefore.session.attempt.feedbackJa, expectedChoiceOnly.feedbackJa);
+  assert.equal(wrongChoiceBefore.session.attempt.feedbackEn, expectedChoiceOnly.feedbackEn);
+
+  // 3b. English Hint active BEFORE wrong submit -> suggests 4-Choice only, then post-wrong 4-Choice -> omits both
+  const wrongEnglishBefore = submitReadingAnswer(activateHint(g104Base), 'ちがう');
+  assert.equal(wrongEnglishBefore.session.attempt.feedbackJa, expectedEnglishOnly.feedbackJa);
+  assert.equal(wrongEnglishBefore.session.attempt.feedbackEn, expectedEnglishOnly.feedbackEn);
+  assert.equal(wrongEnglishBefore.session.attempt.feedbackJa.includes('英語ヒント'), false);
+  assert.equal(wrongEnglishBefore.session.attempt.feedbackEn.includes('English Hint'), false);
+
+  const thenChoiceAfterEnglish = activateChoiceHint(wrongEnglishBefore);
+  assert.equal(thenChoiceAfterEnglish.session.attempt.feedbackJa, expectedBoth.feedbackJa);
+  assert.equal(thenChoiceAfterEnglish.session.attempt.feedbackEn, expectedBoth.feedbackEn);
+
+  // 3c. Post-wrong English Hint first (from neither) updates to 4-Choice only
+  const toggledEnglishAfterWrong = activateHint(wrongNone);
+  assert.equal(toggledEnglishAfterWrong.session.attempt.feedbackJa, expectedEnglishOnly.feedbackJa);
+  assert.equal(toggledEnglishAfterWrong.session.attempt.feedbackEn, expectedEnglishOnly.feedbackEn);
+
+  // 3d. Both hints active BEFORE wrong submit
+  const wrongBothBefore = submitReadingAnswer(
+    activateHint(activateChoiceHint(g104Base)),
+    'ちがう'
+  );
+  assert.equal(wrongBothBefore.session.attempt.feedbackJa, expectedBoth.feedbackJa);
+  assert.equal(wrongBothBefore.session.attempt.feedbackEn, expectedBoth.feedbackEn);
+
+  // 4. Blank submit validation warning on an incorrect attempt is NOT overwritten when toggling a hint
+  const blankAfterWrong = submitReadingAnswer(wrongNone, '   ');
+  assert.equal(blankAfterWrong.session.attempt.feedbackJa, 'よみかたを入力してからチェックしよう！');
+  const hintAfterBlankWarning = activateChoiceHint(blankAfterWrong);
+  assert.equal(
+    hintAfterBlankWarning.session.attempt.feedbackJa,
+    'よみかたを入力してからチェックしよう！'
+  );
+  assert.equal(
+    hintAfterBlankWarning.session.attempt.feedbackEn,
+    'Type the reading before checking.'
+  );
+
+  // 5. Writing mode specific stroke feedback is NOT clobbered by activateHint
+  const wInit = createInitialAppState({ grade: 1, mode: 'writing' });
+  const badStroke = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
+  const wWrong = submitWritingAttempt(wInit, { boxStrokes: [badStroke, badStroke] });
+  const wAfterHint = activateHint(wWrong);
+  assert.equal(wAfterHint.session.attempt.feedbackJa, wWrong.session.attempt.feedbackJa);
+  assert.equal(wAfterHint.session.attempt.feedbackEn, wWrong.session.attempt.feedbackEn);
+
+  // 6. Hydrating stale pre-fix persisted state normalizes legacy both-hints copy immediately
+  const staleState = structuredClone(wrongChoiceBefore);
+  staleState.session.attempt.feedbackJa = expectedNone.feedbackJa;
+  staleState.session.attempt.feedbackEn = expectedNone.feedbackEn;
+  const hydrated = hydrateLearnerState(staleState);
+  assert.equal(hydrated.session.attempt.feedbackJa, expectedChoiceOnly.feedbackJa);
+  assert.equal(hydrated.session.attempt.feedbackEn, expectedChoiceOnly.feedbackEn);
+  assert.equal(buildSduiPayload(hydrated).card.attempt.feedbackJa, expectedChoiceOnly.feedbackJa);
+  assert.equal(buildSduiPayload(hydrated).card.attempt.feedbackEn, expectedChoiceOnly.feedbackEn);
+
+  // Non-matching custom feedback during hydration stays intact
+  const customState = structuredClone(wrongNone);
+  customState.session.attempt.feedbackJa = 'もう少し！';
+  customState.session.attempt.feedbackEn = 'Almost there!';
+  const hydratedCustom = hydrateLearnerState(customState);
+  assert.equal(hydratedCustom.session.attempt.feedbackJa, 'もう少し！');
+  assert.equal(hydratedCustom.session.attempt.feedbackEn, 'Almost there!');
 });

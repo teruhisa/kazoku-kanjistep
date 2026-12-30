@@ -422,6 +422,49 @@ function logFirstHintForAttempt(state, item, stepMode, nowIso) {
   };
 }
 
+export function buildReadingIncorrectFeedback({
+  hintVisible = false,
+  choiceHintVisible = false,
+} = {}) {
+  const hasEnglishHint = Boolean(hintVisible);
+  const hasChoiceHint = Boolean(choiceHintVisible);
+
+  if (hasEnglishHint && hasChoiceHint) {
+    return {
+      feedbackJa: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+      feedbackEn: 'Not quite! Try again, or tap Give Up to see the reading.',
+    };
+  }
+  if (hasChoiceHint) {
+    return {
+      feedbackJa: 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
+      feedbackEn: 'Not quite! Try again, use English Hint, or tap Give Up to see the reading.',
+    };
+  }
+  if (hasEnglishHint) {
+    return {
+      feedbackJa: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
+      feedbackEn: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
+    };
+  }
+  return {
+    feedbackJa: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
+    feedbackEn:
+      'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
+  };
+}
+
+const READING_INCORRECT_FEEDBACK_JA = new Set([
+  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: false }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: true }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: false }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: true }).feedbackJa,
+]);
+
+export function isReadingIncorrectFeedback(feedbackJa) {
+  return typeof feedbackJa === 'string' && READING_INCORRECT_FEEDBACK_JA.has(feedbackJa);
+}
+
 /**
  * Activates English Hint Mode for the current item and logs `hint_used` to the Learning Bank
  * at most once per unresolved attempt so the item is queued for later reinforcement & 復習.
@@ -436,6 +479,16 @@ export function activateHint(state, nowIso = new Date().toISOString()) {
 
   const alreadyResolved = isAttemptResolved(attempt);
   const hintLog = logFirstHintForAttempt(state, item, step.mode, nowIso);
+  const nextFeedback =
+    step.mode === 'reading' &&
+    !alreadyResolved &&
+    attempt.status === 'incorrect' &&
+    isReadingIncorrectFeedback(attempt.feedbackJa)
+      ? buildReadingIncorrectFeedback({
+          hintVisible: true,
+          choiceHintVisible: attempt.choiceHintVisible,
+        })
+      : null;
 
   return {
     ...state,
@@ -451,6 +504,7 @@ export function activateHint(state, nowIso = new Date().toISOString()) {
         hintVisible: true,
         usedHint: attempt.usedHint || !alreadyResolved,
         recordedInBank: hintLog.recordedInBank,
+        ...(nextFeedback || {}),
       },
     },
   };
@@ -471,6 +525,13 @@ export function activateChoiceHint(state, nowIso = new Date().toISOString()) {
   }
 
   const hintLog = logFirstHintForAttempt(state, item, 'reading', nowIso);
+  const nextFeedback =
+    attempt.status === 'incorrect' && isReadingIncorrectFeedback(attempt.feedbackJa)
+      ? buildReadingIncorrectFeedback({
+          hintVisible: attempt.hintVisible,
+          choiceHintVisible: true,
+        })
+      : null;
 
   return {
     ...state,
@@ -485,6 +546,7 @@ export function activateChoiceHint(state, nowIso = new Date().toISOString()) {
         ...attempt,
         choiceHintVisible: true,
         recordedInBank: hintLog.recordedInBank,
+        ...(nextFeedback || {}),
       },
     },
   };
@@ -711,9 +773,10 @@ export function submitReadingAnswer(
         submittedReading: trimmedAnswer,
         recordedInBank: true,
         countedInDailyActivity: true,
-        feedbackJa: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
-        feedbackEn:
-          'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
+        ...buildReadingIncorrectFeedback({
+          hintVisible: attempt.hintVisible,
+          choiceHintVisible: attempt.choiceHintVisible,
+        }),
       },
     },
   };
