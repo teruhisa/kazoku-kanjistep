@@ -1,0 +1,233 @@
+/**
+ * Single-responsibility UI renderer: Student Reward Selection Drawer.
+ *
+ * Pure HTML builder allowing students to browse and pick a reward freely
+ * with NO inline parent gate and NO coin-consumption buttons. Guides the
+ * student to talk to their parents so they can review the session together
+ * before a parent verbally approves and consumes coins via the gated
+ * always-visible top-bar coin wallet button (`[data-testid="rewards-hub-toggle"]`).
+ */
+
+import { renderGradeAwareUiJaHtml } from '../../src/domain/uiFurigana.js';
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderJa(annotatedText, grade) {
+  return renderGradeAwareUiJaHtml(annotatedText, grade, escapeHtml);
+}
+
+function buildReviewCtaMarkup(payload) {
+  const grade = payload.preferences?.grade || 1;
+  const prevReview = payload.previousReview;
+  if (prevReview?.available) {
+    const count = escapeHtml(String(prevReview.count));
+    return `<button type="button"
+      class="btn btn-primary student-guidance-cta"
+      data-action="start-previous-review"
+      data-testid="student-rewards-review-cta">
+      🔁 まえの れんしゅうで コインを ためる (${count}もん)
+    </button>`;
+  }
+
+  const bank = payload.learningBank?.allGrades;
+  const readingCount = bank?.readingCount || 0;
+  const writingCount = bank?.writingCount || 0;
+  const totalCount = readingCount + writingCount;
+  if (totalCount <= 0) return '';
+
+  const mode =
+    readingCount > 0 && writingCount > 0 ? 'chained' : readingCount > 0 ? 'reading' : 'writing';
+  const labelHtml =
+    mode === 'chained'
+      ? `⚡ れんしゅうリストで コインを ためる (${escapeHtml(String(totalCount))}もん)`
+      : mode === 'reading'
+        ? `📖 ${renderJa('{読|よ}み', grade)}の れんしゅうで コインを ためる (${escapeHtml(String(readingCount))}もん)`
+        : `✏️ ${renderJa('{書|か}き', grade)}の れんしゅうで コインを ためる (${escapeHtml(String(writingCount))}もん)`;
+
+  return `<button type="button"
+    class="btn btn-primary student-guidance-cta"
+    data-action="start-reinforcement"
+    data-mode="${escapeHtml(mode)}"
+    data-scope="all"
+    data-testid="student-rewards-review-cta">
+    ${labelHtml}
+  </button>`;
+}
+
+/**
+ * Pure content descriptor for the talk-to-parents guidance region so both
+ * full drawer renders and in-place live-region updates share one source of truth.
+ */
+export function buildTalkToParentsCardContent(payload, selectedReward, coins) {
+  const safeCoins = Number.isFinite(coins) ? coins : 0;
+  if (!selectedReward) {
+    return {
+      className: 'talk-to-parents-card',
+      innerHtml: `
+        <strong class="talk-to-parents-title">👨‍👩‍👧 おうちの ひとと おはなししよう</strong>
+        <p class="talk-to-parents-body">
+          きょうの がんばりを いっしょに ふりかえってから、ほしい ごほうびを えらんでね。おうちの ひとが いいよと いってくれたら、ごほうびが もらえるよ！
+        </p>
+        <p class="talk-to-parents-note">
+          ※ コインを つかうのは、おうちの ひとが 上の「<span aria-hidden="true">🪙</span>コイン」ボタン（おとなかくにん）から おこなうよ。
+        </p>`,
+    };
+  }
+
+  const canAfford = safeCoins >= selectedReward.cost;
+  const missing = Math.max(0, selectedReward.cost - safeCoins);
+
+  if (canAfford) {
+    return {
+      className: 'talk-to-parents-card is-ready',
+      innerHtml: `
+        <strong class="talk-to-parents-title">✨ 「${escapeHtml(selectedReward.icon)} ${escapeHtml(selectedReward.titleJa)}」を えらんだよ！</strong>
+        <p class="talk-to-parents-body">
+          おうちの ひとに おはなしして、きょうの かんじを いっしょに みてもらおう。いいよと いってもらえたら、おうちの ひとが 上の「<span aria-hidden="true">🪙</span>コイン」ボタン（おとなかくにん）で コイン（${escapeHtml(String(selectedReward.cost))}）を つかうよ！
+        </p>`,
+    };
+  }
+
+  return {
+    className: 'talk-to-parents-card is-saving',
+    innerHtml: `
+      <strong class="talk-to-parents-title">🎯 「${escapeHtml(selectedReward.icon)} ${escapeHtml(selectedReward.titleJa)}」まで あと ${escapeHtml(String(missing))} コイン！</strong>
+      <p class="talk-to-parents-body">
+        もうすこし れんしゅうして コインを ためよう。たまったら、おうちの ひとと いっしょに みて おはなししてね！
+      </p>
+      ${buildReviewCtaMarkup(payload)}`,
+  };
+}
+
+function renderTalkToParentsCard(payload, selectedReward, coins) {
+  const { className, innerHtml } = buildTalkToParentsCardContent(payload, selectedReward, coins);
+  return `
+    <div class="${escapeHtml(className)}"
+      data-testid="talk-to-parents-guidance"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true">
+      ${innerHtml}
+    </div>`;
+}
+
+function renderSessionReviewSummary(payload) {
+  const sp = payload.sessionProgress;
+  if (!sp || !sp.finished) return '';
+  const grade = payload.preferences?.grade || 1;
+  const totalItems = escapeHtml(String(sp.totalItems || 0));
+  const coinsEarned = escapeHtml(String(sp.coinsEarnedThisSession || 0));
+  const clean = escapeHtml(String(sp.cleanCorrectCount || 0));
+  const hinted = escapeHtml(String(sp.hintedCount || 0));
+  const gaveUp = escapeHtml(String(sp.giveUpCount || 0));
+  const skipped = escapeHtml(String(sp.skipCount || 0));
+
+  return `
+    <div class="student-review-summary" data-testid="student-review-summary-note">
+      <div class="student-review-summary-head">
+        <span>きょうの きろく（おうちの ひとと いっしょに みてね）</span>
+        <strong>${renderJa('{全|ぜん}', grade)}${totalItems}もん・+${coinsEarned} コイン</strong>
+      </div>
+      <div class="student-review-summary-meta">
+        <span>バッチリせいかい ${clean}</span>
+        <span>ヒント ${hinted}</span>
+        <span>こたえをみた ${gaveUp}</span>
+        <span>スキップ ${skipped}</span>
+      </div>
+    </div>`;
+}
+
+export function renderStudentRewardsDrawer(
+  payload,
+  { open = false, selectedRewardId = null } = {}
+) {
+  if (!open || !payload) return '';
+
+  const rewards = payload.rewards || {};
+  const coins = rewards.coins || 0;
+  const catalog = Array.isArray(rewards.catalog) ? rewards.catalog : [];
+  const selectedReward =
+    typeof selectedRewardId === 'string' && selectedRewardId
+      ? catalog.find((r) => r.id === selectedRewardId) || null
+      : null;
+
+  const catalogHtml =
+    catalog.length === 0
+      ? `<p class="hub-muted">まだ ごほうびが ないよ。おうちの ひとと おはなししてみよう！</p>`
+      : catalog
+          .map((item) => {
+            const canAfford = coins >= item.cost;
+            const missing = Math.max(0, item.cost - coins);
+            const isSelected = Boolean(selectedReward && selectedReward.id === item.id);
+            const statusText = isSelected
+              ? '✓ えらび中'
+              : canAfford
+                ? 'えらべるよ'
+                : `あと ${missing} コイン`;
+            const statusClass = isSelected
+              ? 'is-selected'
+              : canAfford
+                ? 'is-ready'
+                : 'is-saving';
+
+            return `
+              <button type="button"
+                class="student-reward-option ${canAfford ? 'affordable' : 'saving'} ${isSelected ? 'selected' : ''}"
+                data-action="select-student-reward"
+                data-reward-id="${escapeHtml(item.id)}"
+                data-testid="student-reward-option-${escapeHtml(item.id)}"
+                aria-pressed="${isSelected ? 'true' : 'false'}">
+                <div class="student-reward-option-left">
+                  <span class="reward-icon" aria-hidden="true">${escapeHtml(item.icon)}</span>
+                  <div class="student-reward-option-copy">
+                    <span class="reward-title-ja">${escapeHtml(item.titleJa)}</span>
+                    <span class="reward-cost-pill"><span aria-hidden="true">🪙</span> ${escapeHtml(String(item.cost))} コイン</span>
+                  </div>
+                </div>
+                <span class="student-reward-status ${statusClass}">${escapeHtml(statusText)}</span>
+              </button>`;
+          })
+          .join('');
+
+  return `
+    <div class="bank-drawer-backdrop" data-testid="student-rewards-backdrop">
+      <section class="bank-drawer student-rewards-drawer"
+        data-testid="student-rewards-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="ごほうびを えらぼう"
+        tabindex="-1">
+        <div class="bank-drawer-header">
+          <div class="student-rewards-head-row">
+            <h2 class="bank-drawer-title">🎁 ごほうびを えらぼう</h2>
+            <button type="button"
+              class="btn student-rewards-close-btn"
+              data-action="close-student-rewards"
+              data-testid="close-student-rewards-btn">
+              ← もどる
+            </button>
+          </div>
+          <div class="student-wallet-strip" data-testid="student-rewards-wallet">
+            <span>いまの コイン</span>
+            <strong data-testid="student-wallet-coin-balance"><span aria-hidden="true">🪙</span> ${escapeHtml(String(coins))}</strong>
+          </div>
+        </div>
+        <div class="rewards-hub-body">
+          ${renderTalkToParentsCard(payload, selectedReward, coins)}
+          <div class="student-rewards-catalog"
+            role="group"
+            aria-label="ごほうびの いちらん"
+            data-testid="student-rewards-catalog">
+            ${catalogHtml}
+          </div>
+          ${renderSessionReviewSummary(payload)}
+        </div>
+      </section>
+    </div>`;
+}

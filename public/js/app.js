@@ -28,6 +28,10 @@ import {
 import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
+import {
+  buildTalkToParentsCardContent,
+  renderStudentRewardsDrawer,
+} from './studentRewardsView.js';
 import { localizeErrorMessageJa } from './uiErrorMessages.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
@@ -68,6 +72,9 @@ let bankDrawerOpen = false;
 let rewardsHubOpen = false;
 let rewardsHubTab = 'rewards';
 let rewardsHubReturnFocus = 'rewards-hub-toggle';
+let studentRewardsOpen = false;
+let selectedStudentRewardId = null;
+let studentRewardsReturnFocus = 'open-rewards-from-complete';
 let parentUnlocked = false;
 let parentGate = createParentGateChallenge();
 let parentGateError = null;
@@ -142,6 +149,7 @@ function isAutoAdvanceBlocked() {
   return Boolean(
     bankDrawerOpen ||
       rewardsHubOpen ||
+      studentRewardsOpen ||
       feedbackOverlay?.isOpen() ||
       document.visibilityState === 'hidden'
   );
@@ -281,6 +289,8 @@ function dispatchCommand(
     inlineErrorMessage = null;
     const forceClearDrafts = SESSION_RESET_COMMANDS.has(command);
     if (forceClearDrafts) {
+      studentRewardsOpen = false;
+      selectedStudentRewardId = null;
       autoAdvanceController.cancel();
       audioPlayer.stop();
       disarmGiveUp();
@@ -380,6 +390,9 @@ function getDrawerFocusableElements(drawerEl) {
 }
 
 function getActiveDrawerBackdrop() {
+  if (studentRewardsOpen) {
+    return rootEl.querySelector('[data-testid="student-rewards-backdrop"]');
+  }
   if (rewardsHubOpen) {
     return rootEl.querySelector('[data-testid="rewards-hub-backdrop"]');
   }
@@ -390,6 +403,9 @@ function getActiveDrawerBackdrop() {
 }
 
 function getActiveDrawerElement() {
+  if (studentRewardsOpen) {
+    return rootEl.querySelector('[data-testid="student-rewards-drawer"]');
+  }
   if (rewardsHubOpen) {
     return rootEl.querySelector('[data-testid="rewards-hub-drawer"]');
   }
@@ -400,7 +416,7 @@ function getActiveDrawerElement() {
 }
 
 function syncLearningBankModalState() {
-  const anyOpen = bankDrawerOpen || rewardsHubOpen;
+  const anyOpen = bankDrawerOpen || rewardsHubOpen || studentRewardsOpen;
   document.body.classList.toggle('drawer-open', anyOpen);
   const backdrop = getActiveDrawerBackdrop();
   for (const child of rootEl.children) {
@@ -423,18 +439,26 @@ function isElementVisible(el) {
   return rect.width > 0 && rect.height > 0;
 }
 
+function findByTestId(container, testId) {
+  if (!container || typeof testId !== 'string' || !testId) return null;
+  for (const el of container.querySelectorAll('[data-testid]')) {
+    if (el.getAttribute('data-testid') === testId) return el;
+  }
+  return null;
+}
+
 function focusLearningBankDrawer(preferredTestId = null) {
   const drawerEl = getActiveDrawerElement();
   if (!drawerEl) return;
   if (preferredTestId) {
-    const preferredEl = drawerEl.querySelector(`[data-testid="${preferredTestId}"]`);
+    const preferredEl = findByTestId(drawerEl, preferredTestId);
     if (preferredEl && !preferredEl.disabled && isElementVisible(preferredEl)) {
       preferredEl.focus({ preventScroll: true });
       return;
     }
   }
   const closeBtn = drawerEl.querySelector(
-    '[data-testid="close-learning-bank-btn"], [data-testid="close-rewards-hub-btn"]'
+    '[data-testid="close-learning-bank-btn"], [data-testid="close-rewards-hub-btn"], [data-testid="close-student-rewards-btn"]'
   );
   if (closeBtn && !closeBtn.disabled) {
     closeBtn.focus({ preventScroll: true });
@@ -487,6 +511,8 @@ function openLearningBankDrawer() {
     rewardsHubOpen = false;
     resetParentHubTransientState();
   }
+  studentRewardsOpen = false;
+  selectedStudentRewardId = null;
   bankDrawerOpen = true;
   if (currentPayload) {
     render(currentPayload, { focusTarget: 'learning-bank-drawer' });
@@ -497,7 +523,7 @@ function openLearningBankDrawer() {
 
 function closeLearningBankDrawer({ restoreFocus = true } = {}) {
   if (!bankDrawerOpen) {
-    if (!rewardsHubOpen) document.body.classList.remove('drawer-open');
+    if (!rewardsHubOpen && !studentRewardsOpen) document.body.classList.remove('drawer-open');
     return;
   }
   snapshotCurrentPadStrokes();
@@ -516,6 +542,8 @@ function openRewardsHubDrawer(tab = 'rewards', returnFocus = 'rewards-hub-toggle
   snapshotCurrentPadStrokes();
   snapshotReadingDraft();
   bankDrawerOpen = false;
+  studentRewardsOpen = false;
+  selectedStudentRewardId = null;
   rewardsHubOpen = true;
   rewardsHubTab = tab === 'calendar' || tab === 'grade' ? tab : 'rewards';
   rewardsHubReturnFocus = returnFocus;
@@ -540,7 +568,7 @@ function openRewardsHubDrawer(tab = 'rewards', returnFocus = 'rewards-hub-toggle
 
 function closeRewardsHubDrawer({ restoreFocus = true } = {}) {
   if (!rewardsHubOpen) {
-    if (!bankDrawerOpen) document.body.classList.remove('drawer-open');
+    if (!bankDrawerOpen && !studentRewardsOpen) document.body.classList.remove('drawer-open');
     return;
   }
   snapshotCurrentPadStrokes();
@@ -550,6 +578,45 @@ function closeRewardsHubDrawer({ restoreFocus = true } = {}) {
   if (currentPayload) {
     render(currentPayload, {
       focusTarget: restoreFocus ? rewardsHubReturnFocus : null,
+    });
+  } else {
+    syncLearningBankModalState();
+  }
+}
+
+function openStudentRewardsDrawer(returnFocus = 'open-rewards-from-complete') {
+  snapshotCurrentPadStrokes();
+  snapshotReadingDraft();
+  bankDrawerOpen = false;
+  if (rewardsHubOpen) {
+    rewardsHubOpen = false;
+    resetParentHubTransientState();
+  }
+  studentRewardsOpen = true;
+  studentRewardsReturnFocus = returnFocus;
+  const catalog = currentPayload?.rewards?.catalog || [];
+  if (selectedStudentRewardId && !catalog.some((r) => r.id === selectedStudentRewardId)) {
+    selectedStudentRewardId = null;
+  }
+  if (currentPayload) {
+    render(currentPayload, { focusTarget: 'student-rewards-drawer' });
+  } else {
+    syncLearningBankModalState();
+  }
+}
+
+function closeStudentRewardsDrawer({ restoreFocus = true } = {}) {
+  if (!studentRewardsOpen) {
+    if (!bankDrawerOpen && !rewardsHubOpen) document.body.classList.remove('drawer-open');
+    return;
+  }
+  snapshotCurrentPadStrokes();
+  snapshotReadingDraft();
+  studentRewardsOpen = false;
+  selectedStudentRewardId = null;
+  if (currentPayload) {
+    render(currentPayload, {
+      focusTarget: restoreFocus ? studentRewardsReturnFocus : null,
     });
   } else {
     syncLearningBankModalState();
@@ -948,6 +1015,7 @@ function renderTopbar(payload, designSlug) {
             data-hub-tab="rewards"
             data-testid="rewards-hub-toggle"
             aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
+            aria-label="コイン ${coins}まい・おとなのごほうび交換を ひらく"
             title="おとなのごほうびショップを ひらく（コインを ごほうびと 交換）">
             <span class="coin-wallet-icon" aria-hidden="true">🪙</span>
             <strong class="coin-wallet-count" data-testid="topbar-coin-count">${coins}</strong>
@@ -1938,8 +2006,13 @@ function renderSessionComplete(payload) {
   const isReinf = sp?.source === 'reinforcement' || Boolean(sp?.isReinforcement);
   const readingCount = payload.learningBank.allGrades.readingCount;
   const writingCount = payload.learningBank.allGrades.writingCount;
+  const hasBankItems = readingCount > 0 || writingCount > 0;
   const prevReview = payload.previousReview;
+  const hasPrevReview = Boolean(prevReview?.available);
   const totalCoins = payload.rewards?.coins || 0;
+  const rules = payload.rewards?.rules || {};
+  const cleanCoinReward = Number.isFinite(rules.CLEAN_CORRECT) ? rules.CLEAN_CORRECT : 10;
+  const minEffortCoinReward = Number.isFinite(rules.MIN_EFFORT_COINS) ? rules.MIN_EFFORT_COINS : 1;
   const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
   const summaryJaAnnotated =
     sp?.completionSummaryJaAnnotated ||
@@ -1965,64 +2038,138 @@ function renderSessionComplete(payload) {
         }
       );
 
+  const bankButtonsMarkup = (className) => `
+    ${
+      readingCount > 0
+        ? `<button type="button" class="${className}" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="review-reading-bank-from-complete">
+             📖 読みの れんしゅう (${readingCount})
+           </button>`
+        : ''
+    }
+    ${
+      writingCount > 0
+        ? `<button type="button" class="${className}" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="review-writing-bank-from-complete">
+             ✏️ 書きの れんしゅう (${writingCount})
+           </button>`
+        : ''
+    }`;
+
+  let reviewDecisionHtml = '';
+  if (hasPrevReview) {
+    reviewDecisionHtml = `
+      <div class="complete-decision-card is-review" data-testid="complete-decision-review">
+        <div class="complete-decision-copy">
+          <span class="complete-decision-badge">🪙 +${minEffortCoinReward}〜${cleanCoinReward} コインが もらえるよ！</span>
+          <h3 class="complete-decision-title">まちがえたところを ふくしゅう</h3>
+          <p class="complete-decision-desc">さっきの ${prevReview.count}もんに もう1かい チャレンジ！</p>
+        </div>
+        <button type="button"
+          class="btn btn-primary complete-decision-btn"
+          data-action="start-previous-review"
+          data-testid="start-previous-review-from-complete">
+          🔁 まえの れんしゅう (${prevReview.count})
+        </button>
+      </div>`;
+  } else if (hasBankItems) {
+    reviewDecisionHtml = `
+      <div class="complete-decision-card is-review" data-testid="complete-decision-review">
+        <div class="complete-decision-copy">
+          <span class="complete-decision-badge">🪙 +${minEffortCoinReward}〜${cleanCoinReward} コインが もらえるよ！</span>
+          <h3 class="complete-decision-title">まちがえたところを ふくしゅう</h3>
+          <p class="complete-decision-desc">れんしゅうリストを クリアして コインを ゲットしよう！</p>
+        </div>
+        <div class="complete-decision-btn-group">
+          ${bankButtonsMarkup('btn btn-primary complete-decision-btn')}
+        </div>
+      </div>`;
+  } else {
+    reviewDecisionHtml = `
+      <div class="complete-decision-card is-review" data-testid="complete-decision-review">
+        <div class="complete-decision-copy">
+          <span class="complete-decision-badge">✨ まちがえ ゼロ！</span>
+          <h3 class="complete-decision-title">もう1かい チャレンジ</h3>
+          <p class="complete-decision-desc">つづけて れんしゅうすると さらに コインが もらえるよ！</p>
+        </div>
+        <button type="button"
+          class="btn btn-primary complete-decision-btn"
+          data-action="restart-curriculum"
+          data-testid="restart-session-btn">
+          🔀 ${payload.preferences.grade}年生を もう1回（まぜる）
+        </button>
+      </div>`;
+  }
+
+  const rewardDecisionHtml = !EMBED_MODE
+    ? `
+      <div class="complete-decision-card is-reward" data-testid="complete-decision-reward">
+        <div class="complete-decision-copy">
+          <span class="complete-decision-badge is-coin">🪙 いま ${totalCoins} コイン</span>
+          <h3 class="complete-decision-title">ごほうびを えらぶ</h3>
+          <p class="complete-decision-desc">おうちの ひとと いっしょに みて おはなししよう！</p>
+        </div>
+        <button type="button"
+          class="btn btn-success complete-decision-btn"
+          data-action="open-student-rewards"
+          data-testid="open-rewards-from-complete"
+          aria-haspopup="dialog"
+          aria-expanded="${studentRewardsOpen ? 'true' : 'false'}">
+          🎁 ごほうびを えらぶ (${totalCoins} 🪙)
+        </button>
+      </div>`
+    : '';
+
+  const showRestartInSecondary = hasPrevReview || hasBankItems;
+  const secondaryActionsHtml = `
+    <div class="complete-secondary-actions" data-testid="complete-secondary-actions">
+      ${
+        !EMBED_MODE
+          ? `<button type="button" class="btn complete-secondary-btn" data-action="toggle-split-flip" data-testid="flip-and-replay-btn">
+               🔄 読み書き入替でもう1回
+             </button>`
+          : ''
+      }
+      ${
+        showRestartInSecondary
+          ? `<button type="button" class="btn complete-secondary-btn" data-action="restart-curriculum" data-testid="restart-session-btn">
+               🔀 ${payload.preferences.grade}年生を もう1回（まぜる）
+             </button>`
+          : ''
+      }
+      ${hasPrevReview && hasBankItems ? bankButtonsMarkup('btn complete-secondary-btn') : ''}
+    </div>`;
+
   return `
-    <section class="card complete-card tier-${escapeHtml(tier)}" data-testid="session-complete-card" data-completion-tier="${escapeHtml(tier)}">
+    <section class="card complete-card tier-${escapeHtml(tier)}" data-testid="session-complete-card" data-completion-tier="${escapeHtml(tier)}" tabindex="-1">
       ${completionHeroHtml}
       <h2>${headingHtml}</h2>
       ${renderCompanionBuddy(payload.companion, payload.preferences.grade)}
-      <p style="color:var(--ink-muted);margin:0;" data-testid="session-complete-summary">
+      <p class="complete-summary-text" data-testid="session-complete-summary">
         ${renderUiJa(summaryJaAnnotated, payload.preferences.grade)}
       </p>
-      <div class="complete-stats">
-        <div class="stat-pill coin-stat" data-testid="session-complete-coins">
-          <strong>🪙 +${sp.coinsEarnedThisSession || 0}</strong>
-          <span>もらったコイン${sp.completionBonusCoins > 0 ? `（ボーナス +${sp.completionBonusCoins}）` : ''}</span>
-        </div>
-        <div class="stat-pill streak-stat" data-testid="session-complete-streak">
-          <strong>🔥 ${streakDays}日</strong>
-          <span>れんぞく学習</span>
-        </div>
-        <div class="stat-pill"><strong>${sp.cleanCorrectCount}</strong><span>バッチリせいかい</span></div>
-        <div class="stat-pill"><strong>${sp.hintedCount}</strong><span>ヒント</span></div>
-        <div class="stat-pill"><strong>${sp.giveUpCount}</strong><span>こたえをみた</span></div>
-        <div class="stat-pill"><strong>${sp.skipCount}</strong><span>スキップ</span></div>
+      <div class="complete-decision-grid ${EMBED_MODE ? 'is-single-choice' : ''}" data-testid="complete-decision-grid">
+        ${reviewDecisionHtml}
+        ${rewardDecisionHtml}
       </div>
-      <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
-        ${
-          prevReview?.available
-            ? `<button type="button" class="btn btn-giveup" data-action="start-previous-review" data-testid="start-previous-review-from-complete">
-                 🔁 まえの れんしゅう (${prevReview.count})
-               </button>`
-            : ''
-        }
-        ${
-          !EMBED_MODE
-            ? `<button type="button" class="btn btn-primary" data-action="toggle-split-flip" data-testid="flip-and-replay-btn">
-                 🔄 読み書き入替でもう1回
-               </button>
-               <button type="button" class="btn btn-success" data-action="open-rewards-hub" data-hub-tab="rewards" data-testid="open-rewards-from-complete">
-                 🎁 ごほうびショップ (${totalCoins} 🪙)
-               </button>`
-            : ''
-        }
-        <button type="button" class="btn ${isSkippedAll ? 'btn-primary' : ''}" data-action="restart-curriculum" data-testid="restart-session-btn">
-          🔀 ${payload.preferences.grade}年生を もう1回（まぜる）
-        </button>
-        ${
-          readingCount > 0
-            ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="review-reading-bank-from-complete">
-                 📖 読みの れんしゅう (${readingCount})
-               </button>`
-            : ''
-        }
-        ${
-          writingCount > 0
-            ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="review-writing-bank-from-complete">
-                 ✏️ 書きの れんしゅう (${writingCount})
-               </button>`
-            : ''
-        }
+      <div class="complete-stats" data-testid="complete-stats">
+        <div class="complete-stats-inline">
+          <span class="complete-stat-chip" data-testid="session-complete-coins">
+            🪙 +${sp.coinsEarnedThisSession || 0} もらったコイン${sp.completionBonusCoins > 0 ? `（ボーナス +${sp.completionBonusCoins}）` : ''}
+          </span>
+          <span class="complete-stat-chip" data-testid="session-complete-streak">
+            🔥 ${streakDays}日 れんぞく学習
+          </span>
+        </div>
+        <details class="complete-stats-details" data-testid="complete-stats-details">
+          <summary class="complete-stats-toggle" data-testid="complete-stats-toggle">くわしい きろくを みる</summary>
+          <div class="complete-stats-breakdown">
+            <span class="complete-stat-detail"><strong>${sp.cleanCorrectCount}</strong> バッチリせいかい</span>
+            <span class="complete-stat-detail"><strong>${sp.hintedCount}</strong> ヒント</span>
+            <span class="complete-stat-detail"><strong>${sp.giveUpCount}</strong> こたえをみた</span>
+            <span class="complete-stat-detail"><strong>${sp.skipCount}</strong> スキップ</span>
+          </div>
+        </details>
       </div>
+      ${secondaryActionsHtml}
     </section>`;
 }
 
@@ -2417,21 +2564,126 @@ function wireEvents(payload) {
     });
   });
 
-  rootEl.querySelectorAll('[data-action="start-previous-review"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const launchedFromDrawer = bankDrawerOpen;
-      bankDrawerOpen = false;
-      if (rewardsHubOpen) {
-        rewardsHubOpen = false;
-        resetParentHubTransientState();
-      }
-      resetWritingCardState();
-      clearReadingDraft();
-      dispatchCommand(
-        'start_previous_review',
-        {},
-        { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
+  const wireReviewLaunchHandlers = (container) => {
+    container.querySelectorAll('[data-action="start-previous-review"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const launchedFromDrawer = bankDrawerOpen || studentRewardsOpen;
+        bankDrawerOpen = false;
+        studentRewardsOpen = false;
+        selectedStudentRewardId = null;
+        if (rewardsHubOpen) {
+          rewardsHubOpen = false;
+          resetParentHubTransientState();
+        }
+        resetWritingCardState();
+        clearReadingDraft();
+        dispatchCommand(
+          'start_previous_review',
+          {},
+          { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
+        );
+      });
+    });
+
+    container.querySelectorAll('[data-action="start-reinforcement"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const launchedFromDrawer = bankDrawerOpen || studentRewardsOpen;
+        bankDrawerOpen = false;
+        studentRewardsOpen = false;
+        selectedStudentRewardId = null;
+        if (rewardsHubOpen) {
+          rewardsHubOpen = false;
+          resetParentHubTransientState();
+        }
+        resetWritingCardState();
+        clearReadingDraft();
+        const targetMode = btn.dataset.mode || payload.preferences.mode;
+        dispatchCommand(
+          'start_reinforcement',
+          {
+            mode: targetMode,
+            chained: targetMode === 'chained',
+            scope: btn.dataset.scope || 'all',
+          },
+          { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
+        );
+      });
+    });
+  };
+
+  const syncStudentRewardsSelectionInPlace = () => {
+    const drawer = rootEl.querySelector('[data-testid="student-rewards-drawer"]');
+    if (!drawer || !currentPayload) return;
+    const coins = currentPayload.rewards?.coins || 0;
+    const catalog = Array.isArray(currentPayload.rewards?.catalog)
+      ? currentPayload.rewards.catalog
+      : [];
+    const selectedReward = selectedStudentRewardId
+      ? catalog.find((r) => r.id === selectedStudentRewardId) || null
+      : null;
+
+    const guidanceEl = drawer.querySelector('[data-testid="talk-to-parents-guidance"]');
+    if (guidanceEl) {
+      const { className, innerHtml } = buildTalkToParentsCardContent(
+        currentPayload,
+        selectedReward,
+        coins
       );
+      guidanceEl.className = className;
+      guidanceEl.innerHTML = innerHtml;
+      wireReviewLaunchHandlers(guidanceEl);
+    }
+
+    drawer.querySelectorAll('[data-action="select-student-reward"]').forEach((btn) => {
+      const id = btn.dataset.rewardId || '';
+      const item = catalog.find((r) => r.id === id);
+      if (!item) return;
+      const canAfford = coins >= item.cost;
+      const missing = Math.max(0, item.cost - coins);
+      const isSelected = Boolean(selectedReward && selectedReward.id === item.id);
+      btn.classList.toggle('selected', isSelected);
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      const statusEl = btn.querySelector('.student-reward-status');
+      if (statusEl) {
+        statusEl.className = `student-reward-status ${isSelected ? 'is-selected' : canAfford ? 'is-ready' : 'is-saving'}`;
+        statusEl.textContent = isSelected
+          ? '✓ えらび中'
+          : canAfford
+            ? 'えらべるよ'
+            : `あと ${missing} コイン`;
+      }
+    });
+  };
+
+  wireReviewLaunchHandlers(rootEl);
+
+  rootEl.querySelectorAll('[data-action="open-student-rewards"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openStudentRewardsDrawer(btn.dataset.testid || 'open-rewards-from-complete');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="close-student-rewards"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      closeStudentRewardsDrawer();
+    });
+  });
+
+  const studentRewardsBackdrop = rootEl.querySelector('[data-testid="student-rewards-backdrop"]');
+  if (studentRewardsBackdrop) {
+    studentRewardsBackdrop.addEventListener('click', (e) => {
+      if (e.target === studentRewardsBackdrop) {
+        closeStudentRewardsDrawer();
+      }
+    });
+  }
+
+  rootEl.querySelectorAll('[data-action="select-student-reward"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rewardId = btn.dataset.rewardId || null;
+      if (!rewardId) return;
+      selectedStudentRewardId = selectedStudentRewardId === rewardId ? null : rewardId;
+      syncStudentRewardsSelectionInPlace();
     });
   });
 
@@ -2616,29 +2868,6 @@ function wireEvents(payload) {
       if (currentPayload) {
         render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
       }
-    });
-  });
-
-  rootEl.querySelectorAll('[data-action="start-reinforcement"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const launchedFromDrawer = bankDrawerOpen;
-      bankDrawerOpen = false;
-      if (rewardsHubOpen) {
-        rewardsHubOpen = false;
-        resetParentHubTransientState();
-      }
-      resetWritingCardState();
-      clearReadingDraft();
-      const targetMode = btn.dataset.mode || payload.preferences.mode;
-      dispatchCommand(
-        'start_reinforcement',
-        {
-          mode: targetMode,
-          chained: targetMode === 'chained',
-          scope: btn.dataset.scope || 'all',
-        },
-        { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
-      );
     });
   });
 
@@ -2913,7 +3142,7 @@ function updateRomajiPreview(rawValue) {
 }
 
 function applyPostRenderFocus(payload, focusTarget) {
-  if (bankDrawerOpen || rewardsHubOpen) {
+  if (bankDrawerOpen || rewardsHubOpen || studentRewardsOpen) {
     const preferredTestId =
       typeof focusTarget === 'string' && focusTarget.startsWith('drawer:')
         ? focusTarget.slice(7)
@@ -2928,6 +3157,19 @@ function applyPostRenderFocus(payload, focusTarget) {
     const toggleBtn = rootEl.querySelector('[data-testid="learning-bank-toggle"]');
     if (toggleBtn) {
       toggleBtn.focus({ preventScroll: true });
+    }
+    return;
+  }
+
+  if (focusTarget === 'open-rewards-from-complete') {
+    const btn = rootEl.querySelector('[data-testid="open-rewards-from-complete"]');
+    if (btn && isElementVisible(btn)) {
+      btn.focus({ preventScroll: true });
+      return;
+    }
+    const completeCard = rootEl.querySelector('[data-testid="session-complete-card"]');
+    if (completeCard) {
+      completeCard.focus({ preventScroll: true });
     }
     return;
   }
@@ -2993,7 +3235,7 @@ function applyPostRenderFocus(payload, focusTarget) {
 
 function handleGlobalFocusIn(e) {
   if (feedbackOverlay?.isOpen()) return;
-  if (!bankDrawerOpen && !rewardsHubOpen) return;
+  if (!bankDrawerOpen && !rewardsHubOpen && !studentRewardsOpen) return;
   const drawerEl = getActiveDrawerElement();
   if (!drawerEl) return;
   if (e.target instanceof Node && !drawerEl.contains(e.target)) {
@@ -3005,7 +3247,7 @@ function handleGlobalKeydown(e) {
   if (feedbackOverlay?.isOpen()) return;
   if (e.isComposing || e.keyCode === 229) return;
 
-  if (e.key === 'Tab' && (bankDrawerOpen || rewardsHubOpen)) {
+  if (e.key === 'Tab' && (bankDrawerOpen || rewardsHubOpen || studentRewardsOpen)) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     trapLearningBankTabKey(e);
     return;
@@ -3014,7 +3256,10 @@ function handleGlobalKeydown(e) {
   if (e.repeat) return;
 
   if (e.key === 'Escape') {
-    if (rewardsHubOpen) {
+    if (studentRewardsOpen) {
+      e.preventDefault();
+      closeStudentRewardsDrawer();
+    } else if (rewardsHubOpen) {
       e.preventDefault();
       closeRewardsHubDrawer();
     } else if (bankDrawerOpen) {
@@ -3026,7 +3271,7 @@ function handleGlobalKeydown(e) {
 
   if (e.key !== 'Enter') return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-  if (bankDrawerOpen || rewardsHubOpen) return;
+  if (bankDrawerOpen || rewardsHubOpen || studentRewardsOpen) return;
 
   const card = currentPayload?.card;
   if (!card || card.mode !== 'reading' || !card.attempt?.canAdvance) return;
@@ -3058,7 +3303,7 @@ function handleGlobalSelectStart(e) {
   if (
     el &&
     el.closest(
-      '#feedback-root, [data-testid="rewards-hub-drawer"], input, textarea, select, [contenteditable="true"]'
+      '#feedback-root, [data-testid="rewards-hub-drawer"], [data-testid="student-rewards-drawer"], input, textarea, select, [contenteditable="true"]'
     )
   ) {
     return;
@@ -3197,6 +3442,10 @@ function render(
       calendarYear,
       calendarMonth,
     })}
+    ${renderStudentRewardsDrawer(payload, {
+      open: studentRewardsOpen,
+      selectedRewardId: selectedStudentRewardId,
+    })}
     ${renderGardenRibbon(payload)}
     ${renderSessionStrip(payload)}
     ${renderSessionOrderBar(payload)}
@@ -3267,6 +3516,10 @@ initStateStore()
         const nextPayload = buildSduiPayload(nextState);
         const clearDrafts =
           Boolean(meta?.reset) || shouldClearLocalCardDrafts(currentPayload, nextPayload);
+        if (meta?.reset) {
+          studentRewardsOpen = false;
+          selectedStudentRewardId = null;
+        }
         if (clearDrafts) {
           resetWritingCardState();
           clearReadingDraft();

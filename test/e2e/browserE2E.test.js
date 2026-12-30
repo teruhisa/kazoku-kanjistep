@@ -9201,6 +9201,457 @@ test('FB-011: Rendered app UI uses Japanese across reading, companion, writing, 
   }
 });
 
+
+test('FB-012: toned-down stats, two-decision complete card, gate-free student reward selection, and gated Parent Hub coin redemption', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb012-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  function parseRgb(str) {
+    const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+  }
+
+  function contrastRatio(fgRgb, bgRgb) {
+    const lum = (rgb) => {
+      const [r, g, b] = rgb.map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const l1 = Math.max(lum(fgRgb), lum(bgRgb));
+    const l2 = Math.min(lum(fgRgb), lum(bgRgb));
+    return (l1 + 0.05) / (l2 + 0.05);
+  }
+
+  const FORBIDDEN_EN =
+    '\\b(Parent Hub|Parent Mode|Parent Gate|Parent Approval|Parent Only|Unlock|Redeem|Available Coins|Select Grade|OK|Cancel|Close|Review|Reward)\\b';
+
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1407,
+      height: 1083,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // Finish Grade 1 reading_only with 1 give_up (so previousReview is available + coins earned cleanly)
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('set_design_candidate', { designCandidate: 'pencil-workbench' });
+      app.dispatchCommand('start_session', { grade: 1, sessionOrder: 'reading_only', source: 'curriculum' });
+      app.dispatchCommand('give_up', {});
+      app.dispatchCommand('next_item', {});
+      while (!app.getState().sessionProgress?.finished) {
+        const exp = app.getState().card.readingExercise.expectedReading;
+        app.dispatchCommand('submit_reading', { answer: exp });
+        app.dispatchCommand('next_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+
+    // 1. Toned-down stats, hanamaru preserved, two-decision grid focused, accurate coin range badge, secondary actions demoted
+    const completeState = await browser.evaluate(`(() => {
+      const card = document.querySelector('[data-testid="session-complete-card"]');
+      const details = document.querySelector('[data-testid="complete-stats-details"]');
+      const toggle = document.querySelector('[data-testid="complete-stats-toggle"]');
+      const reviewCard = document.querySelector('[data-testid="complete-decision-review"]');
+      const rewardCard = document.querySelector('[data-testid="complete-decision-reward"]');
+      const reviewBadge = reviewCard.querySelector('.complete-decision-badge');
+      const reviewBtn = document.querySelector('[data-testid="start-previous-review-from-complete"]');
+      const rewardBtn = document.querySelector('[data-testid="open-rewards-from-complete"]');
+      const flipBtn = document.querySelector('[data-testid="flip-and-replay-btn"]');
+      const restartBtn = document.querySelector('[data-testid="restart-session-btn"]');
+      const toggleRect = toggle.getBoundingClientRect();
+      const reviewRect = reviewBtn.getBoundingClientRect();
+      const rewardRect = rewardBtn.getBoundingClientRect();
+      const flipRect = flipBtn.getBoundingClientRect();
+      const restartRect = restartBtn.getBoundingClientRect();
+      const coinsSpan = document.querySelector('[data-testid="session-complete-coins"]');
+      return {
+        hasHanamaru: Boolean(card.querySelector('[data-testid="hanamaru-stamp"]')),
+        hasOldStatPills: card.querySelectorAll('.stat-pill').length,
+        detailsInitiallyOpen: Boolean(details?.open),
+        toggleText: toggle?.textContent?.trim() || '',
+        toggleH: Math.round(toggleRect.height),
+        toggleColors: [getComputedStyle(toggle).color, getComputedStyle(card).backgroundColor],
+        reviewBadgeText: reviewBadge?.textContent?.trim() || '',
+        reviewBadgeColors: [getComputedStyle(reviewBadge).color, getComputedStyle(reviewBadge).backgroundColor],
+        reviewCardTitle: reviewCard?.querySelector('.complete-decision-title')?.textContent?.trim() || '',
+        rewardCardTitle: rewardCard?.querySelector('.complete-decision-title')?.textContent?.trim() || '',
+        reviewBtnLabel: reviewBtn?.textContent?.trim() || '',
+        rewardBtnLabel: rewardBtn?.textContent?.trim() || '',
+        reviewBtnSize: { w: Math.round(reviewRect.width), h: Math.round(reviewRect.height) },
+        rewardBtnSize: { w: Math.round(rewardRect.width), h: Math.round(rewardRect.height) },
+        flipBtnSize: { w: Math.round(flipRect.width), h: Math.round(flipRect.height) },
+        restartBtnSize: { w: Math.round(restartRect.width), h: Math.round(restartRect.height) },
+        flipColors: [getComputedStyle(flipBtn).color, getComputedStyle(flipBtn).backgroundColor],
+        secondaryHasFlip: Boolean(document.querySelector('[data-testid="complete-secondary-actions"] [data-testid="flip-and-replay-btn"]')),
+        secondaryHasRestart: Boolean(document.querySelector('[data-testid="complete-secondary-actions"] [data-testid="restart-session-btn"]')),
+        coinsFontSize: parseFloat(getComputedStyle(coinsSpan).fontSize),
+        coinsColor: getComputedStyle(coinsSpan).color,
+        cardBg: getComputedStyle(card).backgroundColor,
+        rewardBtnBg: getComputedStyle(rewardBtn).backgroundColor,
+        rewardBtnColor: getComputedStyle(rewardBtn).color,
+        restartCount: document.querySelectorAll('[data-testid="restart-session-btn"]').length,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        coinsBefore: window.__KANJI_APP__.getState().rewards.coins,
+        hasForbiddenEn: new RegExp(${JSON.stringify(FORBIDDEN_EN)}, 'i').test(card.innerText),
+      };
+    })()`);
+
+    assert.equal(completeState.hasHanamaru, true, 'FB-010 hanamaru stamp must be preserved');
+    assert.equal(completeState.hasOldStatPills, 0, 'Loud 6-tile KPI stat-pills must be removed');
+    assert.equal(completeState.detailsInitiallyOpen, false, 'Granular stats must start collapsed');
+    assert.match(completeState.toggleText, /くわしい きろく/);
+    assert.ok(completeState.toggleH >= 44, `Stats toggle must be >= 44px tall (got ${completeState.toggleH})`);
+    assert.match(completeState.reviewBadgeText, /\+1〜10 コインが もらえるよ/);
+    assert.match(completeState.reviewCardTitle, /ふくしゅう/);
+    assert.match(completeState.rewardCardTitle, /ごほうび/);
+    assert.match(completeState.reviewBtnLabel, /まえの れんしゅう \(1\)/);
+    assert.match(completeState.rewardBtnLabel, /ごほうびを えらぶ/);
+    assert.ok(completeState.reviewBtnSize.w >= 44 && completeState.reviewBtnSize.h >= 44);
+    assert.ok(completeState.rewardBtnSize.w >= 44 && completeState.rewardBtnSize.h >= 44);
+    assert.ok(completeState.flipBtnSize.w >= 44 && completeState.flipBtnSize.h >= 44);
+    assert.ok(completeState.restartBtnSize.w >= 44 && completeState.restartBtnSize.h >= 44);
+    assert.equal(completeState.secondaryHasFlip, true);
+    assert.equal(completeState.secondaryHasRestart, true);
+    assert.equal(completeState.restartCount, 1);
+    assert.ok(completeState.coinsFontSize <= 14, `Toned-down stats text must stay compact (got ${completeState.coinsFontSize}px)`);
+    assert.ok(contrastRatio(parseRgb(completeState.coinsColor), parseRgb(completeState.cardBg)) >= 4.5);
+    assert.ok(contrastRatio(parseRgb(completeState.rewardBtnColor), parseRgb(completeState.rewardBtnBg)) >= 4.5);
+    assert.ok(contrastRatio(parseRgb(completeState.toggleColors[0]), parseRgb(completeState.toggleColors[1])) >= 4.5);
+    assert.ok(contrastRatio(parseRgb(completeState.reviewBadgeColors[0]), parseRgb(completeState.reviewBadgeColors[1])) >= 4.5);
+    assert.ok(contrastRatio(parseRgb(completeState.flipColors[0]), parseRgb(completeState.flipColors[1])) >= 4.5);
+    assert.equal(completeState.overflowX, false);
+    assert.equal(completeState.hasForbiddenEn, false);
+
+    // Expand details and confirm granular counts remain readable
+    await browser.evaluate(`document.querySelector('[data-testid="complete-stats-toggle"]').click()`);
+    const expandedDetailsText = await browser.evaluate(
+      `document.querySelector('[data-testid="complete-stats-details"]')?.textContent?.replace(/\\s+/g, ' ').trim() || ''`
+    );
+    assert.match(expandedDetailsText, /バッチリせいかい/);
+    assert.match(expandedDetailsText, /こたえをみた/);
+
+    // 2. Open student reward selection view -> NO parent gate, NO redeem button, talk-to-parents guidance!
+    await browser.evaluate(`document.querySelector('[data-testid="open-rewards-from-complete"]').click()`);
+    await browser.waitForSelector('[data-testid="student-rewards-drawer"]');
+
+    const drawerAudit = await browser.evaluate(`(() => {
+      const drawer = document.querySelector('[data-testid="student-rewards-drawer"]');
+      const backdrop = document.querySelector('[data-testid="student-rewards-backdrop"]');
+      const option = document.querySelector('[data-testid="student-reward-option-tv-15"]');
+      const closeBtn = document.querySelector('[data-testid="close-student-rewards-btn"]');
+      const guidanceEl = document.querySelector('[data-testid="talk-to-parents-guidance"]');
+      const optRect = option.getBoundingClientRect();
+      const closeRect = closeBtn.getBoundingClientRect();
+      const nonBackdropChildren = [...document.getElementById('app').children].filter((el) => el !== backdrop);
+      const allBackgroundInert = nonBackdropChildren.length > 0 && nonBackdropChildren.every((el) => el.inert && el.getAttribute('aria-hidden') === 'true');
+      return {
+        hasParentGate: Boolean(drawer.querySelector('[data-testid="parent-gate-panel"], [data-testid="parent-gate-question"], [data-testid="parent-gate-input"], [data-testid="parent-gate-unlock-btn"]')),
+        hasRedeemBtn: Boolean(drawer.querySelector('[data-action="redeem-reward"], [data-testid^="redeem-reward-btn-"]')),
+        hasAddForm: Boolean(drawer.querySelector('[data-testid="add-parent-reward-form"]')),
+        hasOldHiddenLabel: drawer.innerText.includes('🔒 おとな'),
+        guidance: guidanceEl?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+        guidanceRole: guidanceEl?.getAttribute('role') || null,
+        guidanceLive: guidanceEl?.getAttribute('aria-live') || null,
+        hasReviewNote: Boolean(drawer.querySelector('[data-testid="student-review-summary-note"]')),
+        optionSize: { w: Math.round(optRect.width), h: Math.round(optRect.height) },
+        optionColors: [getComputedStyle(option).color, getComputedStyle(option).backgroundColor],
+        closeSize: { w: Math.round(closeRect.width), h: Math.round(closeRect.height) },
+        focusedId: document.activeElement?.getAttribute('data-testid') || null,
+        bodyDrawerOpen: document.body.classList.contains('drawer-open'),
+        allBackgroundInert,
+        hasForbiddenEn: new RegExp(${JSON.stringify(FORBIDDEN_EN)}, 'i').test(drawer.innerText),
+      };
+    })()`);
+
+    assert.equal(drawerAudit.hasParentGate, false, 'Student reward selection must NOT show parent gate');
+    assert.equal(drawerAudit.hasRedeemBtn, false, 'Student reward selection must NOT expose redeem/coin-consume buttons');
+    assert.equal(drawerAudit.hasAddForm, false);
+    assert.equal(drawerAudit.hasOldHiddenLabel, false);
+    assert.match(drawerAudit.guidance, /おうちの ひとと おはなししよう/);
+    assert.match(drawerAudit.guidance, /上の「🪙コイン」ボタン（おとなかくにん）/);
+    assert.equal(drawerAudit.guidanceRole, 'status');
+    assert.equal(drawerAudit.guidanceLive, 'polite');
+    assert.equal(drawerAudit.hasReviewNote, true);
+    assert.ok(drawerAudit.optionSize.w >= 44 && drawerAudit.optionSize.h >= 44);
+    assert.ok(drawerAudit.closeSize.w >= 44 && drawerAudit.closeSize.h >= 44);
+    assert.ok(contrastRatio(parseRgb(drawerAudit.optionColors[0]), parseRgb(drawerAudit.optionColors[1])) >= 4.5);
+    assert.equal(drawerAudit.focusedId, 'close-student-rewards-btn');
+    assert.equal(drawerAudit.bodyDrawerOpen, true);
+    assert.equal(drawerAudit.allBackgroundInert, true);
+    assert.equal(drawerAudit.hasForbiddenEn, false);
+
+    // Shift+Tab AND forward Tab wrap stay strictly trapped inside student-rewards-drawer
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: 8 });
+    const afterShiftTab = await browser.evaluate(`({
+      inDrawer: document.querySelector('[data-testid="student-rewards-drawer"]').contains(document.activeElement),
+      activeId: document.activeElement?.getAttribute('data-testid') || null,
+    })`);
+    assert.equal(afterShiftTab.inDrawer, true, 'Shift+Tab must stay trapped inside student-rewards-drawer');
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    const afterForwardTab = await browser.evaluate(`({
+      inDrawer: document.querySelector('[data-testid="student-rewards-drawer"]').contains(document.activeElement),
+      activeId: document.activeElement?.getAttribute('data-testid') || null,
+    })`);
+    assert.equal(afterForwardTab.inDrawer, true, 'Forward Tab must wrap inside student-rewards-drawer');
+    assert.equal(afterForwardTab.activeId, 'close-student-rewards-btn');
+
+    // Capture live-region node reference before selecting -> verify in-place update + toggle-off on repeat click!
+    const afterSelect = await browser.evaluate(`(() => {
+      const guidanceBefore = document.querySelector('[data-testid="talk-to-parents-guidance"]');
+      const opt = document.querySelector('[data-testid="student-reward-option-tv-15"]');
+      opt.focus();
+      opt.click();
+      const guidanceAfter = document.querySelector('[data-testid="talk-to-parents-guidance"]');
+      const selectedResult = {
+        sameLiveNode: guidanceBefore === guidanceAfter,
+        pressed: opt.getAttribute('aria-pressed'),
+        focusedId: document.activeElement?.getAttribute('data-testid') || null,
+        guidance: guidanceAfter?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+        guidanceContrast: [getComputedStyle(guidanceAfter).color, getComputedStyle(guidanceAfter).backgroundColor],
+        coinsAfter: window.__KANJI_APP__.getState().rewards.coins,
+        redemptionsCount: window.__KANJI_APP__.getState().rewards.redemptions.length,
+      };
+      // Repeat click toggles off cleanly
+      opt.click();
+      selectedResult.pressedAfterToggleOff = opt.getAttribute('aria-pressed');
+      selectedResult.guidanceAfterToggleOff = guidanceAfter?.textContent?.replace(/\\s+/g, ' ').trim() || '';
+      // Re-select so tv-15 remains highlighted
+      opt.click();
+      return selectedResult;
+    })()`);
+    assert.equal(afterSelect.sameLiveNode, true, 'Live region node must persist across selection updates');
+    assert.equal(afterSelect.pressed, 'true');
+    assert.equal(afterSelect.focusedId, 'student-reward-option-tv-15');
+    assert.match(afterSelect.guidance, /テレビ 15ふん/);
+    assert.match(afterSelect.guidance, /おうちの ひとに おはなしして/);
+    assert.match(afterSelect.guidance, /上の「🪙コイン」ボタン（おとなかくにん）で コイン（50）を つかうよ/);
+    assert.ok(contrastRatio(parseRgb(afterSelect.guidanceContrast[0]), parseRgb(afterSelect.guidanceContrast[1])) >= 4.5);
+    assert.equal(afterSelect.coinsAfter, completeState.coinsBefore, 'Selecting a reward must NOT consume coins');
+    assert.equal(afterSelect.redemptionsCount, 0);
+    assert.equal(afterSelect.pressedAfterToggleOff, 'false', 'Repeat click must toggle aria-pressed back to false');
+    assert.match(afterSelect.guidanceAfterToggleOff, /おうちの ひとと おはなししよう/);
+
+    // Escape closes student rewards drawer and restores focus to open-rewards-from-complete
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(40);
+    const afterEsc = await browser.evaluate(`({
+      drawerOpen: Boolean(document.querySelector('[data-testid="student-rewards-drawer"]')),
+      bodyDrawerOpen: document.body.classList.contains('drawer-open'),
+      focusedId: document.activeElement?.getAttribute('data-testid') || null,
+    })`);
+    assert.equal(afterEsc.drawerOpen, false);
+    assert.equal(afterEsc.bodyDrawerOpen, false);
+    assert.equal(afterEsc.focusedId, 'open-rewards-from-complete');
+
+    // Backdrop click closes student rewards drawer cleanly
+    await browser.evaluate(`document.querySelector('[data-testid="open-rewards-from-complete"]').click()`);
+    await browser.waitForSelector('[data-testid="student-rewards-backdrop"]');
+    await browser.evaluate(`(() => {
+      const bd = document.querySelector('[data-testid="student-rewards-backdrop"]');
+      bd.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`);
+    await sleep(40);
+    assert.equal(await browser.evaluate(`Boolean(document.querySelector('[data-testid="student-rewards-drawer"]'))`), false);
+
+    // 3. Always-visible coin wallet button opens Parent Hub directly to gated Rewards tab for consuming coins!
+    await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="parent-gate-panel"]');
+    const lockedRedeem = await browser.evaluate(
+      `document.querySelector('[data-testid="redeem-reward-btn-tv-15"]')?.disabled`
+    );
+    assert.equal(lockedRedeem, true, 'Parent Hub coin redemption must remain gated');
+
+    const prompt = await browser.evaluate(`document.querySelector('[data-testid="parent-gate-question"]').textContent`);
+    const match = prompt.match(/(\d+)\s*×\s*(\d+)/);
+    const answer = Number(match[1]) * Number(match[2]);
+    await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="parent-gate-input"]');
+      inp.value = '${answer}';
+      document.querySelector('[data-testid="parent-gate-unlock-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="parent-gate-unlocked"]');
+    await browser.evaluate(`document.querySelector('[data-testid="redeem-reward-btn-tv-15"]').click()`);
+    await sleep(40);
+    const afterParentRedeem = await browser.evaluate(`({
+      coins: window.__KANJI_APP__.getState().rewards.coins,
+      redemptions: window.__KANJI_APP__.getState().rewards.redemptions.length,
+    })`);
+    assert.equal(afterParentRedeem.coins, completeState.coinsBefore - 50);
+    assert.equal(afterParentRedeem.redemptions, 1);
+
+    // Also redeem bedtime-story (40 coins) so remaining balance is guaranteed < 100 for unaffordable CTA check
+    if (afterParentRedeem.coins >= 100) {
+      await browser.evaluate(`document.querySelector('[data-testid="redeem-reward-btn-bedtime-story"]').click()`);
+      await sleep(40);
+    }
+    const postRedeemCoins = await browser.evaluate(`window.__KANJI_APP__.getState().rewards.coins`);
+    assert.ok(postRedeemCoins < 100, `Expected remaining coins < 100 to test unaffordable reward CTA (got ${postRedeemCoins})`);
+
+    // Close Parent Hub -> auto-relocks
+    await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+    await sleep(40);
+
+    // 3b. Open student rewards drawer when coins < tv-30 cost -> pick tv-30 -> CTA launches previous review cleanly!
+    await browser.evaluate(`document.querySelector('[data-testid="open-rewards-from-complete"]').click()`);
+    await browser.waitForSelector('[data-testid="student-rewards-drawer"]');
+    await browser.evaluate(`document.querySelector('[data-testid="student-reward-option-tv-30"]').click()`);
+    await browser.waitForSelector('[data-testid="student-rewards-review-cta"]');
+    await browser.evaluate(`document.querySelector('[data-testid="student-rewards-review-cta"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const launchedReview = await browser.evaluate(`({
+      drawerOpen: Boolean(document.querySelector('[data-testid="student-rewards-drawer"]')),
+      source: window.__KANJI_APP__.getState().sessionProgress.source,
+    })`);
+    assert.equal(launchedReview.drawerOpen, false);
+    assert.equal(launchedReview.source, 'previous_review');
+
+    // 3c. Writing-mode selectstart exemption for student-rewards-drawer + bank reinforcement launch from complete-decision-review
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_session', { grade: 1, sessionOrder: 'writing_only', source: 'curriculum' });
+      while (!app.getState().sessionProgress?.finished) {
+        app.dispatchCommand('give_up', {});
+        app.dispatchCommand('next_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    // Complete another clean writing session while Learning Bank remains active -> tests Decision 1 bank button!
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_session', { grade: 1, sessionOrder: 'reading_only', source: 'curriculum' });
+      while (!app.getState().sessionProgress?.finished) {
+        const exp = app.getState().card.readingExercise.expectedReading;
+        app.dispatchCommand('submit_reading', { answer: exp });
+        app.dispatchCommand('next_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="review-writing-bank-from-complete"]');
+    // Open student drawer in writing mode via complete card after flipping mode to writing
+    await browser.evaluate(`(() => {
+      document.body.dataset.mode = 'writing';
+      document.querySelector('[data-testid="open-rewards-from-complete"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="student-rewards-drawer"]');
+    const writingExempt = await browser.evaluate(`(() => {
+      const bodyEl = document.querySelector('[data-testid="talk-to-parents-guidance"]');
+      const evt = new Event('selectstart', { bubbles: true, cancelable: true });
+      bodyEl.dispatchEvent(evt);
+      return {
+        prevented: evt.defaultPrevented,
+        userSelect: getComputedStyle(bodyEl).userSelect,
+      };
+    })()`);
+    assert.equal(writingExempt.prevented, false, 'student-rewards-drawer must exempt selectstart in writing mode');
+    assert.notEqual(writingExempt.userSelect, 'none');
+    await browser.evaluate(`document.querySelector('[data-testid="close-student-rewards-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="review-writing-bank-from-complete"]');
+    await browser.evaluate(`document.querySelector('[data-testid="review-writing-bank-from-complete"]').click()`);
+    await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
+    assert.equal(await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.source`), 'reinforcement');
+
+    // 4. Verify 0-error completion card keeps unique restart-session-btn in Decision 1 + mobile/all-3-design layout (including student drawer!)
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('reset_progress', {});
+      app.dispatchCommand('start_session', { grade: 1, sessionOrder: 'reading_only', source: 'curriculum' });
+      while (!app.getState().sessionProgress?.finished) {
+        const exp = app.getState().card.readingExercise.expectedReading;
+        app.dispatchCommand('submit_reading', { answer: exp });
+        app.dispatchCommand('next_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    const cleanAudit = await browser.evaluate(`({
+      reviewBadge: document.querySelector('[data-testid="complete-decision-review"] .complete-decision-badge')?.textContent?.trim() || '',
+      hasRestartInDecision1: Boolean(document.querySelector('[data-testid="complete-decision-review"] [data-testid="restart-session-btn"]')),
+      restartCount: document.querySelectorAll('[data-testid="restart-session-btn"]').length,
+    })`);
+    assert.match(cleanAudit.reviewBadge, /まちがえ ゼロ/);
+    assert.equal(cleanAudit.hasRestartInDecision1, true);
+    assert.equal(cleanAudit.restartCount, 1);
+
+    // Check all 3 designs at 390x844 mobile viewport (zero overflow + contrast + wallet button visible)
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    for (const slug of ['kokugo-notebook', 'pencil-workbench', 'bento-garden']) {
+      await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: '${slug}' })`);
+      await sleep(50);
+      const mobileAudit = await browser.evaluate(`(() => {
+        const reviewCard = document.querySelector('[data-testid="complete-decision-review"]');
+        const rewardCard = document.querySelector('[data-testid="complete-decision-reward"]');
+        const reviewDesc = reviewCard.querySelector('.complete-decision-desc');
+        const coinsSpan = document.querySelector('[data-testid="session-complete-coins"]');
+        const card = document.querySelector('[data-testid="session-complete-card"]');
+        const walletToggle = document.querySelector('[data-testid="rewards-hub-toggle"]');
+        const walletRect = walletToggle.getBoundingClientRect();
+        return {
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+          reviewDescColors: [getComputedStyle(reviewDesc).color, getComputedStyle(reviewCard).backgroundColor],
+          coinsColors: [getComputedStyle(coinsSpan).color, getComputedStyle(card).backgroundColor],
+          stackedVertically: rewardCard.getBoundingClientRect().top >= reviewCard.getBoundingClientRect().bottom - 1,
+          walletVisible: walletRect.width > 0 && walletRect.height > 0 && getComputedStyle(walletToggle).display !== 'none',
+        };
+      })()`);
+      assert.equal(mobileAudit.overflowX, false, `${slug} mobile complete card must not overflow`);
+      assert.equal(mobileAudit.stackedVertically, true, `${slug} mobile decision cards must stack vertically`);
+      assert.equal(mobileAudit.walletVisible, true, `${slug} mobile coin wallet button must remain visible`);
+      assert.ok(contrastRatio(parseRgb(mobileAudit.reviewDescColors[0]), parseRgb(mobileAudit.reviewDescColors[1])) >= 4.5, `${slug} review desc contrast`);
+      assert.ok(contrastRatio(parseRgb(mobileAudit.coinsColors[0]), parseRgb(mobileAudit.coinsColors[1])) >= 4.5, `${slug} toned-down coins contrast`);
+
+      // Also verify student-rewards-drawer on 390x844 mobile across all 3 designs
+      await browser.evaluate(`document.querySelector('[data-testid="open-rewards-from-complete"]').click()`);
+      await browser.waitForSelector('[data-testid="student-rewards-drawer"]');
+      const mobileDrawer = await browser.evaluate(`(() => {
+        const drawer = document.querySelector('[data-testid="student-rewards-drawer"]');
+        const opt = document.querySelector('[data-testid="student-reward-option-tv-15"]');
+        const closeBtn = document.querySelector('[data-testid="close-student-rewards-btn"]');
+        return {
+          overflowX: drawer.scrollWidth > drawer.clientWidth + 1 || document.documentElement.scrollWidth > window.innerWidth,
+          optColors: [getComputedStyle(opt).color, getComputedStyle(opt).backgroundColor],
+          closeNoWrap: getComputedStyle(closeBtn).whiteSpace,
+          closeH: Math.round(closeBtn.getBoundingClientRect().height),
+        };
+      })()`);
+      assert.equal(mobileDrawer.overflowX, false, `${slug} mobile student rewards drawer must not overflow`);
+      assert.equal(mobileDrawer.closeNoWrap, 'nowrap');
+      assert.ok(mobileDrawer.closeH >= 44);
+      assert.ok(contrastRatio(parseRgb(mobileDrawer.optColors[0]), parseRgb(mobileDrawer.optColors[1])) >= 4.5, `${slug} mobile reward option contrast`);
+      await browser.evaluate(`document.querySelector('[data-testid="close-student-rewards-btn"]').click()`);
+      await sleep(30);
+    }
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render larger legible text without overflow', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
     t.skip('Local Google Chrome binary not found');
