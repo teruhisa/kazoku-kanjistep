@@ -1071,25 +1071,35 @@ function renderSessionStrip(payload) {
     sp.comboStreak >= 2
       ? `<span class="combo-pill" data-testid="combo-streak-pill">🔥 ${sp.comboStreak}れんぞく</span>`
       : '';
+  const transitionBanner = !sp.finished ? sp.sectionTransitionBanner || null : null;
+  const hasTransition = Boolean(
+    transitionBanner && (transitionBanner.messageJa || transitionBanner.messageEn)
+  );
+  const transitionNoticeHtml = hasTransition
+    ? renderSessionTransitionNotice(transitionBanner)
+    : '';
 
   return `
-    <div class="session-strip" data-testid="session-strip">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span class="${badgeClass}" data-testid="session-source-badge">
-          ${badgeLabel}
-        </span>
-        <span>Card <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
-        ${comboBadge}
-        ${isReinf || isPrevReview ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">Return to Grade ${payload.preferences.grade}</button>` : ''}
+    <div class="session-strip${hasTransition ? ' has-section-transition' : ''}" data-testid="session-strip">
+      <div class="session-strip-row">
+        <div class="session-strip-meta">
+          <span class="${badgeClass}" data-testid="session-source-badge">
+            ${badgeLabel}
+          </span>
+          <span>Card <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
+          ${comboBadge}
+          ${isReinf || isPrevReview ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">Return to Grade ${payload.preferences.grade}</button>` : ''}
+        </div>
+        <div class="progress-track"
+          role="progressbar"
+          aria-label="Session progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="${pct}">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
       </div>
-      <div class="progress-track"
-        role="progressbar"
-        aria-label="Session progress"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        aria-valuenow="${pct}">
-        <div class="progress-fill" style="width:${pct}%"></div>
-      </div>
+      ${transitionNoticeHtml}
     </div>`;
 }
 
@@ -1154,16 +1164,21 @@ function renderSessionOrderBar(payload) {
     </div>`;
 }
 
-function renderSectionTransitionBanner(payload) {
-  const banner = payload.sessionProgress?.sectionTransitionBanner;
-  if (!banner) return '';
+function renderSessionTransitionNotice(banner) {
+  if (!banner || (!banner.messageJa && !banner.messageEn)) return '';
   return `
-    <div class="section-transition-banner" data-testid="section-transition-banner" role="status">
-      <span aria-hidden="true">🎉</span>
-      <div>
-        <strong>${escapeHtml(banner.messageJa)}</strong>
-        <span>${escapeHtml(banner.messageEn)}</span>
-      </div>
+    <div class="session-transition-notice"
+      data-testid="session-transition-notice"
+      data-from-mode="${escapeHtml(banner.fromMode || '')}"
+      data-to-mode="${escapeHtml(banner.toMode || '')}"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true">
+      <span class="session-transition-icon" aria-hidden="true">🎉</span>
+      <span class="session-transition-copy">
+        ${banner.messageJa ? `<strong>${escapeHtml(banner.messageJa)}</strong>` : ''}
+        ${banner.messageEn ? `<span class="session-transition-en">${escapeHtml(banner.messageEn)}</span>` : ''}
+      </span>
     </div>`;
 }
 
@@ -1516,7 +1531,6 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
     <main class="practice-stage reading-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="reading-card">
         ${eyebrowHtml}
-        ${renderSectionTransitionBanner(payload)}
         ${renderCompanionBuddy(payload.companion, effectiveGrade)}
 
         <div class="sentence-box" data-testid="sentence-display">
@@ -1691,7 +1705,6 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
     <main class="practice-stage writing-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="writing-prompt-pane">
         ${eyebrowHtml}
-        ${renderSectionTransitionBanner(payload)}
         ${renderCompanionBuddy(payload.companion, effectiveGrade)}
 
         <div class="sentence-box" data-testid="sentence-display">

@@ -423,13 +423,77 @@ body[data-design="bento-garden"] .garden-ribbon {
 /* Session Status Strip */
 .session-strip {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.session-strip-row {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+}
+
+.session-strip-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.session-strip.has-section-transition {
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ECFDF5 0%, #FEF3C7 100%);
+  border: 1.5px solid #059669;
+  color: #065F46;
+}
+
+.session-strip.has-section-transition .progress-track {
+  background: rgba(6, 95, 70, 0.16);
+}
+
+.session-strip.has-section-transition .progress-fill {
+  background: #047857;
+}
+
+.session-transition-notice {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(6, 95, 70, 0.18);
+  color: #065F46;
   font-size: 12.5px;
-  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.session-transition-icon {
+  flex-shrink: 0;
+}
+
+.session-transition-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.session-transition-copy strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: #065F46;
+}
+
+.session-transition-en {
+  font-size: 12px;
+  color: #047857;
+  overflow-wrap: break-word;
 }
 
 .session-badge {
@@ -2992,29 +3056,6 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
   background: #DDD6FE;
 }
 
-.section-transition-banner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  margin-bottom: 10px;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #ECFDF5 0%, #FEF3C7 100%);
-  border: 1.5px solid #10B981;
-  color: #065F46;
-  font-size: 13px;
-}
-
-.section-transition-banner strong {
-  display: block;
-  font-size: 14px;
-}
-
-.section-transition-banner span {
-  font-size: 12px;
-  color: #047857;
-}
-
 .coin-award-row {
   display: flex;
   flex-wrap: wrap;
@@ -3987,8 +4028,24 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
     font-size: 11.5px;
     min-width: 38px;
   }
-  .session-strip {
+  .session-strip:not(.has-section-transition) {
     display: none;
+  }
+  .session-strip.has-section-transition {
+    padding: 6px 10px;
+    gap: 4px;
+  }
+  .session-strip.has-section-transition .session-strip-meta {
+    display: none;
+  }
+  .session-strip.has-section-transition .progress-track {
+    min-width: 0;
+    max-width: none;
+    height: 6px;
+  }
+  .session-strip.has-section-transition .session-transition-notice {
+    padding-top: 4px;
+    font-size: 12px;
   }
   .session-order-bar {
     display: none;

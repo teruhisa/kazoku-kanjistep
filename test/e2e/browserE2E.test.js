@@ -7543,3 +7543,269 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-007: section transition notice is consolidated into the session progress strip across modes, reloads, and viewports', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb007-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  async function measureTransitionStrip() {
+    return browser.evaluate(`(() => {
+      const toRect = (el) => {
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return {
+          left: b.left,
+          top: b.top,
+          right: b.right,
+          bottom: b.bottom,
+          width: b.width,
+          height: b.height,
+        };
+      };
+      const strip = document.querySelector('[data-testid="session-strip"]');
+      const notice = strip?.querySelector('[data-testid="session-transition-notice"]');
+      const jaEl = notice?.querySelector('strong');
+      const enEl = notice?.querySelector('.session-transition-en');
+      const progress = strip?.querySelector('[role="progressbar"]');
+      const pane = document.querySelector('[data-testid="writing-prompt-pane"], [data-testid="reading-card"]');
+      const primaryBtn = document.querySelector('[data-testid="check-writing-btn"], [data-testid="next-item-btn"]');
+      const stripStyle = strip ? getComputedStyle(strip) : null;
+      return {
+        design: document.body.dataset.design,
+        itemId: window.__KANJI_APP__?.getState()?.card?.itemId,
+        mode: window.__KANJI_APP__?.getState()?.card?.mode,
+        attemptStatus: window.__KANJI_APP__?.getState()?.card?.attempt?.status,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        legacyBannerCount: document.querySelectorAll('[data-testid="section-transition-banner"], .section-transition-banner').length,
+        paneContainsLegacyBanner: Boolean(pane?.querySelector('[data-testid="section-transition-banner"], .section-transition-banner')),
+        paneContainsNotice: Boolean(pane?.querySelector('[data-testid="session-transition-notice"]')),
+        stripDisplay: stripStyle?.display || null,
+        stripHasClass: Boolean(strip?.classList.contains('has-section-transition')),
+        stripRect: toRect(strip),
+        noticeExists: Boolean(notice),
+        noticeRect: toRect(notice),
+        noticeRole: notice?.getAttribute('role') || null,
+        noticeAriaLive: notice?.getAttribute('aria-live') || null,
+        noticeAriaAtomic: notice?.getAttribute('aria-atomic') || null,
+        noticeFromMode: notice?.getAttribute('data-from-mode') || null,
+        noticeToMode: notice?.getAttribute('data-to-mode') || null,
+        noticeText: notice?.textContent?.trim().replace(/\\s+/g, ' ') || '',
+        jaColor: jaEl ? getComputedStyle(jaEl).color : null,
+        enColor: enEl ? getComputedStyle(enEl).color : null,
+        jaRect: toRect(jaEl),
+        enRect: toRect(enEl),
+        progressLabel: progress?.getAttribute('aria-label') || null,
+        progressValueNow: progress?.getAttribute('aria-valuenow') || null,
+        progressRect: toRect(progress),
+        paneRect: toRect(pane),
+        primaryBtnRect: toRect(primaryBtn),
+      };
+    })()`);
+  }
+
+  function parseRgb(rgbStr) {
+    const m = String(rgbStr || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  }
+
+  function contrastRatio(fgRgb, bgHex) {
+    const bg = [
+      parseInt(bgHex.slice(1, 3), 16),
+      parseInt(bgHex.slice(3, 5), 16),
+      parseInt(bgHex.slice(5, 7), 16),
+    ];
+    const lum = (rgb) => {
+      const c = rgb.map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    };
+    const [hi, lo] = [lum(fgRgb), lum(bg)].sort((a, b) => b - a);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  async function completeFirstSectionToTransition(sessionOrder) {
+    await browser.evaluate(`(async () => {
+      window.localStorage.clear();
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('select_grade', { grade: 1 });
+      app.dispatchCommand('set_session_order', { sessionOrder: ${JSON.stringify(sessionOrder)} });
+      let guard = 0;
+      while (!app.getState().sessionProgress?.sectionTransitionBanner && guard++ < 10) {
+        app.dispatchCommand('skip_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-transition-notice"]');
+    await sleep(100);
+  }
+
+  try {
+    // 1. Exact FB-007 repro: 1407x1083 pencil-workbench reading_first -> g1-07 (森林) correct
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1407,
+      height: 1083,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="grade-tab-1"]');
+    await completeFirstSectionToTransition('reading_first');
+
+    await browser.evaluate(`(async () => {
+      const { parseSvgPathToPoints } = await import('/src/domain/strokeMatcher.js');
+      const app = window.__KANJI_APP__;
+      const boxes = app.getState().card.writingExercise.boxes;
+      const boxStrokes = boxes.map((b) =>
+        b.strokeData.strokes.map((s) => parseSvgPathToPoints(s.d))
+      );
+      app.dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
+    })()`);
+    await sleep(120);
+
+    const g107Desktop = await measureTransitionStrip();
+    assert.equal(g107Desktop.design, 'pencil-workbench');
+    assert.equal(g107Desktop.itemId, 'g1-07');
+    assert.equal(g107Desktop.mode, 'writing');
+    assert.equal(g107Desktop.attemptStatus, 'correct');
+    assert.equal(g107Desktop.overflowX, false);
+    assert.equal(g107Desktop.legacyBannerCount, 0, 'Standalone section-transition-banner must be removed');
+    assert.equal(g107Desktop.paneContainsLegacyBanner, false);
+    assert.equal(g107Desktop.paneContainsNotice, false, 'Transition notice must live in session-strip, not prompt pane');
+    assert.equal(g107Desktop.stripHasClass, true);
+    assert.equal(g107Desktop.noticeExists, true);
+    assert.equal(g107Desktop.noticeRole, 'status');
+    assert.equal(g107Desktop.noticeAriaLive, 'polite');
+    assert.equal(g107Desktop.noticeAriaAtomic, 'true');
+    assert.equal(g107Desktop.noticeFromMode, 'reading');
+    assert.equal(g107Desktop.noticeToMode, 'writing');
+    assert.match(g107Desktop.noticeText, /読みセクション クリア！つぎは 書きチャレンジだよ！/);
+    assert.match(g107Desktop.noticeText, /Reading section complete! Now time for the Writing section!/);
+    assert.equal(g107Desktop.progressLabel, 'Session progress');
+    assert.equal(g107Desktop.progressValueNow, '50');
+    assert.ok(
+      g107Desktop.stripRect.bottom <= g107Desktop.paneRect.top + 1,
+      'Consolidated session-strip must sit strictly above writing-prompt-pane'
+    );
+    assert.ok(
+      g107Desktop.noticeRect.right <= g107Desktop.stripRect.right + 1 &&
+        g107Desktop.noticeRect.bottom <= g107Desktop.stripRect.bottom + 1,
+      'Transition notice must remain bounded inside session-strip'
+    );
+    assert.ok(
+      Math.abs(g107Desktop.jaRect.top - g107Desktop.enRect.top) <= 4,
+      `JA and EN transition copy should share one horizontal row on desktop (ja.top=${g107Desktop.jaRect.top}, en.top=${g107Desktop.enRect.top})`
+    );
+    const jaRgb = parseRgb(g107Desktop.jaColor);
+    const enRgb = parseRgb(g107Desktop.enColor);
+    for (const bgHex of ['#ECFDF5', '#FEF3C7']) {
+      assert.ok(contrastRatio(jaRgb, bgHex) >= 4.5, `JA text contrast on ${bgHex} must be >= 4.5`);
+      assert.ok(contrastRatio(enRgb, bgHex) >= 4.5, `EN text contrast on ${bgHex} must be >= 4.5`);
+    }
+
+    // 2. Reload keeps transition notice inside session-strip
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="session-transition-notice"]');
+    const afterReload = await measureTransitionStrip();
+    assert.equal(afterReload.itemId, 'g1-07');
+    assert.equal(afterReload.legacyBannerCount, 0);
+    assert.equal(afterReload.noticeExists, true);
+    assert.equal(afterReload.paneContainsNotice, false);
+
+    // 3. iPad Landscape (1024x768) keeps primary action button above the fold during transition
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(120);
+    const ipadTransition = await measureTransitionStrip();
+    assert.equal(ipadTransition.overflowX, false);
+    assert.equal(ipadTransition.noticeExists, true);
+    assert.equal(ipadTransition.legacyBannerCount, 0);
+    assert.ok(
+      ipadTransition.primaryBtnRect && ipadTransition.primaryBtnRect.bottom <= 768,
+      `Primary canvas button must remain above 768px fold on iPad Landscape during transition (bottom=${ipadTransition.primaryBtnRect?.bottom})`
+    );
+
+    // 4. Other design candidates render cleanly without overflow or standalone banner
+    for (const designSlug of ['kokugo-notebook', 'bento-garden']) {
+      await browser.evaluate(
+        `window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: ${JSON.stringify(designSlug)} })`
+      );
+      await browser.waitForSelector(`body[data-design="${designSlug}"]`);
+      await sleep(80);
+      const other = await measureTransitionStrip();
+      assert.equal(other.overflowX, false, `${designSlug} must not overflow horizontally`);
+      assert.equal(other.legacyBannerCount, 0);
+      assert.equal(other.noticeExists, true);
+      assert.equal(other.paneContainsNotice, false);
+    }
+
+    // 5. Mobile (390x844) & ultra-narrow (320x640) keep transition strip visible and non-overflowing
+    for (const vp of [
+      { width: 390, height: 844, label: 'mobile 390' },
+      { width: 320, height: 640, label: 'narrow 320' },
+    ]) {
+      await browser.send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width,
+        height: vp.height,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await sleep(120);
+      const mobileTransition = await measureTransitionStrip();
+      assert.equal(mobileTransition.overflowX, false, `${vp.label} must not overflow horizontally`);
+      assert.notEqual(mobileTransition.stripDisplay, 'none', `${vp.label} must display transition strip`);
+      assert.equal(mobileTransition.noticeExists, true);
+      assert.ok(
+        mobileTransition.noticeRect.right <= mobileTransition.stripRect.right + 1,
+        `${vp.label}: notice must fit inside session-strip`
+      );
+    }
+
+    // 6. Advancing past transition card clears notice and restores mobile KID-06 compact collapse
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('next_item', {})`);
+    await sleep(120);
+    const nextCardMobile = await measureTransitionStrip();
+    assert.equal(nextCardMobile.stripHasClass, false);
+    assert.equal(nextCardMobile.noticeExists, false);
+    assert.equal(nextCardMobile.stripDisplay, 'none', 'Non-transition card must keep mobile session-strip hidden');
+
+    // 7. Reverse chained order (writing_first) consolidates W->R transition into session-strip, not reading-card
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1407,
+      height: 1083,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await completeFirstSectionToTransition('writing_first');
+    const reverseTransition = await measureTransitionStrip();
+    assert.equal(reverseTransition.mode, 'reading');
+    assert.equal(reverseTransition.legacyBannerCount, 0);
+    assert.equal(reverseTransition.paneContainsNotice, false);
+    assert.equal(reverseTransition.noticeExists, true);
+    assert.equal(reverseTransition.noticeFromMode, 'writing');
+    assert.equal(reverseTransition.noticeToMode, 'reading');
+    assert.ok(reverseTransition.stripRect.bottom <= reverseTransition.paneRect.top + 1);
+    assert.match(reverseTransition.noticeText, /書きセクション クリア！つぎは 読みチャレンジだよ！/);
+    assert.match(reverseTransition.noticeText, /Writing section complete! Now time for the Reading section!/);
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
