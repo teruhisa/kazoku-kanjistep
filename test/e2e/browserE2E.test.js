@@ -3657,9 +3657,16 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       `QA-040: Opening drawer must cause zero layout shift (before=${qa040StageTopBefore}, after=${qa040PopulatedOpen.stageTopAfter})`
     );
 
-    // Full forward Tab cycle (last -> first -> second -> last) strictly inside drawer
+    // Full forward Tab cycle strictly inside drawer (wraps cleanly across all populated drawer buttons)
+    const drawerBtnIds = await browser.evaluate(
+      `[...document.querySelectorAll('[data-testid="learning-bank-drawer"] button:not([disabled])')].map((b) => b.dataset.testid)`
+    );
+    assert.ok(drawerBtnIds.includes('practice-reading-bank-btn'));
+    assert.ok(drawerBtnIds.includes('practice-writing-bank-btn'));
+    assert.equal(drawerBtnIds[drawerBtnIds.length - 1], 'close-learning-bank-btn');
+
     const forwardTabOrder = [];
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < drawerBtnIds.length + 1; i += 1) {
       await pressTab(false);
       const step = await browser.evaluate(`(() => {
         const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
@@ -3673,18 +3680,13 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }
     assert.deepEqual(
       forwardTabOrder,
-      [
-        'practice-reading-bank-btn',
-        'practice-writing-bank-btn',
-        'close-learning-bank-btn',
-        'practice-reading-bank-btn',
-      ],
+      [...drawerBtnIds, drawerBtnIds[0]],
       'QA-040: Forward Tab must wrap cleanly across drawer focusables'
     );
 
-    // Full backward Shift+Tab cycle (first -> last -> second -> first) strictly inside drawer
+    // Full backward Shift+Tab cycle (first -> last -> ... -> first) strictly inside drawer
     const backwardTabOrder = [];
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < drawerBtnIds.length; i += 1) {
       await pressTab(true);
       const step = await browser.evaluate(`(() => {
         const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
@@ -3698,11 +3700,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }
     assert.deepEqual(
       backwardTabOrder,
-      [
-        'close-learning-bank-btn',
-        'practice-writing-bank-btn',
-        'practice-reading-bank-btn',
-      ],
+      [...drawerBtnIds].reverse(),
       'QA-040: Shift+Tab must wrap cleanly backward across drawer focusables'
     );
 
@@ -3710,7 +3708,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`document.activeElement?.blur()`);
     await pressTab(false);
     const recoveredForward = await browser.evaluate(`document.activeElement?.dataset?.testid || document.activeElement?.tagName`);
-    assert.equal(recoveredForward, 'practice-reading-bank-btn', 'QA-040: Tab from outside drawer must redirect to first drawer focusable');
+    assert.equal(recoveredForward, drawerBtnIds[0], 'QA-040: Tab from outside drawer must redirect to first drawer focusable');
 
     await browser.evaluate(`document.activeElement?.blur()`);
     await pressTab(true);
@@ -5772,6 +5770,221 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     })`);
     assert.ok(writingSkipClear.padCounts.every((n) => n === 0), 'Writing Skip must clear drawn strokes on next card');
     assert.equal(writingSkipClear.checkDisabled, true);
+
+    // 28. Gamification (Coins + Parent Reward Shop), Non-Overlapping Chained Sessions (R->W, W->R, Interleaved, Flip), 復習, and Parent Streak Calendar
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="session-order-bar"]');
+
+    // 28a. Fresh visit defaults to chained Reading->Writing with 0 kanji overlap (6 Reading + 6 Writing = 12)
+    const chainedDefault = await browser.evaluate(`(() => {
+      const s = window.__KANJI_APP__.getState();
+      return {
+        order: s.preferences.sessionOrder,
+        isChained: s.preferences.isChained,
+        overlapCount: s.splitInfo.overlapCount,
+        readingCount: s.sessionProgress.readingTotal,
+        writingCount: s.sessionProgress.writingTotal,
+        totalItems: s.sessionProgress.totalItems,
+        coins: s.rewards.coins,
+      };
+    })()`);
+    assert.equal(chainedDefault.order, 'reading_first');
+    assert.equal(chainedDefault.isChained, true);
+    assert.equal(chainedDefault.overlapCount, 0);
+    assert.equal(chainedDefault.readingCount, 6);
+    assert.equal(chainedDefault.writingCount, 6);
+    assert.equal(chainedDefault.totalItems, 12);
+    assert.equal(chainedDefault.coins, 0);
+
+    // Switch to Interleaved -> Step 0 is Reading (g1-01), answer cleanly (+10 coins), Next -> Step 1 is Writing (g1-07, non-overlapping!)
+    await browser.evaluate(`document.querySelector('[data-testid="order-btn-interleaved"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'gakkou';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="coin-award-badge"]');
+    const afterFirstCoin = await browser.evaluate(`({
+      coinBadgeText: document.querySelector('[data-testid="coin-award-badge"]')?.textContent || '',
+      topbarCoins: document.querySelector('[data-testid="topbar-coin-count"]')?.textContent?.trim(),
+      topbarStreak: document.querySelector('[data-testid="topbar-streak-count"]')?.textContent?.trim(),
+    })`);
+    assert.match(afterFirstCoin.coinBadgeText, /\+10/);
+    assert.equal(afterFirstCoin.topbarCoins, '10');
+    assert.equal(afterFirstCoin.topbarStreak, '1日');
+
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    const interleavedStep1 = await browser.evaluate(`({
+      bodyMode: document.body.dataset.mode,
+      itemId: window.__KANJI_APP__.getState().card.itemId,
+      mode: window.__KANJI_APP__.getState().card.mode,
+    })`);
+    assert.equal(interleavedStep1.bodyMode, 'writing', 'Interleaved step 1 must automatically switch into Writing Mode');
+    assert.equal(interleavedStep1.mode, 'writing');
+    assert.equal(interleavedStep1.itemId, 'g1-07', 'Interleaved Writing step must draw from non-overlapping Writing half');
+
+    // Flag this Writing item via Give Up -> switch to Writing-First -> 復習 (Previous Review) button appears!
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="stroke-order-demo"]');
+    await browser.evaluate(`document.querySelector('[data-testid="order-btn-writing_first"]').click()`);
+    await browser.waitForSelector('[data-testid="start-previous-review-btn"]');
+    const prevReviewBtnText = await browser.evaluate(
+      `document.querySelector('[data-testid="start-previous-review-btn"]')?.textContent?.trim()`
+    );
+    assert.match(prevReviewBtnText, /前回の復習 \(1\)/);
+
+    // Launch 復習 session -> queues exactly the flagged Writing item (g1-07)
+    await browser.evaluate(`document.querySelector('[data-testid="start-previous-review-btn"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    const inPrevReview = await browser.evaluate(`(() => {
+      const s = window.__KANJI_APP__.getState();
+      return {
+        source: s.sessionProgress.source,
+        totalItems: s.sessionProgress.totalItems,
+        itemId: s.card.itemId,
+        mode: s.card.mode,
+      };
+    })()`);
+    assert.equal(inPrevReview.source, 'previous_review');
+    assert.equal(inPrevReview.totalItems, 1);
+    assert.equal(inPrevReview.itemId, 'g1-07');
+    assert.equal(inPrevReview.mode, 'writing');
+
+    // 28b. Seed 60 coins + multi-day study history (including a skipped day) -> test Parent Gate TV-time exchange & Parent Calendar
+    await browser.evaluate(`(() => {
+      const key = 'jyouyou_kanji_learner.state.v1';
+      const raw = JSON.parse(window.localStorage.getItem(key) || '{}');
+      const today = window.__KANJI_APP__.getState().streakCalendar.todayDateKey;
+      const shift = (dateKey, delta) => {
+        const [y, m, d] = dateKey.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, m - 1, d + delta));
+        return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+      };
+      const d3 = shift(today, -3);
+      const d1 = shift(today, -1);
+      raw.rewards = { ...(raw.rewards || {}), coins: 60, lifetimeCoins: 60, spentCoins: 0 };
+      raw.studyHistory = {
+        [d3]: { date: d3, itemsAnswered: 12, sessionsCompleted: 1, coinsEarned: 120, readingDone: 6, writingDone: 6 },
+        // d2 (today - 2) intentionally skipped!
+        [d1]: { date: d1, itemsAnswered: 12, sessionsCompleted: 1, coinsEarned: 120, readingDone: 6, writingDone: 6 },
+        [today]: { date: today, itemsAnswered: 6, sessionsCompleted: 0, coinsEarned: 60, readingDone: 6, writingDone: 0 },
+      };
+      window.localStorage.setItem(key, JSON.stringify(raw));
+    })()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="rewards-hub-toggle"]');
+
+    // Switch to Writing Mode BEFORE opening Rewards Hub -> verify #app Writing selection shield does NOT block Rewards Hub inputs!
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+
+    // Open Parent Rewards Hub while in Writing Mode -> verify locked + selectable inputs -> solve multiplication gate -> redeem 15 min TV Time (50 coins)
+    await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="rewards-hub-drawer"]');
+    const beforeUnlock = await browser.evaluate(`(() => {
+      const gateInp = document.querySelector('[data-testid="parent-gate-input"]');
+      const evt = new Event('selectstart', { bubbles: true, cancelable: true });
+      gateInp.dispatchEvent(evt);
+      return {
+        bodyMode: document.body.dataset.mode,
+        inputUserSelect: getComputedStyle(gateInp).userSelect,
+        inputSelectStartPrevented: evt.defaultPrevented,
+        wallet: document.querySelector('[data-testid="wallet-coin-balance"]')?.textContent?.trim(),
+        tvDisabled: document.querySelector('[data-testid="redeem-reward-btn-tv-15"]')?.disabled,
+        question: document.querySelector('[data-testid="parent-gate-question"]')?.textContent?.trim(),
+      };
+    })()`);
+    assert.equal(beforeUnlock.bodyMode, 'writing');
+    assert.notEqual(beforeUnlock.inputUserSelect, 'none', 'Rewards Hub input must stay selectable in Writing Mode (CSS specificity)');
+    assert.equal(beforeUnlock.inputSelectStartPrevented, false);
+    assert.equal(beforeUnlock.wallet, '🪙 60');
+    assert.equal(beforeUnlock.tvDisabled, true, 'Redeem button must be locked until parent solves gate');
+
+    const gateMatch = beforeUnlock.question.match(/(\d+)\s*×\s*(\d+)/);
+    assert.ok(gateMatch, `Expected multiplication prompt, got ${beforeUnlock.question}`);
+    const gateAnswer = Number(gateMatch[1]) * Number(gateMatch[2]);
+
+    await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="parent-gate-input"]');
+      inp.value = '${gateAnswer}';
+      document.querySelector('[data-testid="parent-gate-unlock-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="parent-gate-unlocked"]');
+
+    await browser.evaluate(`document.querySelector('[data-testid="redeem-reward-btn-tv-15"]').click()`);
+    await browser.waitForSelector('[data-testid="redemption-history-list"]');
+    const afterRedeemUi = await browser.evaluate(`({
+      wallet: document.querySelector('[data-testid="wallet-coin-balance"]')?.textContent?.trim(),
+      historyText: document.querySelector('[data-testid="redemption-history-list"]')?.textContent || '',
+    })`);
+    assert.equal(afterRedeemUi.wallet, '🪙 10', 'Redeeming 50-coin TV Time from 60 coins must leave 10 coins');
+    assert.match(afterRedeemUi.historyText, /テレビ 15ふん/);
+
+    // Invalid whitespace custom reward shows visible error banner inside modal (not hidden behind inert #app)
+    await browser.evaluate(`(() => {
+      const form = document.querySelector('[data-testid="add-parent-reward-form"]');
+      form.querySelector('[data-testid="new-reward-title-ja"]').value = '   ';
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    })()`);
+    await browser.waitForSelector('[data-testid="reward-error-banner"]');
+    const drawerErrText = await browser.evaluate(`document.querySelector('[data-testid="reward-error-banner"]')?.textContent || ''`);
+    assert.match(drawerErrText, /Reward title is required/i);
+
+    // Switch to Parent Streak Calendar tab -> verify 2-day streak (d1 + today) and skipped day (d2) highlighted!
+    await browser.evaluate(`document.querySelector('[data-testid="hub-tab-calendar"]').click()`);
+    await browser.waitForSelector('[data-testid="streak-calendar-grid"]');
+    const calCheckMeta = await browser.evaluate(`(() => {
+      const today = window.__KANJI_APP__.getState().streakCalendar.todayDateKey;
+      const [y, m, d] = today.split('-').map(Number);
+      const dt2 = new Date(Date.UTC(y, m - 1, d - 2));
+      const d2Key = dt2.getUTCFullYear() + '-' + String(dt2.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt2.getUTCDate()).padStart(2, '0');
+      return { d2Key, sameMonth: dt2.getUTCMonth() + 1 === m };
+    })()`);
+    if (!calCheckMeta.sameMonth) {
+      await browser.evaluate(`document.querySelector('[data-testid="cal-prev-month-btn"]').click()`);
+      await sleep(40);
+    }
+    const calUi = await browser.evaluate(`(() => {
+      const d2Cell = document.querySelector('[data-testid="cal-day-${calCheckMeta.d2Key}"]');
+      return {
+        streakText: document.querySelector('[data-testid="streak-current-days"]')?.textContent?.trim(),
+        d2Status: d2Cell?.dataset?.dayStatus || null,
+        skippedSummary: document.querySelector('[data-testid="skipped-days-summary"]')?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(calUi.streakText, '🔥 2日');
+    assert.equal(calUi.d2Status, 'skipped', 'Skipped day must be visibly marked data-day-status="skipped" in parent calendar');
+    assert.match(calUi.skippedSummary, /スキップした日/);
+
+    // Close Rewards Hub -> reopen -> verify Parent Gate automatically re-locked!
+    await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+    await sleep(40);
+    await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="parent-gate-panel"]');
+    const relockedCheck = await browser.evaluate(`({
+      hasGatePanel: Boolean(document.querySelector('[data-testid="parent-gate-panel"]')),
+      hasUnlockedBanner: Boolean(document.querySelector('[data-testid="parent-gate-unlocked"]')),
+    })`);
+    assert.equal(relockedCheck.hasGatePanel, true, 'Parent Gate must automatically re-lock after closing Rewards Hub');
+    assert.equal(relockedCheck.hasUnlockedBanner, false);
+    await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+    await sleep(40);
+
+    // Verify clicking Writing tab from reading_first enters standalone writing_only, and clicking Reading tab from writing_only enters standalone reading_only
+    await browser.evaluate(`document.querySelector('[data-testid="order-btn-reading_first"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    const afterStandaloneWrite = await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`);
+    assert.equal(afterStandaloneWrite, 'writing_only', 'Clicking Writing tab from reading_first must switch to standalone writing_only');
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    const afterStandaloneRead = await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`);
+    assert.equal(afterStandaloneRead, 'reading_only', 'Clicking Reading tab from writing_only must switch to standalone reading_only');
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);

@@ -13,6 +13,7 @@ import { createLocalStateStore, createMemoryStateStore } from './clientStateStor
 import { buildCardSessionKey, shouldClearLocalCardDrafts } from './cardDraftSync.js';
 import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
+import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
@@ -45,6 +46,16 @@ let feedbackOverlay = null;
 let feedbackBadgeState = { activeCount: 0, totalCount: 0, hasUpdateReady: false, isOpen: false };
 let currentPayload = null;
 let bankDrawerOpen = false;
+let rewardsHubOpen = false;
+let rewardsHubTab = 'rewards';
+let rewardsHubReturnFocus = 'rewards-hub-toggle';
+let parentUnlocked = false;
+let parentGate = createParentGateChallenge();
+let parentGateError = null;
+let rewardStatusMessage = null;
+let rewardErrorMessage = null;
+let calendarYear = null;
+let calendarMonth = null;
 let inlineErrorMessage = null;
 let teacherOverlayHidden = false;
 let activePads = []; // KanjiCanvasPad[]
@@ -60,8 +71,11 @@ let cachedReadingDraft = '';
 const SESSION_RESET_COMMANDS = new Set([
   'select_grade',
   'set_mode',
+  'set_session_order',
+  'toggle_split_flip',
   'start_session',
   'start_reinforcement',
+  'start_previous_review',
   'give_up',
   'skip_item',
   'next_item',
@@ -181,12 +195,33 @@ function getDrawerFocusableElements(drawerEl) {
   });
 }
 
+function getActiveDrawerBackdrop() {
+  if (rewardsHubOpen) {
+    return rootEl.querySelector('[data-testid="rewards-hub-backdrop"]');
+  }
+  if (bankDrawerOpen) {
+    return rootEl.querySelector('[data-testid="learning-bank-backdrop"]');
+  }
+  return null;
+}
+
+function getActiveDrawerElement() {
+  if (rewardsHubOpen) {
+    return rootEl.querySelector('[data-testid="rewards-hub-drawer"]');
+  }
+  if (bankDrawerOpen) {
+    return rootEl.querySelector('[data-testid="learning-bank-drawer"]');
+  }
+  return null;
+}
+
 function syncLearningBankModalState() {
-  document.body.classList.toggle('drawer-open', bankDrawerOpen);
-  const backdrop = rootEl.querySelector('[data-testid="learning-bank-backdrop"]');
+  const anyOpen = bankDrawerOpen || rewardsHubOpen;
+  document.body.classList.toggle('drawer-open', anyOpen);
+  const backdrop = getActiveDrawerBackdrop();
   for (const child of rootEl.children) {
     if (child === backdrop) continue;
-    if (bankDrawerOpen) {
+    if (anyOpen) {
       child.setAttribute('aria-hidden', 'true');
       child.inert = true;
     } else {
@@ -197,9 +232,11 @@ function syncLearningBankModalState() {
 }
 
 function focusLearningBankDrawer() {
-  const drawerEl = rootEl.querySelector('[data-testid="learning-bank-drawer"]');
+  const drawerEl = getActiveDrawerElement();
   if (!drawerEl) return;
-  const closeBtn = drawerEl.querySelector('[data-testid="close-learning-bank-btn"]');
+  const closeBtn = drawerEl.querySelector(
+    '[data-testid="close-learning-bank-btn"], [data-testid="close-rewards-hub-btn"]'
+  );
   if (closeBtn && !closeBtn.disabled) {
     closeBtn.focus({ preventScroll: true });
     return;
@@ -213,7 +250,7 @@ function focusLearningBankDrawer() {
 }
 
 function trapLearningBankTabKey(e) {
-  const drawerEl = rootEl.querySelector('[data-testid="learning-bank-drawer"]');
+  const drawerEl = getActiveDrawerElement();
   if (!drawerEl) return;
   const focusables = getDrawerFocusableElements(drawerEl);
   e.preventDefault();
@@ -235,10 +272,22 @@ function trapLearningBankTabKey(e) {
   focusables[nextIdx].focus({ preventScroll: true });
 }
 
+function resetParentHubTransientState() {
+  parentUnlocked = false;
+  parentGate = createParentGateChallenge(Date.now() + 17);
+  parentGateError = null;
+  rewardStatusMessage = null;
+  rewardErrorMessage = null;
+}
+
 function openLearningBankDrawer() {
   if (bankDrawerOpen) return;
   snapshotCurrentPadStrokes();
   snapshotReadingDraft();
+  if (rewardsHubOpen) {
+    rewardsHubOpen = false;
+    resetParentHubTransientState();
+  }
   bankDrawerOpen = true;
   if (currentPayload) {
     render(currentPayload, { focusTarget: 'learning-bank-drawer' });
@@ -249,7 +298,7 @@ function openLearningBankDrawer() {
 
 function closeLearningBankDrawer({ restoreFocus = true } = {}) {
   if (!bankDrawerOpen) {
-    document.body.classList.remove('drawer-open');
+    if (!rewardsHubOpen) document.body.classList.remove('drawer-open');
     return;
   }
   snapshotCurrentPadStrokes();
@@ -258,6 +307,50 @@ function closeLearningBankDrawer({ restoreFocus = true } = {}) {
   if (currentPayload) {
     render(currentPayload, {
       focusTarget: restoreFocus ? 'learning-bank-toggle' : null,
+    });
+  } else {
+    syncLearningBankModalState();
+  }
+}
+
+function openRewardsHubDrawer(tab = 'rewards', returnFocus = 'rewards-hub-toggle') {
+  snapshotCurrentPadStrokes();
+  snapshotReadingDraft();
+  bankDrawerOpen = false;
+  rewardsHubOpen = true;
+  rewardsHubTab = tab === 'calendar' ? 'calendar' : 'rewards';
+  rewardsHubReturnFocus = returnFocus;
+  parentGateError = null;
+  rewardStatusMessage = null;
+  rewardErrorMessage = null;
+  if (!parentUnlocked) {
+    parentGate = createParentGateChallenge();
+  }
+  if (currentPayload) {
+    const todayKey = currentPayload.streakCalendar?.todayDateKey;
+    if ((!calendarYear || !calendarMonth) && typeof todayKey === 'string') {
+      const [y, m] = todayKey.split('-').map(Number);
+      calendarYear = y;
+      calendarMonth = m;
+    }
+    render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+  } else {
+    syncLearningBankModalState();
+  }
+}
+
+function closeRewardsHubDrawer({ restoreFocus = true } = {}) {
+  if (!rewardsHubOpen) {
+    if (!bankDrawerOpen) document.body.classList.remove('drawer-open');
+    return;
+  }
+  snapshotCurrentPadStrokes();
+  snapshotReadingDraft();
+  rewardsHubOpen = false;
+  resetParentHubTransientState();
+  if (currentPayload) {
+    render(currentPayload, {
+      focusTarget: restoreFocus ? rewardsHubReturnFocus : null,
     });
   } else {
     syncLearningBankModalState();
@@ -749,14 +842,60 @@ function renderSessionStrip(payload) {
       ? Math.max(0, Math.min(100, Math.round(((sp.finished ? sp.totalItems : sp.currentIndex) / sp.totalItems) * 100)))
       : 0;
   const isReinf = sp.source === 'reinforcement';
+  const isPrevReview = sp.source === 'previous_review';
+
+  let badgeLabel = `📚 ${escapeHtml(payload.activeGradeMeta.labelJa)} (${escapeHtml(payload.activeGradeMeta.labelEn)})`;
+  let badgeClass = 'session-badge';
+  if (isPrevReview) {
+    badgeLabel = '🔁 前回の復習 (Previous Review)';
+    badgeClass = 'session-badge prev-review';
+  } else if (isReinf) {
+    badgeLabel = '🔁 Reinforcement Bank Review';
+    badgeClass = 'session-badge reinforcement';
+  }
+
+  const coins = payload.rewards?.coins || 0;
+  const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
+  const comboBadge =
+    sp.comboStreak >= 2
+      ? `<span class="combo-pill" data-testid="combo-streak-pill">🔥 ${sp.comboStreak}連続</span>`
+      : '';
+
+  const gamifyTriggers = EMBED_MODE
+    ? ''
+    : `
+      <div class="gamify-pills" role="group" aria-label="Coins and Study Streak">
+        <button type="button"
+          class="coin-wallet-btn"
+          data-action="open-rewards-hub"
+          data-hub-tab="rewards"
+          data-testid="rewards-hub-toggle"
+          aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
+          title="Open Parent Reward Shop (exchange coins for TV time & treats)">
+          <span aria-hidden="true">🪙</span>
+          <strong data-testid="topbar-coin-count">${coins}</strong>
+        </button>
+        <button type="button"
+          class="streak-cal-btn"
+          data-action="open-rewards-hub"
+          data-hub-tab="calendar"
+          data-testid="streak-calendar-toggle"
+          aria-expanded="${rewardsHubOpen && rewardsHubTab === 'calendar' ? 'true' : 'false'}"
+          title="Open Parent Learning Streak Calendar">
+          <span aria-hidden="true">🔥</span>
+          <strong data-testid="topbar-streak-count">${streakDays}日</strong>
+        </button>
+      </div>`;
+
   return `
     <div class="session-strip" data-testid="session-strip">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span class="session-badge ${isReinf ? 'reinforcement' : ''}" data-testid="session-source-badge">
-          ${isReinf ? '🔁 Reinforcement Bank Review' : `📚 ${escapeHtml(payload.activeGradeMeta.labelJa)} (${escapeHtml(payload.activeGradeMeta.labelEn)})`}
+        <span class="${badgeClass}" data-testid="session-source-badge">
+          ${badgeLabel}
         </span>
         <span>Card <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
-        ${isReinf ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">Return to Grade ${payload.preferences.grade}</button>` : ''}
+        ${comboBadge}
+        ${isReinf || isPrevReview ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">Return to Grade ${payload.preferences.grade}</button>` : ''}
       </div>
       <div class="progress-track"
         role="progressbar"
@@ -766,7 +905,82 @@ function renderSessionStrip(payload) {
         aria-valuenow="${pct}">
         <div class="progress-fill" style="width:${pct}%"></div>
       </div>
+      ${gamifyTriggers}
       ${renderCompanionSwitcher(payload)}
+    </div>`;
+}
+
+function renderSessionOrderBar(payload) {
+  if (EMBED_MODE) return '';
+  const sp = payload.sessionProgress;
+  if (!sp) return '';
+  const activeOrder = payload.preferences.sessionOrder || 'reading_first';
+  const splitFlipped = Boolean(payload.preferences.splitFlipped);
+  const splitInfo = payload.splitInfo;
+  const prevReview = payload.previousReview;
+  const orders = payload.availableSessionOrders || [];
+
+  const orderButtons = orders
+    .map(
+      (ord) => `
+      <button type="button"
+        class="order-pill ${activeOrder === ord.id ? 'active' : ''}"
+        data-action="set-session-order"
+        data-session-order="${escapeHtml(ord.id)}"
+        data-testid="order-btn-${escapeHtml(ord.id)}"
+        aria-pressed="${activeOrder === ord.id ? 'true' : 'false'}">
+        <span aria-hidden="true">${escapeHtml(ord.icon)}</span>
+        <span>${escapeHtml(ord.labelJa)}</span>
+      </button>`
+    )
+    .join('');
+
+  return `
+    <div class="session-order-bar" data-testid="session-order-bar">
+      <div class="session-order-group" role="group" aria-label="Chained Reading and Writing Order">
+        <span class="order-bar-label">1セッション連携:</span>
+        ${orderButtons}
+        <button type="button"
+          class="order-pill flip-pill ${splitFlipped ? 'active' : ''}"
+          data-action="toggle-split-flip"
+          data-testid="flip-split-btn"
+          aria-pressed="${splitFlipped ? 'true' : 'false'}"
+          title="Flip Reading and Writing kanji sets (always 0 kanji overlap)">
+          🔄 ${splitFlipped ? 'セットB/A' : 'セット入替'}
+        </button>
+      </div>
+      <div class="session-order-meta">
+        ${
+          splitInfo
+            ? `<span class="split-info-pill" data-testid="disjoint-split-badge">
+                 ✨ 漢字重なり0 (読み${splitInfo.readingItemCount}・書き${splitInfo.writingItemCount})
+               </span>`
+            : ''
+        }
+        ${
+          prevReview?.available
+            ? `<button type="button"
+                 class="prev-review-pill-btn"
+                 data-action="start-previous-review"
+                 data-testid="start-previous-review-btn">
+                 🔁 前回の復習 (${prevReview.count})
+               </button>`
+            : ''
+        }
+      </div>
+    </div>`;
+}
+
+function renderSectionTransitionBanner(payload) {
+  const banner = payload.sessionProgress?.sectionTransitionBanner;
+  if (!banner) return '';
+  return `
+    <div class="section-transition-banner" data-testid="section-transition-banner" role="status">
+      <span aria-hidden="true">🎉</span>
+      <div>
+        <strong>${escapeHtml(banner.messageJa)}</strong>
+        <span>${escapeHtml(banner.messageEn)}</span>
+      </div>
     </div>`;
 }
 
@@ -791,12 +1005,23 @@ function renderHintPanel(card) {
 function renderFeedbackBanner(attempt, companion = null) {
   if (!attempt.feedbackJa) return '';
   const isCorrect = attempt.status === 'correct';
+  const coinAward = attempt.coinAward;
+  const coinHtml =
+    coinAward && coinAward.delta > 0
+      ? `<div class="coin-award-row" data-testid="coin-award-badge">
+           <span class="coin-delta-pill">🪙 +${coinAward.delta} コイン!</span>
+           ${(coinAward.breakdown || [])
+             .map((b) => `<span class="coin-breakdown-chip">${escapeHtml(b.labelJa)} +${b.amount}</span>`)
+             .join('')}
+         </div>`
+      : '';
   return `
     <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback" role="status" aria-live="polite">
       ${isCorrect ? renderCompanionStampSvg(companion?.stampKind) : ''}
-      <div>
+      <div style="flex:1;min-width:0;">
         <p class="feedback-ja">${escapeHtml(attempt.feedbackJa)}</p>
         <p class="feedback-en">${escapeHtml(attempt.feedbackEn)}</p>
+        ${coinHtml}
       </div>
     </div>`;
 }
@@ -871,6 +1096,7 @@ function renderReadingStage(payload) {
           <span class="furigana-rule-pill">Target: Grade ${card.itemGrade} · Reading</span>
         </div>
 
+        ${renderSectionTransitionBanner(payload)}
         ${renderCompanionBuddy(payload.companion)}
 
         <div class="sentence-box" data-testid="sentence-display">
@@ -1009,6 +1235,8 @@ function renderWritingStage(payload, designSlug) {
           <span class="furigana-rule-pill" data-testid="writing-target-header">Write Vocab: 「${escapeHtml(card.targetReading)}」</span>
         </div>
 
+        ${renderSectionTransitionBanner(payload)}
+
         <div class="sentence-box" data-testid="sentence-display">
           <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
         </div>
@@ -1136,6 +1364,9 @@ function renderSessionComplete(payload) {
   const isReinf = sp?.source === 'reinforcement' || Boolean(sp?.isReinforcement);
   const readingCount = payload.learningBank.allGrades.readingCount;
   const writingCount = payload.learningBank.allGrades.writingCount;
+  const prevReview = payload.previousReview;
+  const totalCoins = payload.rewards?.coins || 0;
+  const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
   const summaryText =
     sp?.completionSummaryEn ||
     (isReinf
@@ -1151,13 +1382,38 @@ function renderSessionComplete(payload) {
         ${escapeHtml(summaryText)}
       </p>
       <div class="complete-stats">
+        <div class="stat-pill coin-stat" data-testid="session-complete-coins">
+          <strong>🪙 +${sp.coinsEarnedThisSession || 0}</strong>
+          <span>Coins Earned${sp.completionBonusCoins > 0 ? ` (incl. +${sp.completionBonusCoins} bonus)` : ''}</span>
+        </div>
+        <div class="stat-pill streak-stat" data-testid="session-complete-streak">
+          <strong>🔥 ${streakDays}日</strong>
+          <span>Learning Streak</span>
+        </div>
         <div class="stat-pill"><strong>${sp.cleanCorrectCount}</strong><span>Clean Recalls</span></div>
         <div class="stat-pill"><strong>${sp.hintedCount}</strong><span>Hints Used</span></div>
         <div class="stat-pill"><strong>${sp.giveUpCount}</strong><span>Give-Ups</span></div>
         <div class="stat-pill"><strong>${sp.skipCount}</strong><span>Skipped</span></div>
       </div>
       <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
-        <button type="button" class="btn btn-primary" data-action="restart-curriculum" data-testid="restart-session-btn">
+        ${
+          prevReview?.available
+            ? `<button type="button" class="btn btn-giveup" data-action="start-previous-review" data-testid="start-previous-review-from-complete">
+                 🔁 前回の復習をする (${prevReview.count}問)
+               </button>`
+            : ''
+        }
+        ${
+          !EMBED_MODE
+            ? `<button type="button" class="btn btn-primary" data-action="toggle-split-flip" data-testid="flip-and-replay-btn">
+                 🔄 読み書き入替でもう1回
+               </button>
+               <button type="button" class="btn btn-success" data-action="open-rewards-hub" data-hub-tab="rewards" data-testid="open-rewards-from-complete">
+                 🎁 ごほうびショップ (${totalCoins} 🪙)
+               </button>`
+            : ''
+        }
+        <button type="button" class="btn" data-action="restart-curriculum" data-testid="restart-session-btn">
           ↻ Practice Grade ${payload.preferences.grade} Again
         </button>
         ${
@@ -1229,6 +1485,20 @@ function renderLearningBankDrawer(payload) {
             </p>
           </div>
           <div class="action-group bank-drawer-actions">
+            ${
+              payload.previousReview?.available
+                ? `<button type="button" class="btn btn-success" data-action="start-previous-review" data-testid="practice-previous-review-drawer-btn">
+                     🔁 前回の復習 (${payload.previousReview.count})
+                   </button>`
+                : ''
+            }
+            ${
+              bank.allGrades.readingCount > 0 && bank.allGrades.writingCount > 0
+                ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="chained" data-scope="all" data-testid="practice-chained-bank-btn">
+                     ⚡ 読み＋書き復習 (${bank.allGrades.activeCount})
+                   </button>`
+                : ''
+            }
             ${
               bank.allGrades.readingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
@@ -1340,7 +1610,11 @@ function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="set-mode"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetMode = btn.dataset.mode;
-      if (targetMode === payload.preferences.mode && !payload.sessionProgress?.finished) {
+      if (
+        targetMode === payload.preferences.mode &&
+        payload.sessionProgress?.source !== 'previous_review' &&
+        !payload.sessionProgress?.finished
+      ) {
         return;
       }
       resetWritingCardState();
@@ -1435,16 +1709,232 @@ function wireEvents(payload) {
     });
   }
 
+  rootEl.querySelectorAll('[data-action="set-session-order"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextOrder = btn.dataset.sessionOrder;
+      if (
+        nextOrder === payload.preferences.sessionOrder &&
+        payload.sessionProgress?.source === 'curriculum' &&
+        !payload.sessionProgress?.finished
+      ) {
+        return;
+      }
+      resetWritingCardState();
+      clearReadingDraft();
+      dispatchCommand('set_session_order', { sessionOrder: nextOrder });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="toggle-split-flip"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      resetWritingCardState();
+      clearReadingDraft();
+      dispatchCommand('toggle_split_flip');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="start-previous-review"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const launchedFromDrawer = bankDrawerOpen;
+      bankDrawerOpen = false;
+      if (rewardsHubOpen) {
+        rewardsHubOpen = false;
+        resetParentHubTransientState();
+      }
+      resetWritingCardState();
+      clearReadingDraft();
+      dispatchCommand(
+        'start_previous_review',
+        {},
+        { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
+      );
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="open-rewards-hub"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetTab = btn.dataset.hubTab || 'rewards';
+      const returnKey =
+        targetTab === 'calendar' ? 'streak-calendar-toggle' : 'rewards-hub-toggle';
+      openRewardsHubDrawer(targetTab, returnKey);
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="close-rewards-hub"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      closeRewardsHubDrawer();
+    });
+  });
+
+  const rewardsBackdrop = rootEl.querySelector('[data-testid="rewards-hub-backdrop"]');
+  if (rewardsBackdrop) {
+    rewardsBackdrop.addEventListener('click', (e) => {
+      if (e.target === rewardsBackdrop) {
+        closeRewardsHubDrawer();
+      }
+    });
+  }
+
+  rootEl.querySelectorAll('[data-action="switch-hub-tab"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTab = btn.dataset.hubTab === 'calendar' ? 'calendar' : 'rewards';
+      if (nextTab === rewardsHubTab) return;
+      rewardsHubTab = nextTab;
+      parentGateError = null;
+      rewardStatusMessage = null;
+      rewardErrorMessage = null;
+      if (currentPayload) {
+        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+      }
+    });
+  });
+
+  const parentGateForm = rootEl.querySelector('[data-action="unlock-parent-gate"]');
+  if (parentGateForm) {
+    parentGateForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = parentGateForm.querySelector('[data-testid="parent-gate-input"]');
+      const entered = Number((input?.value || '').trim());
+      if (Number.isInteger(entered) && entered === parentGate.answer) {
+        parentUnlocked = true;
+        parentGateError = null;
+        rewardErrorMessage = null;
+        rewardStatusMessage = '🔓 Parent mode unlocked! Ready to approve rewards.';
+      } else {
+        parentGateError = 'Incorrect answer — try the multiplication again.';
+        parentGate = createParentGateChallenge(Date.now() + 13);
+      }
+      if (currentPayload) {
+        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+      }
+    });
+  }
+
+  rootEl.querySelectorAll('[data-action="lock-parent-gate"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      resetParentHubTransientState();
+      if (currentPayload) {
+        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+      }
+    });
+  });
+
+  const dispatchHubCommand = (command, cmdPayload, successMsg) => {
+    rewardErrorMessage = null;
+    if (dispatchCommand(command, cmdPayload)) {
+      rewardStatusMessage = successMsg;
+      if (currentPayload) {
+        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+      }
+      return;
+    }
+    rewardStatusMessage = null;
+    rewardErrorMessage = inlineErrorMessage || 'Could not complete reward update.';
+    inlineErrorMessage = null;
+    if (currentPayload) {
+      render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+    }
+  };
+
+  rootEl.querySelectorAll('[data-action="redeem-reward"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!parentUnlocked) return;
+      const rewardId = btn.dataset.rewardId;
+      const reward = currentPayload?.rewards?.catalog?.find((r) => r.id === rewardId);
+      const msg = reward
+        ? `🎉 Exchanged ${reward.cost} coins for ${reward.icon} ${reward.titleJa}!`
+        : '🎉 Reward redeemed!';
+      dispatchHubCommand('redeem_reward', { rewardId }, msg);
+    });
+  });
+
+  const addRewardForm = rootEl.querySelector('[data-action="add-parent-reward"]');
+  if (addRewardForm) {
+    addRewardForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!parentUnlocked) return;
+      const icon = addRewardForm.querySelector('[name="icon"]')?.value || '🎁';
+      const titleJa = addRewardForm.querySelector('[name="titleJa"]')?.value || '';
+      const rawCost = addRewardForm.querySelector('[name="cost"]')?.value || '';
+      dispatchHubCommand(
+        'add_parent_reward',
+        { titleJa, titleEn: titleJa, icon, cost: rawCost },
+        `✅ Added custom reward: ${icon} ${titleJa.trim()} (${rawCost.trim()} coins)`
+      );
+    });
+  }
+
+  rootEl.querySelectorAll('[data-action="remove-parent-reward"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!parentUnlocked) return;
+      const rewardId = btn.dataset.rewardId;
+      dispatchHubCommand('remove_parent_reward', { rewardId }, 'Removed reward from catalog.');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="reset-parent-rewards"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!parentUnlocked) return;
+      dispatchHubCommand('reset_parent_rewards', {}, 'Restored default parent rewards.');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="calendar-prev-month"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const todayKey = currentPayload?.streakCalendar?.todayDateKey || '2026-12-01';
+      const [ty, tm] = todayKey.split('-').map(Number);
+      const y = calendarYear || ty;
+      const m = calendarMonth || tm;
+      if (y === 2000 && m === 1) return;
+      if (m === 1) {
+        calendarYear = y - 1;
+        calendarMonth = 12;
+      } else {
+        calendarYear = y;
+        calendarMonth = m - 1;
+      }
+      if (currentPayload) {
+        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+      }
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="calendar-next-month"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const todayKey = currentPayload?.streakCalendar?.todayDateKey || '2026-12-01';
+      const [ty, tm] = todayKey.split('-').map(Number);
+      const y = calendarYear || ty;
+      const m = calendarMonth || tm;
+      if (y === 2100 && m === 12) return;
+      if (m === 12) {
+        calendarYear = y + 1;
+        calendarMonth = 1;
+      } else {
+        calendarYear = y;
+        calendarMonth = m + 1;
+      }
+      if (currentPayload) {
+        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+      }
+    });
+  });
+
   rootEl.querySelectorAll('[data-action="start-reinforcement"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const launchedFromDrawer = bankDrawerOpen;
       bankDrawerOpen = false;
+      if (rewardsHubOpen) {
+        rewardsHubOpen = false;
+        resetParentHubTransientState();
+      }
       resetWritingCardState();
       clearReadingDraft();
+      const targetMode = btn.dataset.mode || payload.preferences.mode;
       dispatchCommand(
         'start_reinforcement',
         {
-          mode: btn.dataset.mode || payload.preferences.mode,
+          mode: targetMode,
+          chained: targetMode === 'chained',
           scope: btn.dataset.scope || 'all',
         },
         { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
@@ -1634,7 +2124,7 @@ function updateRomajiPreview(rawValue) {
 }
 
 function applyPostRenderFocus(payload, focusTarget) {
-  if (bankDrawerOpen) {
+  if (bankDrawerOpen || rewardsHubOpen) {
     focusLearningBankDrawer();
     return;
   }
@@ -1643,6 +2133,14 @@ function applyPostRenderFocus(payload, focusTarget) {
 
   if (focusTarget === 'learning-bank-toggle') {
     const toggleBtn = rootEl.querySelector('[data-testid="learning-bank-toggle"]');
+    if (toggleBtn) {
+      toggleBtn.focus({ preventScroll: true });
+    }
+    return;
+  }
+
+  if (focusTarget === 'rewards-hub-toggle' || focusTarget === 'streak-calendar-toggle') {
+    const toggleBtn = rootEl.querySelector(`[data-testid="${focusTarget}"]`);
     if (toggleBtn) {
       toggleBtn.focus({ preventScroll: true });
     }
@@ -1679,8 +2177,8 @@ function applyPostRenderFocus(payload, focusTarget) {
 
 function handleGlobalFocusIn(e) {
   if (feedbackOverlay?.isOpen()) return;
-  if (!bankDrawerOpen) return;
-  const drawerEl = rootEl.querySelector('[data-testid="learning-bank-drawer"]');
+  if (!bankDrawerOpen && !rewardsHubOpen) return;
+  const drawerEl = getActiveDrawerElement();
   if (!drawerEl) return;
   if (e.target instanceof Node && !drawerEl.contains(e.target)) {
     focusLearningBankDrawer();
@@ -1691,7 +2189,7 @@ function handleGlobalKeydown(e) {
   if (feedbackOverlay?.isOpen()) return;
   if (e.isComposing || e.keyCode === 229) return;
 
-  if (e.key === 'Tab' && bankDrawerOpen) {
+  if (e.key === 'Tab' && (bankDrawerOpen || rewardsHubOpen)) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     trapLearningBankTabKey(e);
     return;
@@ -1700,7 +2198,10 @@ function handleGlobalKeydown(e) {
   if (e.repeat) return;
 
   if (e.key === 'Escape') {
-    if (bankDrawerOpen) {
+    if (rewardsHubOpen) {
+      e.preventDefault();
+      closeRewardsHubDrawer();
+    } else if (bankDrawerOpen) {
       e.preventDefault();
       closeLearningBankDrawer();
     }
@@ -1709,7 +2210,7 @@ function handleGlobalKeydown(e) {
 
   if (e.key !== 'Enter') return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-  if (bankDrawerOpen) return;
+  if (bankDrawerOpen || rewardsHubOpen) return;
 
   const card = currentPayload?.card;
   if (!card || card.mode !== 'reading' || !card.attempt?.canAdvance) return;
@@ -1738,7 +2239,12 @@ function handleGlobalSelectStart(e) {
   if (document.body.dataset.mode !== 'writing') return;
   const target = e.target;
   const el = target instanceof Element ? target : target?.parentElement || null;
-  if (el && el.closest('#feedback-root, input, textarea, select, [contenteditable="true"]')) {
+  if (
+    el &&
+    el.closest(
+      '#feedback-root, [data-testid="rewards-hub-drawer"], input, textarea, select, [contenteditable="true"]'
+    )
+  ) {
     return;
   }
   e.preventDefault();
@@ -1816,8 +2322,20 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
     ${renderTopbar(payload, designSlug)}
     ${renderCurriculumBar(payload)}
     ${renderLearningBankDrawer(payload)}
+    ${renderRewardsHubDrawer(payload, {
+      open: rewardsHubOpen,
+      activeTab: rewardsHubTab,
+      parentUnlocked,
+      parentGate,
+      parentGateError,
+      rewardStatusMessage,
+      rewardErrorMessage,
+      calendarYear,
+      calendarMonth,
+    })}
     ${renderGardenRibbon(payload)}
     ${renderSessionStrip(payload)}
+    ${renderSessionOrderBar(payload)}
     ${mainStageHtml}
     ${
       EMBED_MODE

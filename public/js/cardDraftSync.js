@@ -34,6 +34,8 @@ export function buildCardSessionKey(payload) {
 
   const sp = payload.sessionProgress || {};
   const source = sp.source ?? payload.preferences?.source ?? 'curriculum';
+  const sessionOrder = sp.sessionOrder ?? payload.preferences?.sessionOrder ?? '';
+  const splitFlipped = sp.splitFlipped ?? payload.preferences?.splitFlipped ?? false;
   const grade = payload.preferences?.grade ?? payload.card.itemGrade ?? '';
   const mode = payload.card.mode ?? payload.preferences?.mode ?? '';
   const itemId = payload.card.itemId ?? '';
@@ -44,6 +46,8 @@ export function buildCardSessionKey(payload) {
 
   return [
     source,
+    sessionOrder,
+    splitFlipped ? 'flipped' : 'std',
     grade,
     mode,
     itemId,

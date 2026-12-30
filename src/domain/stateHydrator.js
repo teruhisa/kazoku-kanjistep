@@ -10,6 +10,9 @@ import { clampElementaryGrade, getItemById } from './curriculum.js';
 import { createEmptyLearningBank, makeBankKey } from './reinforcementEngine.js';
 import { createInitialAppState, startSession } from './sessionEngine.js';
 import { sanitizeCompanionMode } from './companionPresenter.js';
+import { sanitizeSessionOrder } from './sessionPlanner.js';
+import { sanitizeRewardsState } from './rewardEngine.js';
+import { sanitizeStudyHistory } from './streakCalendar.js';
 import {
   DEFAULT_DESIGN_CANDIDATE_SLUG,
   getCandidateBySlug,
@@ -26,6 +29,8 @@ const VALID_BANK_REASONS = new Set([
   'correct_after_retry',
   'clean_correct',
 ]);
+const VALID_FLAG_REASONS = new Set(['hint_used', 'wrong', 'gave_up', 'skipped']);
+const VALID_SOURCES = new Set(['curriculum', 'reinforcement', 'previous_review']);
 const MAX_STROKE_DETAILS = 40;
 
 function isPlainObject(val) {
@@ -85,9 +90,10 @@ function sanitizeLearningBank(rawBank) {
       skipCount: toNonNegativeInt(entry.skipCount),
       wrongCount: toNonNegativeInt(entry.wrongCount),
       correctCount: toNonNegativeInt(entry.correctCount),
-      lastReason: typeof entry.lastReason === 'string' && VALID_BANK_REASONS.has(entry.lastReason)
-        ? entry.lastReason
-        : null,
+      lastReason:
+        typeof entry.lastReason === 'string' && VALID_BANK_REASONS.has(entry.lastReason)
+          ? entry.lastReason
+          : null,
       addedAt: typeof entry.addedAt === 'string' ? entry.addedAt : nowFallback,
       updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : nowFallback,
     };
@@ -119,6 +125,43 @@ function sanitizeMasteredIds(rawMastered, learningBank = null) {
   }
 
   return sanitized;
+}
+
+function sanitizeFlaggedSteps(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const entry of rawList) {
+    if (!isPlainObject(entry)) continue;
+    const itemId = typeof entry.itemId === 'string' ? entry.itemId : null;
+    if (!itemId || !getItemById(itemId)) continue;
+    const mode = entry.mode === 'writing' ? 'writing' : entry.mode === 'reading' ? 'reading' : null;
+    if (!mode) continue;
+    const key = `${mode}:${itemId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const reasons = Array.isArray(entry.reasons)
+      ? Array.from(new Set(entry.reasons.filter((r) => typeof r === 'string' && VALID_FLAG_REASONS.has(r))))
+      : [];
+    out.push({
+      itemId,
+      mode,
+      reasons: reasons.length > 0 ? reasons : ['wrong'],
+    });
+  }
+  return out;
+}
+
+function sanitizeLastSessionFlagged(raw) {
+  if (!isPlainObject(raw)) return null;
+  const steps = sanitizeFlaggedSteps(raw.steps);
+  if (steps.length === 0) return null;
+  return {
+    grade: clampElementaryGrade(raw.grade),
+    source: VALID_SOURCES.has(raw.source) ? raw.source : 'curriculum',
+    completedAt: typeof raw.completedAt === 'string' ? raw.completedAt : '1970-01-01T00:00:00.000Z',
+    steps,
+  };
 }
 
 function sanitizeStrokeDetails(rawDetails) {
@@ -162,6 +205,35 @@ function sanitizeWritingResult(rawResult) {
   };
 }
 
+function sanitizeCoinAward(rawAward) {
+  if (!isPlainObject(rawAward)) return null;
+  const delta = toNonNegativeInt(rawAward.delta, 0);
+  if (delta <= 0) return null;
+  const breakdown = Array.isArray(rawAward.breakdown)
+    ? rawAward.breakdown
+        .filter((b) => isPlainObject(b) && toNonNegativeInt(b.amount, 0) > 0)
+        .map((b) => ({
+          labelJa: typeof b.labelJa === 'string' ? b.labelJa.slice(0, 40) : '',
+          labelEn: typeof b.labelEn === 'string' ? b.labelEn.slice(0, 50) : '',
+          amount: toNonNegativeInt(b.amount, 0),
+        }))
+    : [];
+  return { delta, breakdown };
+}
+
+function sanitizeSectionTransitionBanner(rawBanner) {
+  if (!isPlainObject(rawBanner)) return null;
+  const fromMode = rawBanner.fromMode === 'writing' ? 'writing' : rawBanner.fromMode === 'reading' ? 'reading' : null;
+  const toMode = rawBanner.toMode === 'writing' ? 'writing' : rawBanner.toMode === 'reading' ? 'reading' : null;
+  if (!fromMode || !toMode || fromMode === toMode) return null;
+  return {
+    fromMode,
+    toMode,
+    messageJa: typeof rawBanner.messageJa === 'string' ? rawBanner.messageJa.slice(0, 120) : '',
+    messageEn: typeof rawBanner.messageEn === 'string' ? rawBanner.messageEn.slice(0, 120) : '',
+  };
+}
+
 function sanitizeAttempt(rawAttempt) {
   if (!isPlainObject(rawAttempt)) {
     return {
@@ -177,6 +249,8 @@ function sanitizeAttempt(rawAttempt) {
       feedbackJa: '',
       feedbackEn: '',
       recordedInBank: false,
+      coinAward: null,
+      countedInDailyActivity: false,
     };
   }
 
@@ -188,21 +262,57 @@ function sanitizeAttempt(rawAttempt) {
     gaveUp: Boolean(rawAttempt.gaveUp),
     skipped: Boolean(rawAttempt.skipped),
     status,
-    submittedReading: typeof rawAttempt.submittedReading === 'string' ? rawAttempt.submittedReading : null,
+    submittedReading:
+      typeof rawAttempt.submittedReading === 'string' ? rawAttempt.submittedReading : null,
     writingResult: sanitizeWritingResult(rawAttempt.writingResult),
     showStrokeOrderDemo: Boolean(rawAttempt.showStrokeOrderDemo),
     feedbackJa: typeof rawAttempt.feedbackJa === 'string' ? rawAttempt.feedbackJa : '',
     feedbackEn: typeof rawAttempt.feedbackEn === 'string' ? rawAttempt.feedbackEn : '',
     recordedInBank: Boolean(rawAttempt.recordedInBank),
+    coinAward: sanitizeCoinAward(rawAttempt.coinAward),
+    countedInDailyActivity: Boolean(rawAttempt.countedInDailyActivity),
   };
+}
+
+function sanitizeQueueSteps(rawSession, { sessionSource, grade, fallbackMode }) {
+  const seenKeys = new Set();
+  const steps = [];
+
+  if (Array.isArray(rawSession.queueSteps) && rawSession.queueSteps.length > 0) {
+    for (const rawStep of rawSession.queueSteps) {
+      if (!isPlainObject(rawStep) || typeof rawStep.itemId !== 'string') continue;
+      const item = getItemById(rawStep.itemId);
+      if (!item) continue;
+      if (sessionSource === 'curriculum' && item.grade !== grade) continue;
+      const stepMode =
+        rawStep.mode === 'writing'
+          ? 'writing'
+          : rawStep.mode === 'reading'
+            ? 'reading'
+            : fallbackMode;
+      const key = `${stepMode}:${item.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      steps.push({ itemId: item.id, mode: stepMode });
+    }
+  } else if (Array.isArray(rawSession.queueItemIds)) {
+    for (const id of rawSession.queueItemIds) {
+      if (typeof id !== 'string') continue;
+      const item = getItemById(id);
+      if (!item) continue;
+      if (sessionSource === 'curriculum' && item.grade !== grade) continue;
+      const key = `${fallbackMode}:${item.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      steps.push({ itemId: item.id, mode: fallbackMode });
+    }
+  }
+
+  return steps;
 }
 
 /**
  * Validates and hydrates raw learner state into a guaranteed well-formed app state.
- *
- * @param {unknown} rawState
- * @param {object} [options]
- * @param {string} [options.defaultDesignCandidate=DEFAULT_DESIGN_CANDIDATE_SLUG]
  */
 export function hydrateLearnerState(
   rawState,
@@ -216,17 +326,30 @@ export function hydrateLearnerState(
 
   const grade = clampElementaryGrade(rawState.grade);
   const mode = rawState.mode === 'writing' ? 'writing' : 'reading';
-  const source = rawState.source === 'reinforcement' ? 'reinforcement' : 'curriculum';
+  const source = VALID_SOURCES.has(rawState.source) ? rawState.source : 'curriculum';
+  const fallbackOrder =
+    rawState.mode === 'writing'
+      ? 'writing_only'
+      : rawState.mode === 'reading'
+        ? 'reading_only'
+        : 'reading_first';
+  const sessionOrder = sanitizeSessionOrder(rawState.sessionOrder, fallbackOrder);
+  const splitFlipped = Boolean(rawState.splitFlipped);
   const designCandidate = sanitizeDesignCandidate(rawState.designCandidate, resolvedDefaultDesign);
   const handPreference = rawState.handPreference === 'left' ? 'left' : 'right';
   const pencilOnly = Boolean(rawState.pencilOnly);
   const companionMode = sanitizeCompanionMode(rawState.companionMode);
   const learningBank = sanitizeLearningBank(rawState.learningBank);
   const masteredIds = sanitizeMasteredIds(rawState.masteredIds, learningBank);
+  const rewards = sanitizeRewardsState(rawState.rewards);
+  const studyHistory = sanitizeStudyHistory(rawState.studyHistory);
+  const lastSessionFlagged = sanitizeLastSessionFlagged(rawState.lastSessionFlagged);
 
   const baseState = {
     grade,
     mode,
+    sessionOrder,
+    splitFlipped,
     source,
     designCandidate,
     handPreference,
@@ -234,44 +357,65 @@ export function hydrateLearnerState(
     companionMode,
     learningBank,
     masteredIds,
+    rewards,
+    studyHistory,
+    lastSessionFlagged,
     session: null,
   };
 
-  if (!isPlainObject(rawState.session) || !Array.isArray(rawState.session.queueItemIds)) {
-    return startSession(baseState, { grade, mode, source });
+  if (
+    !isPlainObject(rawState.session) ||
+    (!Array.isArray(rawState.session.queueSteps) && !Array.isArray(rawState.session.queueItemIds))
+  ) {
+    return startSession(baseState, { grade, mode, source, sessionOrder, splitFlipped });
   }
 
-  const sessionSource = rawState.session.source === 'reinforcement' ? 'reinforcement' : 'curriculum';
-  const seenIds = new Set();
-  const queueItemIds = [];
-  for (const id of rawState.session.queueItemIds) {
-    if (typeof id !== 'string' || seenIds.has(id)) continue;
-    const item = getItemById(id);
-    if (!item) continue;
-    if (sessionSource === 'curriculum' && item.grade !== grade) continue;
-    seenIds.add(id);
-    queueItemIds.push(id);
-  }
+  const sessionSource = VALID_SOURCES.has(rawState.session.source)
+    ? rawState.session.source
+    : source;
+  const queueSteps = sanitizeQueueSteps(rawState.session, {
+    sessionSource,
+    grade,
+    fallbackMode: mode,
+  });
 
-  if (queueItemIds.length === 0) {
-    return startSession(baseState, { grade, mode, source });
+  if (queueSteps.length === 0) {
+    return startSession(baseState, { grade, mode, source: 'curriculum', sessionOrder, splitFlipped });
   }
 
   const rawIndex = toNonNegativeInt(rawState.session.currentIndex, 0);
-  const currentIndex = Math.min(rawIndex, queueItemIds.length - 1);
+  const currentIndex = Math.min(rawIndex, queueSteps.length - 1);
+  const activeMode = queueSteps[currentIndex]?.mode || mode;
+  const resolvedSessionOrder = sanitizeSessionOrder(rawState.session.sessionOrder, sessionOrder);
 
   return {
     ...baseState,
+    mode: activeMode,
     source: sessionSource,
+    sessionOrder: resolvedSessionOrder,
     session: {
       source: sessionSource,
-      queueItemIds,
+      sessionOrder: resolvedSessionOrder,
+      splitFlipped:
+        rawState.session.splitFlipped !== undefined
+          ? Boolean(rawState.session.splitFlipped)
+          : splitFlipped,
+      queueSteps,
+      queueItemIds: queueSteps.map((s) => s.itemId),
       currentIndex,
       completedCount: toNonNegativeInt(rawState.session.completedCount),
+      answeredCount: toNonNegativeInt(rawState.session.answeredCount),
       cleanCorrectCount: toNonNegativeInt(rawState.session.cleanCorrectCount),
       hintedCount: toNonNegativeInt(rawState.session.hintedCount),
       giveUpCount: toNonNegativeInt(rawState.session.giveUpCount),
       skipCount: toNonNegativeInt(rawState.session.skipCount),
+      comboStreak: toNonNegativeInt(rawState.session.comboStreak),
+      coinsEarnedThisSession: toNonNegativeInt(rawState.session.coinsEarnedThisSession),
+      completionBonusCoins: toNonNegativeInt(rawState.session.completionBonusCoins),
+      flaggedSteps: sanitizeFlaggedSteps(rawState.session.flaggedSteps),
+      sectionTransitionBanner: sanitizeSectionTransitionBanner(
+        rawState.session.sectionTransitionBanner
+      ),
       finished: Boolean(rawState.session.finished),
       attempt: sanitizeAttempt(rawState.session.attempt),
     },

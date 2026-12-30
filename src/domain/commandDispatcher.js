@@ -21,6 +21,13 @@ import {
 } from './sessionEngine.js';
 import { getCandidateBySlug } from '../data/designCandidates.js';
 import { isValidCompanionMode } from './companionPresenter.js';
+import { isValidSessionOrder } from './sessionPlanner.js';
+import {
+  addParentReward,
+  redeemParentReward,
+  removeParentReward,
+  resetParentRewardsCatalog,
+} from './rewardEngine.js';
 
 export function applyCommand(state, command, rawPayload = {}) {
   const payload =
@@ -35,11 +42,14 @@ export function applyCommand(state, command, rawPayload = {}) {
       return startSession(state, {
         grade: Number(payload.grade),
         mode: state.mode,
+        sessionOrder: state.sessionOrder,
+        splitFlipped: state.splitFlipped,
         source: 'curriculum',
       });
     }
     case 'set_mode': {
       const mode = payload.mode === 'writing' ? 'writing' : 'reading';
+      const singleOrder = mode === 'writing' ? 'writing_only' : 'reading_only';
       const keepReinforcement =
         payload.source === 'reinforcement' ||
         (payload.source == null &&
@@ -48,24 +58,118 @@ export function applyCommand(state, command, rawPayload = {}) {
       return startSession(state, {
         grade: state.grade,
         mode,
+        sessionOrder: singleOrder,
+        splitFlipped: state.splitFlipped,
         source: keepReinforcement ? 'reinforcement' : 'curriculum',
         scope: payload.scope === 'grade' ? 'grade' : 'all',
       });
     }
+    case 'set_session_order': {
+      if (!isValidSessionOrder(payload.sessionOrder)) {
+        const err = new Error(
+          'sessionOrder must be one of: reading_first, writing_first, interleaved, reading_only, writing_only'
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+      const nextSplitFlipped =
+        payload.splitFlipped !== undefined ? Boolean(payload.splitFlipped) : state.splitFlipped;
+      const nextMode =
+        payload.sessionOrder === 'writing_first' || payload.sessionOrder === 'writing_only'
+          ? 'writing'
+          : 'reading';
+      const keepPreviousReview =
+        state.source === 'previous_review' &&
+        Array.isArray(state.lastSessionFlagged?.steps) &&
+        state.lastSessionFlagged.steps.length > 0;
+      return startSession(state, {
+        grade: state.grade,
+        mode: nextMode,
+        sessionOrder: payload.sessionOrder,
+        splitFlipped: nextSplitFlipped,
+        source: keepPreviousReview ? 'previous_review' : 'curriculum',
+      });
+    }
+    case 'toggle_split_flip': {
+      const nextOrder =
+        state.sessionOrder === 'reading_only' || state.sessionOrder === 'writing_only'
+          ? 'reading_first'
+          : state.sessionOrder;
+      return startSession(state, {
+        grade: state.grade,
+        mode: nextOrder === 'writing_first' ? 'writing' : 'reading',
+        sessionOrder: nextOrder,
+        splitFlipped: !state.splitFlipped,
+        source: 'curriculum',
+      });
+    }
     case 'start_session': {
+      const requestedOrder = isValidSessionOrder(payload.sessionOrder)
+        ? payload.sessionOrder
+        : payload.mode === 'writing'
+          ? 'writing_only'
+          : payload.mode === 'reading'
+            ? 'reading_only'
+            : state.sessionOrder;
       return startSession(state, {
         grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
-        mode: payload.mode === 'writing' ? 'writing' : payload.mode === 'reading' ? 'reading' : state.mode,
-        source: payload.source === 'reinforcement' ? 'reinforcement' : 'curriculum',
+        mode:
+          payload.mode === 'writing'
+            ? 'writing'
+            : payload.mode === 'reading'
+              ? 'reading'
+              : state.mode,
+        sessionOrder: requestedOrder,
+        splitFlipped:
+          payload.splitFlipped !== undefined ? Boolean(payload.splitFlipped) : state.splitFlipped,
+        source:
+          payload.source === 'reinforcement'
+            ? 'reinforcement'
+            : payload.source === 'previous_review'
+              ? 'previous_review'
+              : 'curriculum',
         scope: payload.scope === 'grade' ? 'grade' : 'all',
+        chainedReinforcement: Boolean(payload.chained),
       });
     }
     case 'start_reinforcement': {
+      const chained = payload.mode === 'chained' || Boolean(payload.chained);
+      const targetMode =
+        payload.mode === 'writing'
+          ? 'writing'
+          : payload.mode === 'reading'
+            ? 'reading'
+            : state.mode;
+      const targetOrder = chained
+        ? isValidSessionOrder(payload.sessionOrder)
+          ? payload.sessionOrder
+          : state.sessionOrder
+        : targetMode === 'writing'
+          ? 'writing_only'
+          : 'reading_only';
       return startSession(state, {
         grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
-        mode: payload.mode === 'writing' ? 'writing' : payload.mode === 'reading' ? 'reading' : state.mode,
+        mode: targetMode,
+        sessionOrder: targetOrder,
+        splitFlipped: state.splitFlipped,
         source: 'reinforcement',
         scope: payload.scope === 'grade' ? 'grade' : 'all',
+        chainedReinforcement: chained,
+      });
+    }
+    case 'start_previous_review': {
+      if (!Array.isArray(state.lastSessionFlagged?.steps) || state.lastSessionFlagged.steps.length === 0) {
+        return state;
+      }
+      const order = isValidSessionOrder(payload.sessionOrder)
+        ? payload.sessionOrder
+        : state.sessionOrder;
+      return startSession(state, {
+        grade: state.grade,
+        mode: state.mode,
+        sessionOrder: order,
+        splitFlipped: state.splitFlipped,
+        source: 'previous_review',
       });
     }
     case 'activate_hint':
@@ -85,6 +189,31 @@ export function applyCommand(state, command, rawPayload = {}) {
       return skipCurrentItem(state);
     case 'next_item':
       return advanceToNextItem(state);
+    case 'redeem_reward':
+      return {
+        ...state,
+        rewards: redeemParentReward(state.rewards, { rewardId: payload.rewardId }),
+      };
+    case 'add_parent_reward':
+      return {
+        ...state,
+        rewards: addParentReward(state.rewards, {
+          titleJa: payload.titleJa,
+          titleEn: payload.titleEn,
+          icon: payload.icon,
+          cost: payload.cost,
+        }),
+      };
+    case 'remove_parent_reward':
+      return {
+        ...state,
+        rewards: removeParentReward(state.rewards, { rewardId: payload.rewardId }),
+      };
+    case 'reset_parent_rewards':
+      return {
+        ...state,
+        rewards: resetParentRewardsCatalog(state.rewards),
+      };
     case 'set_design_candidate': {
       const candidate = getCandidateBySlug(payload.designCandidate);
       return { ...state, designCandidate: candidate.slug };
@@ -104,7 +233,8 @@ export function applyCommand(state, command, rawPayload = {}) {
     case 'reset_progress':
       return createInitialAppState({
         grade: state.grade,
-        mode: state.mode,
+        sessionOrder: state.sessionOrder,
+        splitFlipped: state.splitFlipped,
         designCandidate: state.designCandidate,
         handPreference: state.handPreference,
         pencilOnly: state.pencilOnly,

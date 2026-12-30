@@ -16,13 +16,28 @@ import {
 } from './curriculum.js';
 import { getActiveTargetForItem, tokenizeSentenceForGrade } from './furiganaTokenizer.js';
 import { summarizeLearningBank } from './reinforcementEngine.js';
-import { buildReadingChoices, getCurrentSessionItem } from './sessionEngine.js';
+import { buildReadingChoices, getCurrentSessionStep } from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
 import { buildCompanionPayload } from './companionPresenter.js';
+import {
+  AVAILABLE_SESSION_ORDERS,
+  isChainedSessionOrder,
+  partitionGradeItemsDisjoint,
+} from './sessionPlanner.js';
+import { COIN_RULES, sanitizeRewardsState } from './rewardEngine.js';
+import {
+  buildMonthCalendar,
+  computeStreakStats,
+  sanitizeStudyHistory,
+  toLocalDateKey,
+} from './streakCalendar.js';
 
 export const SDUI_SCHEMA_VERSION = 'uibuilder.v1';
 
-export function buildSduiPayload(state) {
+export function buildSduiPayload(
+  state,
+  { todayDateKey = toLocalDateKey(), calendarYear = null, calendarMonth = null } = {}
+) {
   const gradeMeta = getGradeSummary(state.grade);
   const allGrades = getAllGradeSummaries().map((g) => {
     const gradeBank = summarizeLearningBank(state.learningBank, g.grade);
@@ -44,32 +59,40 @@ export function buildSduiPayload(state) {
   const activeDesign = getCandidateBySlug(state.designCandidate);
   const bankSummaryGrade = summarizeLearningBank(state.learningBank, state.grade);
   const bankSummaryAll = summarizeLearningBank(state.learningBank, null);
-  const item = getCurrentSessionItem(state);
   const session = state.session;
+  const activeStep = getCurrentSessionStep(state);
+  const item = activeStep ? getItemById(activeStep.itemId) : null;
+  const activeMode = activeStep?.mode || (state.mode === 'writing' ? 'writing' : 'reading');
+  const sessionOrder = session?.sessionOrder || state.sessionOrder || 'reading_first';
+  const isChained = isChainedSessionOrder(sessionOrder);
+  const splitFlipped = Boolean(session?.splitFlipped ?? state.splitFlipped);
 
   let card = null;
   if (item && session && !session.finished) {
     const attempt = session.attempt;
-    const isReading = state.mode === 'reading';
+    const isReading = activeMode === 'reading';
     const revealTarget = attempt.status === 'correct' || attempt.status === 'gave_up';
     const sentenceRaw = isReading ? item.readingSentence : item.writingSentence;
     const sentenceEn = isReading ? item.readingSentenceEn : item.writingSentenceEn;
-    const effectiveGrade = session.source === 'reinforcement' ? item.grade : state.grade;
+    const effectiveGrade =
+      session.source === 'reinforcement' || session.source === 'previous_review'
+        ? item.grade
+        : state.grade;
 
     const tokenized = tokenizeSentenceForGrade(sentenceRaw, {
       learnerGrade: effectiveGrade,
-      mode: state.mode,
+      mode: activeMode,
       revealTarget,
     });
 
     const readingPrompt = getReadingPromptForItem(item);
     const writingTargets = getWritingTargetsForItem(item);
-    const activeTarget = getActiveTargetForItem(item, state.mode, tokenized.tokens);
+    const activeTarget = getActiveTargetForItem(item, activeMode, tokenized.tokens);
 
     card = {
       itemId: item.id,
       itemGrade: item.grade,
-      mode: state.mode,
+      mode: activeMode,
       vocab: item.vocab,
       reading: item.reading,
       vocabMeaningEn: item.vocabMeaningEn,
@@ -97,7 +120,9 @@ export function buildSduiPayload(state) {
             targetSurface: readingPrompt.targetSurface,
             expectedReading: readingPrompt.expectedReading,
             choiceHintVisible: Boolean(attempt.choiceHintVisible),
-            choiceHintButtonLabel: attempt.choiceHintVisible ? '4-Choice Hint Shown' : 'Hint (4 Choices)',
+            choiceHintButtonLabel: attempt.choiceHintVisible
+              ? '4-Choice Hint Shown'
+              : 'Hint (4 Choices)',
             choices: attempt.choiceHintVisible ? buildReadingChoices(item) : [],
             submittedReading: attempt.submittedReading,
           }
@@ -118,7 +143,8 @@ export function buildSduiPayload(state) {
               strokeData: target.strokes,
               revealed: revealTarget,
               showTeacherOverlay: Boolean(
-                (attempt.status !== 'pending' && attempt.writingResult?.boxes?.[idx]?.userStrokeCount > 0) ||
+                (attempt.status !== 'pending' &&
+                  attempt.writingResult?.boxes?.[idx]?.userStrokeCount > 0) ||
                   attempt.showStrokeOrderDemo
               ),
               evaluation: attempt.writingResult?.boxes?.[idx] || null,
@@ -134,6 +160,7 @@ export function buildSduiPayload(state) {
         recordedInBank: attempt.recordedInBank,
         feedbackJa: attempt.feedbackJa,
         feedbackEn: attempt.feedbackEn,
+        coinAward: attempt.coinAward || null,
         canAdvance: attempt.status === 'correct' || attempt.status === 'gave_up',
       },
     };
@@ -150,7 +177,83 @@ export function buildSduiPayload(state) {
     };
   });
 
-  const companion = buildCompanionPayload(state, { session, card });
+  const queueSteps = Array.isArray(session?.queueSteps)
+    ? session.queueSteps
+    : (session?.queueItemIds || []).map((id) => ({ itemId: id, mode: activeMode }));
+  const readingTotal = queueSteps.filter((s) => s.mode === 'reading').length;
+  const writingTotal = queueSteps.filter((s) => s.mode === 'writing').length;
+  const readingCompleted = session
+    ? queueSteps
+        .slice(0, session.finished ? queueSteps.length : session.currentIndex)
+        .filter((s) => s.mode === 'reading').length
+    : 0;
+  const writingCompleted = session
+    ? queueSteps
+        .slice(0, session.finished ? queueSteps.length : session.currentIndex)
+        .filter((s) => s.mode === 'writing').length
+    : 0;
+
+  const stepsOverview = queueSteps.map((s, idx) => ({
+    index: idx,
+    itemId: s.itemId,
+    mode: s.mode,
+    status: session?.finished
+      ? 'done'
+      : idx < (session?.currentIndex || 0)
+        ? 'done'
+        : idx === (session?.currentIndex || 0)
+          ? 'current'
+          : 'upcoming',
+  }));
+
+  const splitMeta = partitionGradeItemsDisjoint(state.grade, { splitFlipped });
+
+  // Previous-session 復習 summary
+  const rawPrevFlagged = state.lastSessionFlagged;
+  const prevSteps = Array.isArray(rawPrevFlagged?.steps) ? rawPrevFlagged.steps : [];
+  const enrichedPrevItems = prevSteps
+    .map((s) => {
+      const it = getItemById(s.itemId);
+      if (!it) return null;
+      const activeTarget = getActiveTargetForItem(it, s.mode);
+      return {
+        itemId: s.itemId,
+        mode: s.mode,
+        grade: it.grade,
+        reasons: s.reasons || [],
+        vocab: activeTarget?.targetSurface || it.vocab,
+        reading: activeTarget?.targetReading || it.reading,
+        vocabMeaningEn: activeTarget?.targetMeaningEn || it.vocabMeaningEn,
+      };
+    })
+    .filter(Boolean);
+
+  const rewards = sanitizeRewardsState(state.rewards);
+  const studyHistory = sanitizeStudyHistory(state.studyHistory);
+  const streakStats = computeStreakStats(studyHistory, todayDateKey);
+  const currentMonth = buildMonthCalendar(studyHistory, {
+    year: calendarYear,
+    month: calendarMonth,
+    todayDateKey,
+  });
+
+  const companion = buildCompanionPayload({ ...state, mode: activeMode }, { session, card });
+
+  let completionSummaryEn = '';
+  if (session) {
+    if (session.source === 'previous_review') {
+      completionSummaryEn = `Finished ${queueSteps.length} 復習 review items from your previous session!`;
+    } else if (session.source === 'reinforcement') {
+      completionSummaryEn =
+        readingTotal > 0 && writingTotal > 0
+          ? `Finished ${queueSteps.length} reinforcement items (${readingTotal} Reading + ${writingTotal} Writing).`
+          : `Finished ${queueSteps.length} reinforcement ${activeMode} items.`;
+    } else if (isChained && readingTotal > 0 && writingTotal > 0) {
+      completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, 0 kanji overlap) for ${gradeMeta.labelEn}.`;
+    } else {
+      completionSummaryEn = `Finished ${queueSteps.length} ${activeMode} items for ${gradeMeta.labelEn}.`;
+    }
+  }
 
   return {
     schemaVersion: SDUI_SCHEMA_VERSION,
@@ -169,14 +272,27 @@ export function buildSduiPayload(state) {
       badge: c.badge,
       weightedScore: c.weightedScore,
     })),
+    availableSessionOrders: AVAILABLE_SESSION_ORDERS,
     datasetMeta: getMextDatasetMeta(),
     preferences: {
       grade: state.grade,
-      mode: state.mode,
+      mode: activeMode,
+      sessionOrder,
+      isChained,
+      splitFlipped,
       source: state.source,
       handPreference: state.handPreference,
       pencilOnly: state.pencilOnly,
       companionMode: companion.mode,
+    },
+    splitInfo: {
+      grade: splitMeta.grade,
+      splitFlipped: splitMeta.splitFlipped,
+      readingItemCount: splitMeta.readingItems.length,
+      writingItemCount: splitMeta.writingItems.length,
+      readingKanjiCount: splitMeta.readingKanji.length,
+      writingKanjiCount: splitMeta.writingKanji.length,
+      overlapCount: splitMeta.overlapKanji.length,
     },
     companion,
     grades: allGrades,
@@ -184,22 +300,54 @@ export function buildSduiPayload(state) {
     sessionProgress: session
       ? {
           source: session.source,
+          sessionOrder,
+          isChained,
+          splitFlipped,
           isReinforcement: session.source === 'reinforcement',
+          isPreviousReview: session.source === 'previous_review',
           currentIndex: session.currentIndex,
-          totalItems: session.queueItemIds.length,
+          totalItems: queueSteps.length,
+          readingTotal,
+          writingTotal,
+          readingCompleted,
+          writingCompleted,
           completedCount: session.completedCount,
+          answeredCount: session.answeredCount || 0,
           cleanCorrectCount: session.cleanCorrectCount,
           hintedCount: session.hintedCount,
           giveUpCount: session.giveUpCount,
           skipCount: session.skipCount,
+          comboStreak: session.comboStreak || 0,
+          coinsEarnedThisSession: session.coinsEarnedThisSession || 0,
+          completionBonusCoins: session.completionBonusCoins || 0,
+          flaggedInCurrentSessionCount: Array.isArray(session.flaggedSteps)
+            ? session.flaggedSteps.length
+            : 0,
+          sectionTransitionBanner: session.sectionTransitionBanner || null,
+          stepsOverview,
           finished: session.finished,
-          completionSummaryEn:
-            session.source === 'reinforcement'
-              ? `Finished ${session.queueItemIds.length} reinforcement ${state.mode} items.`
-              : `Finished ${session.queueItemIds.length} ${state.mode} items for ${gradeMeta.labelEn}.`,
+          completionSummaryEn,
         }
       : null,
     card,
+    previousReview: {
+      available: enrichedPrevItems.length > 0,
+      count: enrichedPrevItems.length,
+      readingCount: enrichedPrevItems.filter((i) => i.mode === 'reading').length,
+      writingCount: enrichedPrevItems.filter((i) => i.mode === 'writing').length,
+      completedAt: rawPrevFlagged?.completedAt || null,
+      items: enrichedPrevItems,
+    },
+    rewards: {
+      ...rewards,
+      rules: COIN_RULES,
+    },
+    streakCalendar: {
+      todayDateKey: streakStats.todayDateKey,
+      stats: streakStats,
+      currentMonth,
+      studyHistory,
+    },
     learningBank: {
       currentGrade: {
         activeCount: bankSummaryGrade.activeCount,
