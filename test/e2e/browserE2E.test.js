@@ -9200,3 +9200,214 @@ test('FB-011: Rendered app UI uses Japanese across reading, companion, writing, 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render larger legible text without overflow', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb001-text-size-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  const measurePill = async (selector, containerSelector) =>
+    browser.evaluate(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      const container = document.querySelector(${JSON.stringify(containerSelector)});
+      if (!el || !container) return null;
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const cr = container.getBoundingClientRect();
+      const parseRgb = (str) => (str.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+      const lum = ([rr, gg, bb]) => [rr, gg, bb]
+        .map((v) => v / 255)
+        .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+        .reduce((acc, v, i) => acc + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const l1 = lum(parseRgb(cs.color));
+      const l2 = lum(parseRgb(cs.backgroundColor));
+      const contrast = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      return {
+        text: el.textContent.trim(),
+        className: el.className,
+        fontSize: parseFloat(cs.fontSize),
+        lineHeight: parseFloat(cs.lineHeight),
+        paddingTop: parseFloat(cs.paddingTop),
+        paddingRight: parseFloat(cs.paddingRight),
+        paddingBottom: parseFloat(cs.paddingBottom),
+        paddingLeft: parseFloat(cs.paddingLeft),
+        borderRadius: parseFloat(cs.borderRadius),
+        overflowWrap: cs.overflowWrap,
+        contrast: Number(contrast.toFixed(2)),
+        height: Number(r.height.toFixed(2)),
+        width: Number(r.width.toFixed(2)),
+        left: Number(r.left.toFixed(2)),
+        right: Number(r.right.toFixed(2)),
+        containerLeft: Number(cr.left.toFixed(2)),
+        containerRight: Number(cr.right.toFixed(2)),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        activeDesign: document.body.dataset.design || '',
+      };
+    })()`);
+
+  try {
+    // 1. Desktop 1280x900 builder writing mode (pencil-workbench, Grade 1, Writing)
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await browser.waitForSelector('[data-testid="design-switch-B"]');
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="design-switch-B"]').click();
+      document.querySelector('[data-testid="mode-btn-writing"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="writing-prompt-pane"] [data-testid="furigana-rule-badge"]');
+    await sleep(100);
+
+    const desktopBadge = await measurePill(
+      '[data-testid="furigana-rule-badge"]',
+      '[data-testid="writing-prompt-pane"]'
+    );
+    const desktopTargetHeader = await measurePill(
+      '[data-testid="writing-target-header"]',
+      '[data-testid="writing-prompt-pane"]'
+    );
+    assert.ok(desktopBadge, 'furigana-rule-badge must be rendered');
+    assert.equal(desktopBadge.activeDesign, 'pencil-workbench');
+    assert.ok(desktopBadge.fontSize >= 14, `Expected badge fontSize >= 14px, got ${desktopBadge.fontSize}`);
+    assert.ok(desktopBadge.lineHeight >= 19, `Expected readable lineHeight >= 19px, got ${desktopBadge.lineHeight}`);
+    assert.equal(desktopBadge.paddingTop, 5);
+    assert.equal(desktopBadge.paddingRight, 12);
+    assert.equal(desktopBadge.paddingBottom, 5);
+    assert.equal(desktopBadge.paddingLeft, 12);
+    assert.equal(desktopBadge.borderRadius, 14);
+    assert.equal(desktopBadge.overflowWrap, 'break-word');
+    assert.ok(desktopBadge.contrast >= 4.5, `Expected WCAG AA contrast >= 4.5, got ${desktopBadge.contrast}`);
+    assert.ok(desktopBadge.left >= desktopBadge.containerLeft - 0.5, 'Badge overflows left of writing-prompt-pane');
+    assert.ok(desktopBadge.right <= desktopBadge.containerRight + 0.5, 'Badge overflows right of writing-prompt-pane');
+    assert.ok(desktopBadge.scrollWidth <= desktopBadge.innerWidth, 'Desktop writing has horizontal overflow');
+
+    assert.ok(desktopTargetHeader, 'writing-target-header must be rendered');
+    assert.match(desktopTargetHeader.className, /\bfurigana-rule-pill\b/);
+    assert.ok(desktopTargetHeader.fontSize >= 14, `Expected target header fontSize >= 14px, got ${desktopTargetHeader.fontSize}`);
+    assert.ok(desktopTargetHeader.left >= desktopTargetHeader.containerLeft - 0.5, 'Target header overflows left');
+    assert.ok(desktopTargetHeader.right <= desktopTargetHeader.containerRight + 0.5, 'Target header overflows right');
+
+    t.diagnostic(
+      `desktop writing badge: font=${desktopBadge.fontSize}px lh=${desktopBadge.lineHeight}px pad=${desktopBadge.paddingTop}x${desktopBadge.paddingRight} r=${desktopBadge.borderRadius}px h=${desktopBadge.height}px w=${desktopBadge.width}px contrast=${desktopBadge.contrast}:1 (${desktopBadge.activeDesign})`
+    );
+    t.diagnostic(
+      `desktop writing target: font=${desktopTargetHeader.fontSize}px h=${desktopTargetHeader.height}px w=${desktopTargetHeader.width}px`
+    );
+
+    // 2. Verify WCAG AA contrast and containment across the other 2 design themes
+    for (const [key, design] of [
+      ['A', 'kokugo-notebook'],
+      ['C', 'bento-garden'],
+    ]) {
+      await browser.evaluate(`document.querySelector('[data-testid="design-switch-${key}"]').click()`);
+      await sleep(80);
+      const themed = await measurePill(
+        '[data-testid="furigana-rule-badge"]',
+        '[data-testid="writing-prompt-pane"]'
+      );
+      assert.equal(themed.activeDesign, design);
+      assert.ok(themed.fontSize >= 14);
+      assert.ok(themed.contrast >= 4.5, `${design} contrast ${themed.contrast} below WCAG AA`);
+      assert.ok(themed.left >= themed.containerLeft - 0.5, `${design} badge overflows left`);
+      assert.ok(themed.right <= themed.containerRight + 0.5, `${design} badge overflows writing-prompt-pane`);
+      assert.ok(themed.scrollWidth <= themed.innerWidth, `${design} horizontal overflow`);
+      t.diagnostic(
+        `theme ${design}: font=${themed.fontSize}px h=${themed.height}px w=${themed.width}px contrast=${themed.contrast}:1`
+      );
+    }
+
+    // 3. Desktop 1280x900 builder reading mode (pencil-workbench)
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="design-switch-B"]').click();
+      document.querySelector('[data-testid="mode-btn-reading"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-card"] [data-testid="furigana-rule-badge"]');
+    await sleep(80);
+    const desktopReadingBadge = await measurePill(
+      '[data-testid="furigana-rule-badge"]',
+      '[data-testid="reading-card"]'
+    );
+    assert.ok(desktopReadingBadge.fontSize >= 14);
+    assert.ok(desktopReadingBadge.left >= desktopReadingBadge.containerLeft - 0.5, 'Reading badge overflows left');
+    assert.ok(desktopReadingBadge.right <= desktopReadingBadge.containerRight + 0.5, 'Reading badge overflows reading-card');
+    assert.ok(desktopReadingBadge.scrollWidth <= desktopReadingBadge.innerWidth, 'Desktop reading horizontal overflow');
+    t.diagnostic(
+      `desktop reading badge: font=${desktopReadingBadge.fontSize}px h=${desktopReadingBadge.height}px w=${desktopReadingBadge.width}px`
+    );
+
+    // 4. iPad Landscape (1024x768) & Mobile (390x844): writing badge, reading badge, and embed header pill
+    for (const vp of [
+      { label: 'ipad-landscape', width: 1024, height: 768, mobile: false },
+      { label: 'mobile', width: 390, height: 844, mobile: true },
+    ]) {
+      await browser.send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width,
+        height: vp.height,
+        deviceScaleFactor: 2,
+        mobile: vp.mobile,
+      });
+
+      await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+      await browser.waitForSelector('[data-testid="mode-btn-reading"]');
+      await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+      await browser.waitForSelector('[data-testid="reading-card"] [data-testid="furigana-rule-badge"]');
+      await sleep(80);
+      const vpReading = await measurePill(
+        '[data-testid="furigana-rule-badge"]',
+        '[data-testid="reading-card"]'
+      );
+      assert.ok(vpReading.fontSize >= 14);
+      assert.ok(vpReading.left >= vpReading.containerLeft - 0.5, `${vp.label} reading badge overflows left`);
+      assert.ok(vpReading.right <= vpReading.containerRight + 0.5, `${vp.label} reading badge overflows right`);
+      assert.ok(vpReading.scrollWidth <= vpReading.innerWidth, `${vp.label} reading horizontal overflow`);
+
+      await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+      await browser.waitForSelector('[data-testid="writing-prompt-pane"] [data-testid="furigana-rule-badge"]');
+      await sleep(80);
+      const vpWriting = await measurePill(
+        '[data-testid="furigana-rule-badge"]',
+        '[data-testid="writing-prompt-pane"]'
+      );
+      assert.ok(vpWriting.fontSize >= 14);
+      assert.ok(vpWriting.left >= vpWriting.containerLeft - 0.5, `${vp.label} writing badge overflows left`);
+      assert.ok(vpWriting.right <= vpWriting.containerRight + 0.5, `${vp.label} writing badge overflows right`);
+      assert.ok(vpWriting.scrollWidth <= vpWriting.innerWidth, `${vp.label} writing horizontal overflow`);
+
+      await browser.send('Page.navigate', { url: `${baseUrl}/?embed=1` });
+      await browser.waitForSelector('[data-testid="embed-header"] .furigana-rule-pill');
+      await sleep(80);
+      const vpEmbed = await measurePill(
+        '[data-testid="embed-header"] .furigana-rule-pill',
+        '[data-testid="embed-header"]'
+      );
+      assert.ok(vpEmbed.fontSize >= 14);
+      assert.ok(vpEmbed.left >= vpEmbed.containerLeft - 0.5, `${vp.label} embed pill overflows left`);
+      assert.ok(vpEmbed.right <= vpEmbed.containerRight + 0.5, `${vp.label} embed pill overflows right`);
+      assert.ok(vpEmbed.scrollWidth <= vpEmbed.innerWidth, `${vp.label} embed horizontal overflow`);
+
+      t.diagnostic(
+        `${vp.label} (${vp.width}x${vp.height}): writing h=${vpWriting.height}px w=${vpWriting.width}px (scrollW=${vpWriting.scrollWidth}/${vpWriting.innerWidth}) | reading h=${vpReading.height}px w=${vpReading.width}px (scrollW=${vpReading.scrollWidth}/${vpReading.innerWidth}) | embed h=${vpEmbed.height}px w=${vpEmbed.width}px (scrollW=${vpEmbed.scrollWidth}/${vpEmbed.innerWidth})`
+      );
+    }
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
