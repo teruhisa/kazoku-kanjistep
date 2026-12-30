@@ -183,21 +183,25 @@ test('shouldClearLocalCardDrafts preserves drafts for same-card hints, preferenc
   assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(rDesign), buildSduiPayload(rHand)), false);
   assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(rHand), buildSduiPayload(rPencil)), false);
 
-  // Wrong reading answer keeps draft for editing
+  // Wrong reading answer keeps draft for editing; Give Up clears draft across tabs
   const rWrong = applyCommand(rPencil, 'submit_reading', { answer: 'wrong' });
   assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(rPencil), buildSduiPayload(rWrong)), false);
+  const rGaveUp = applyCommand(rWrong, 'give_up');
+  assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(rWrong), buildSduiPayload(rGaveUp)), true);
 
-  // Writing card: hint + preferences + give-up (keep user strokes visible behind teacher overlay)
+  // Writing card: hint + preferences preserve drafts; Give Up clears strokes; post-Give-Up preference toggles do not re-clear
   const w0 = createInitialAppState({ grade: 1, mode: 'writing' });
   const pW0 = buildSduiPayload(w0);
   const wHint = applyCommand(w0, 'activate_hint');
   const wHand = applyCommand(wHint, 'set_hand_preference', { handPreference: 'left' });
   const wPencil = applyCommand(wHand, 'set_pencil_only', { pencilOnly: true });
   const wGaveUp = applyCommand(wPencil, 'give_up');
+  const wPostGiveUpHand = applyCommand(wGaveUp, 'set_hand_preference', { handPreference: 'right' });
   assert.equal(shouldClearLocalCardDrafts(pW0, buildSduiPayload(wHint)), false);
   assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(wHint), buildSduiPayload(wHand)), false);
   assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(wHand), buildSduiPayload(wPencil)), false);
-  assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(wPencil), buildSduiPayload(wGaveUp)), false);
+  assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(wPencil), buildSduiPayload(wGaveUp)), true);
+  assert.equal(shouldClearLocalCardDrafts(buildSduiPayload(wGaveUp), buildSduiPayload(wPostGiveUpHand)), false);
 });
 
 test('createLocalStateStore.subscribeCrossTab reports reset metadata on localStorage.clear() and key removal vs normal updates', () => {

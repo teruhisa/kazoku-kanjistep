@@ -1112,3 +1112,46 @@ test('QA-028: masteredIds aligns with 2-streak Learning Bank graduation and clea
     assert.equal(buildSduiPayload(next).grades[0].writingMastered, 0);
   }
 });
+
+
+test('Give Up and Skip clear prior submittedReading and stale writingResult so input and drawing fields reset cleanly', () => {
+  const init = createInitialAppState({ grade: 1, mode: 'reading' });
+  const afterWrong = submitReadingAnswer(init, 'まちがい');
+  assert.equal(afterWrong.session.attempt.submittedReading, 'まちがい');
+  assert.equal(afterWrong.session.attempt.status, 'incorrect');
+
+  const afterGiveUp = giveUpCurrentItem(afterWrong);
+  assert.equal(afterGiveUp.session.attempt.status, 'gave_up');
+  assert.equal(afterGiveUp.session.attempt.submittedReading, null);
+  assert.equal(buildSduiPayload(afterGiveUp).card.readingExercise.submittedReading, null);
+
+  const afterSkip = skipCurrentItem(afterWrong);
+  assert.equal(afterSkip.session.attempt.status, 'pending');
+  assert.equal(afterSkip.session.attempt.submittedReading, null);
+
+  // Writing Mode: wrong Check My Kanji -> Give Up clears stale writingResult & box evaluations while keeping teacher overlay
+  const wInit = createInitialAppState({ grade: 1, mode: 'writing' });
+  const badStroke = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
+  const wWrong = submitWritingAttempt(wInit, { boxStrokes: [badStroke, badStroke] });
+  assert.equal(wWrong.session.attempt.status, 'incorrect');
+  assert.ok(wWrong.session.attempt.writingResult, 'Wrong writing check populates writingResult');
+  assert.ok(
+    buildSduiPayload(wWrong).card.writingExercise.boxes.every((b) => b.evaluation !== null),
+    'Wrong writing check renders per-box evaluation badges'
+  );
+
+  const wGiveUp = giveUpCurrentItem(wWrong);
+  assert.equal(wGiveUp.session.attempt.status, 'gave_up');
+  assert.equal(wGiveUp.session.attempt.writingResult, null);
+  assert.equal(wGiveUp.session.attempt.showStrokeOrderDemo, true);
+  const wGiveUpPayload = buildSduiPayload(wGiveUp);
+  assert.equal(wGiveUpPayload.card.writingExercise.showStrokeOrderDemo, true);
+  assert.ok(
+    wGiveUpPayload.card.writingExercise.boxes.every((b) => b.evaluation === null),
+    'Writing Give Up clears stale evaluation badges over cleared canvases'
+  );
+  assert.ok(
+    wGiveUpPayload.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
+    'Writing Give Up preserves teacher overlay guide'
+  );
+});

@@ -5,6 +5,7 @@ import { KanjiCanvasPad } from '../../public/js/canvasPad.js';
 function createMockCanvasEnv() {
   const drawOps = [];
   const listeners = new Map();
+  const listenerOptions = new Map();
   const stateStack = [];
 
   const ctx = {
@@ -81,17 +82,21 @@ function createMockCanvasEnv() {
     style: {},
     getContext: () => ctx,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 240, height: 240 }),
-    addEventListener: (type, fn) => listeners.set(type, fn),
+    addEventListener: (type, fn, opts) => {
+      listeners.set(type, fn);
+      listenerOptions.set(type, opts);
+    },
     removeEventListener: (type, fn) => {
       if (!fn || listeners.get(type) === fn) {
         listeners.delete(type);
+        listenerOptions.delete(type);
       }
     },
     setPointerCapture: (pointerId) => capturedPointers.push(pointerId),
     releasePointerCapture: (pointerId) => releasedPointers.push(pointerId),
   };
 
-  return { canvas, ctx, drawOps, listeners, capturedPointers, releasedPointers };
+  return { canvas, ctx, drawOps, listeners, listenerOptions, capturedPointers, releasedPointers };
 }
 
 class MockPath2D {
@@ -977,6 +982,55 @@ test('QA-044: restoreStrokes(), getStrokeCount(), and getNormalizedStrokes() ign
     assert.deepEqual(pad.getNormalizedStrokes(), []);
 
     pad.destroy();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+
+test('Writing Mode selection shield: prevents touchstart/selectstart/contextmenu and palm-rejected pointerdown default, and cleans up on destroy', () => {
+  const prevWindow = globalThis.window;
+  let selectionCleared = 0;
+  globalThis.window = {
+    devicePixelRatio: 2,
+    getSelection: () => ({
+      removeAllRanges: () => {
+        selectionCleared += 1;
+      },
+    }),
+  };
+  try {
+    const { canvas, listeners, listenerOptions } = createMockCanvasEnv();
+    const pad = new KanjiCanvasPad(canvas, { pencilOnly: true });
+
+    assert.equal(
+      listenerOptions.get('touchstart')?.passive,
+      false,
+      'touchstart must register with { passive: false } so preventDefault() is honored on iPadOS Safari'
+    );
+
+    for (const evtName of ['touchstart', 'selectstart', 'contextmenu']) {
+      assert.ok(listeners.has(evtName), `Expected ${evtName} listener on canvas`);
+      let prevented = false;
+      listeners.get(evtName)({ preventDefault: () => { prevented = true; } });
+      assert.equal(prevented, true, `Expected ${evtName} to call preventDefault()`);
+    }
+
+    let palmPrevented = false;
+    listeners.get('pointerdown')({
+      ...createPointerEvent({ pointerId: 31, pointerType: 'touch', clientX: 60, clientY: 60 }),
+      preventDefault: () => { palmPrevented = true; },
+    });
+    assert.equal(palmPrevented, true, 'Palm-rejected touch pointerdown must still preventDefault to block iPadOS selection/scroll');
+    assert.equal(pad.getStrokeCount(), 0);
+
+    listeners.get('pointerdown')(createPointerEvent({ pointerId: 32, pointerType: 'pen', clientX: 60, clientY: 60 }));
+    assert.equal(selectionCleared, 1);
+
+    pad.destroy();
+    for (const evtName of ['touchstart', 'selectstart', 'contextmenu']) {
+      assert.equal(listeners.has(evtName), false, `Expected ${evtName} listener removed on destroy()`);
+    }
   } finally {
     globalThis.window = prevWindow;
   }

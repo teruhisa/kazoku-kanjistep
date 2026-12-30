@@ -62,6 +62,7 @@ const SESSION_RESET_COMMANDS = new Set([
   'set_mode',
   'start_session',
   'start_reinforcement',
+  'give_up',
   'skip_item',
   'next_item',
   'reset_progress',
@@ -1476,8 +1477,7 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="give-up"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      teacherOverlayHidden = false;
-      snapshotCurrentPadStrokes();
+      resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('give_up');
     });
@@ -1734,8 +1734,19 @@ function handleGlobalKeydown(e) {
   dispatchCommand('next_item', {}, { focusTarget: 'reading-input-end' });
 }
 
+function handleGlobalSelectStart(e) {
+  if (document.body.dataset.mode !== 'writing') return;
+  const target = e.target;
+  const el = target instanceof Element ? target : target?.parentElement || null;
+  if (el && el.closest('#feedback-root, input, textarea, select, [contenteditable="true"]')) {
+    return;
+  }
+  e.preventDefault();
+}
+
 window.addEventListener('keydown', handleGlobalKeydown);
 document.addEventListener('focusin', handleGlobalFocusIn);
+document.addEventListener('selectstart', handleGlobalSelectStart);
 
 function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) {
   const prevPayload = currentPayload;
@@ -1780,9 +1791,18 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
   }
 
   const designSlug = getEffectiveDesignSlug(payload);
+  const activeMode = payload.preferences.mode === 'writing' ? 'writing' : 'reading';
   document.body.dataset.design = designSlug;
   document.body.dataset.hand = payload.preferences.handPreference || 'right';
+  document.body.dataset.mode = activeMode;
   document.body.dataset.companion = EMBED_MODE ? 'none' : payload.companion?.mode || 'none';
+  if (activeMode === 'writing') {
+    try {
+      window.getSelection?.()?.removeAllRanges?.();
+    } catch {
+      // ignore
+    }
+  }
 
   const mainStageHtml =
     !payload.card || payload.sessionProgress?.finished

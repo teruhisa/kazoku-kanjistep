@@ -56,13 +56,13 @@ export function buildCardSessionKey(payload) {
 
 /**
  * Returns `true` when transitioning from `prevPayload` to `nextPayload` represents
- * a new card, a different session/source/scope/index, or a reset back to a fresh
- * attempt, meaning local writing strokes, `teacherOverlayHidden`, and reading drafts
- * MUST be cleared instead of carried over.
+ * a new card, a different session/source/scope/index, a Give Up transition, or a
+ * reset back to a fresh attempt, meaning local writing strokes, `teacherOverlayHidden`,
+ * and reading drafts MUST be cleared instead of carried over.
  *
  * Returns `false` when staying on the exact same active card attempt (e.g., toggling
  * English Hint, 4-Choice Hint, Learning Bank drawer, design switcher, left/right hand,
- * pencil-only mode, or submitting/revealing feedback on the current attempt).
+ * pencil-only mode, or submitting/checking an answer on the current attempt).
  */
 export function shouldClearLocalCardDrafts(prevPayload, nextPayload) {
   const nextKey = buildCardSessionKey(nextPayload);
@@ -83,6 +83,9 @@ export function shouldClearLocalCardDrafts(prevPayload, nextPayload) {
   }
   if (prevAttempt.canAdvance && !nextAttempt.canAdvance) return true;
   if (prevAttempt.gaveUp && !nextAttempt.gaveUp) return true;
+  // Transitioning into Give Up clears in-progress reading input and writing strokes
+  // (including cross-tab updates), while post-Give-Up preference toggles stay non-destructive.
+  if (!prevAttempt.gaveUp && nextAttempt.gaveUp) return true;
 
   // Attempt-level monotonic flags cannot legitimately flip true -> false on the same attempt
   if (prevPayload.card.hint?.visible && !nextPayload.card.hint?.visible) return true;

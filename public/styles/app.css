@@ -99,6 +99,14 @@ body.feedback-selecting {
   -webkit-user-select: none;
 }
 
+/* Disable text selection & iPadOS Safari callout in Writing Mode so palm/pencil never steals input */
+body[data-mode="writing"] #app,
+body[data-mode="writing"] #app * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
 /* Kokugo notebook subtle ruled paper texture for Design A */
 body[data-design="kokugo-notebook"] .app-shell {
   background-image: radial-gradient(rgba(58, 125, 124, 0.06) 1px, transparent 1px);

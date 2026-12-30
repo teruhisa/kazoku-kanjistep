@@ -5611,6 +5611,168 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(readingAutocompleteAudit.inputAriaAutocomplete, 'none');
     assert.equal(readingAutocompleteAudit.inputHasNameAttr, false);
 
+    // 27d. Verify Writing Mode disables text selection across #app (and blocks selectstart) while keeping Feedback inputs selectable and restoring selection in Reading Mode
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    const writingSelectAudit = await browser.evaluate(`(() => {
+      const appEl = document.getElementById('app');
+      const sentenceEl = document.querySelector('[data-testid="sentence-display"] .sentence-jp');
+      const labelEl = document.querySelector('.writing-box-label');
+      const canvasEl = document.querySelector('canvas[data-canvas-index="0"]');
+      const evt = new Event('selectstart', { bubbles: true, cancelable: true });
+      sentenceEl.dispatchEvent(evt);
+      return {
+        bodyMode: document.body.dataset.mode,
+        appUserSelect: getComputedStyle(appEl).userSelect,
+        sentenceUserSelect: getComputedStyle(sentenceEl).userSelect,
+        labelUserSelect: getComputedStyle(labelEl).userSelect,
+        canvasUserSelect: getComputedStyle(canvasEl).userSelect,
+        selectStartPrevented: evt.defaultPrevented,
+      };
+    })()`);
+    assert.equal(writingSelectAudit.bodyMode, 'writing');
+    assert.equal(writingSelectAudit.appUserSelect, 'none');
+    assert.equal(writingSelectAudit.sentenceUserSelect, 'none');
+    assert.equal(writingSelectAudit.labelUserSelect, 'none');
+    assert.equal(writingSelectAudit.canvasUserSelect, 'none');
+    assert.equal(writingSelectAudit.selectStartPrevented, true, 'selectstart inside #app must be prevented in Writing Mode');
+
+    // Open Feedback composer while in Writing Mode -> textarea inside #feedback-root must remain selectable
+    await browser.evaluate(`document.querySelector('[data-testid="feedback-trigger-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="feedback-selection-layer"]');
+    await browser.evaluate(`(() => {
+      const c = document.querySelector('canvas[data-canvas-index="0"]').getBoundingClientRect();
+      const layer = document.querySelector('[data-testid="feedback-selection-layer"]');
+      const cx = Math.round(c.left + c.width / 2);
+      const cy = Math.round(c.top + c.height / 2);
+      layer.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: cx, clientY: cy, pointerId: 21, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: cx, clientY: cy, button: 0, pointerId: 21, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx, clientY: cy, button: 0, pointerId: 21, pointerType: 'mouse' }));
+    })()`);
+    await browser.waitForSelector('[data-testid="feedback-composer-modal"]');
+    const feedbackSelectAudit = await browser.evaluate(`(() => {
+      const textarea = document.querySelector('#feedback-root textarea');
+      const evt = new Event('selectstart', { bubbles: true, cancelable: true });
+      textarea.dispatchEvent(evt);
+      return {
+        bodyMode: document.body.dataset.mode,
+        textareaUserSelect: getComputedStyle(textarea).userSelect,
+        selectStartPrevented: evt.defaultPrevented,
+      };
+    })()`);
+    assert.equal(feedbackSelectAudit.bodyMode, 'writing');
+    assert.notEqual(feedbackSelectAudit.textareaUserSelect, 'none');
+    assert.equal(feedbackSelectAudit.selectStartPrevented, false, 'Feedback textarea inside #feedback-root must stay selectable in Writing Mode');
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await sleep(40);
+
+    // Switch back to Reading Mode -> text selection is cleanly restored
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    const readingSelectAudit = await browser.evaluate(`(() => {
+      const sentenceEl = document.querySelector('[data-testid="sentence-display"] .sentence-jp');
+      const evt = new Event('selectstart', { bubbles: true, cancelable: true });
+      sentenceEl.dispatchEvent(evt);
+      return {
+        bodyMode: document.body.dataset.mode,
+        sentenceUserSelect: getComputedStyle(sentenceEl).userSelect,
+        selectStartPrevented: evt.defaultPrevented,
+      };
+    })()`);
+    assert.equal(readingSelectAudit.bodyMode, 'reading');
+    assert.notEqual(readingSelectAudit.sentenceUserSelect, 'none');
+    assert.equal(readingSelectAudit.selectStartPrevented, false);
+
+    // 27e. Verify Give Up & Skip clear input fields (Reading) and drawing canvases (Writing) cleanly
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('reset_progress', {})`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'machigai';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+      // Now type midway again and Give Up
+      const input2 = document.querySelector('[data-testid="reading-text-input"]');
+      input2.value = 'gakk';
+      input2.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="giveup-btn"]').click();
+    })()`);
+    const readingGiveUpClear = await browser.evaluate(`({
+      inputVal: document.querySelector('[data-testid="reading-text-input"]').value,
+      previewHidden: Boolean(document.querySelector('[data-testid="romaji-preview"]')?.hidden),
+    })`);
+    assert.equal(readingGiveUpClear.inputVal, '', 'Reading Give Up must clear input field');
+    assert.equal(readingGiveUpClear.previewHidden, true, 'Reading Give Up must hide romaji preview');
+
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="next-item-btn"]').click();
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'halfway';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="skip-btn"]').click();
+    })()`);
+    const readingSkipClear = await browser.evaluate(`({
+      inputVal: document.querySelector('[data-testid="reading-text-input"]').value,
+      checkDisabled: document.querySelector('[data-testid="reading-submit-btn"]').disabled,
+    })`);
+    assert.equal(readingSkipClear.inputVal, '', 'Reading Skip must clear input field on next card');
+    assert.equal(readingSkipClear.checkDisabled, true);
+
+    // Writing Mode: draw wrong strokes on all boxes -> Check My Kanji (incorrect badge appears) -> Give Up clears canvases AND removes stale evaluation badges
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    await browser.evaluate(`(() => {
+      const canvases = [...document.querySelectorAll('canvas[data-canvas-index]')];
+      canvases.forEach((c, idx) => {
+        const r = c.getBoundingClientRect();
+        c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 30, clientY: r.top + 30, pointerId: 11 + idx, pointerType: 'pen', isPrimary: true }));
+        c.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 11 + idx, pointerType: 'pen', isPrimary: true }));
+        c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 11 + idx, pointerType: 'pen', isPrimary: true }));
+      });
+      document.querySelector('[data-testid="check-writing-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="box-eval-0"]');
+    const beforeGiveUpEval = await browser.evaluate(`({
+      status: window.__KANJI_APP__.getState().card.attempt.status,
+      hasEvalBadge: Boolean(document.querySelector('[data-testid="box-eval-0"]')),
+    })`);
+    assert.equal(beforeGiveUpEval.status, 'incorrect');
+    assert.equal(beforeGiveUpEval.hasEvalBadge, true);
+
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="stroke-order-demo"]');
+    const writingGiveUpClear = await browser.evaluate(`({
+      padCounts: window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount()),
+      counters: [...document.querySelectorAll('[data-stroke-counter]')].map((el) => el.textContent.trim()),
+      hasGhost: window.__KANJI_APP__.getPads().every((p) => p.hasGhostStrokes()),
+      hasStaleEvalBadge: Boolean(document.querySelector('[data-testid^="box-eval-"]')),
+    })`);
+    assert.ok(writingGiveUpClear.padCounts.every((n) => n === 0), 'Writing Give Up must clear drawn strokes from all boxes');
+    assert.ok(writingGiveUpClear.counters.every((t) => t === '0 strokes'));
+    assert.equal(writingGiveUpClear.hasGhost, true, 'Writing Give Up still displays clean teacher guide over empty boxes');
+    assert.equal(writingGiveUpClear.hasStaleEvalBadge, false, 'Writing Give Up must clear stale evaluation badges over cleared canvases');
+
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="next-item-btn"]').click();
+    })()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    await browser.evaluate(`(() => {
+      const c = document.querySelector('canvas[data-canvas-index="0"]');
+      const r = c.getBoundingClientRect();
+      c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 30, clientY: r.top + 30, pointerId: 12, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 12, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 12, pointerType: 'pen', isPrimary: true }));
+      document.querySelector('[data-testid="skip-btn"]').click();
+    })()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    const writingSkipClear = await browser.evaluate(`({
+      padCounts: window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount()),
+      checkDisabled: document.querySelector('[data-testid="check-writing-btn"]').disabled,
+    })`);
+    assert.ok(writingSkipClear.padCounts.every((n) => n === 0), 'Writing Skip must clear drawn strokes on next card');
+    assert.equal(writingSkipClear.checkDisabled, true);
+
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

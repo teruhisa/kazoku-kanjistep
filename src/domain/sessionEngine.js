@@ -636,6 +636,8 @@ export function giveUpCurrentItem(state, nowIso = new Date().toISOString()) {
         gaveUp: true,
         hintVisible: true,
         status: 'gave_up',
+        submittedReading: null,
+        writingResult: null,
         showStrokeOrderDemo: isWriting,
         recordedInBank: true,
         feedbackJa: isWriting

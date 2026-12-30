@@ -101,12 +101,18 @@ export class KanjiCanvasPad {
     this._handlePointerUp = this._handlePointerUp.bind(this);
     this._handlePointerCancel = this._handlePointerCancel.bind(this);
     this._handleViewportResize = this._handleViewportResize.bind(this);
+    this._handlePreventSelection = (e) => {
+      e.preventDefault();
+    };
 
     this.canvas.style.touchAction = 'none';
     this.canvas.addEventListener('pointerdown', this._handlePointerDown);
     this.canvas.addEventListener('pointermove', this._handlePointerMove);
     this.canvas.addEventListener('pointerup', this._handlePointerUp);
     this.canvas.addEventListener('pointercancel', this._handlePointerCancel);
+    this.canvas.addEventListener('touchstart', this._handlePreventSelection, { passive: false });
+    this.canvas.addEventListener('selectstart', this._handlePreventSelection);
+    this.canvas.addEventListener('contextmenu', this._handlePreventSelection);
 
     this._lastObservedWidth = null;
     this._lastObservedDpr = null;
@@ -226,7 +232,8 @@ export class KanjiCanvasPad {
   _handlePointerDown(e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     if (this.pencilOnly && e.pointerType === 'touch') {
-      // Palm rejection: ignore finger/palm touches when Apple Pencil-only mode is active
+      // Palm rejection: prevent iPadOS Safari selection/callout/scroll while ignoring touch strokes
+      e.preventDefault();
       return;
     }
     let discardedGradableStroke = false;
@@ -240,6 +247,11 @@ export class KanjiCanvasPad {
       }
     }
     e.preventDefault();
+    try {
+      window.getSelection?.()?.removeAllRanges?.();
+    } catch {
+      // ignore non-DOM environments
+    }
     this.lastPointerType = e.pointerType;
     this.activePointerId = e.pointerId;
     this.activePointerType = e.pointerType;
@@ -515,5 +527,8 @@ export class KanjiCanvasPad {
     this.canvas.removeEventListener('pointermove', this._handlePointerMove);
     this.canvas.removeEventListener('pointerup', this._handlePointerUp);
     this.canvas.removeEventListener('pointercancel', this._handlePointerCancel);
+    this.canvas.removeEventListener('touchstart', this._handlePreventSelection);
+    this.canvas.removeEventListener('selectstart', this._handlePreventSelection);
+    this.canvas.removeEventListener('contextmenu', this._handlePreventSelection);
   }
 }
