@@ -658,13 +658,13 @@ body[data-design="bento-garden"] .card {
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 1.4;
   font-weight: 700;
   color: var(--grid-border);
   background: var(--surface-muted);
-  padding: 5px 12px;
-  border-radius: 14px;
+  padding: 6px 14px;
+  border-radius: 16px;
   overflow-wrap: break-word;
 }
 

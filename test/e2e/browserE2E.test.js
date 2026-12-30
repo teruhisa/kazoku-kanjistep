@@ -9706,8 +9706,12 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
         contrast: Number(contrast.toFixed(2)),
         height: Number(r.height.toFixed(2)),
         width: Number(r.width.toFixed(2)),
+        top: Number(r.top.toFixed(2)),
+        bottom: Number(r.bottom.toFixed(2)),
         left: Number(r.left.toFixed(2)),
         right: Number(r.right.toFixed(2)),
+        containerTop: Number(cr.top.toFixed(2)),
+        containerBottom: Number(cr.bottom.toFixed(2)),
         containerLeft: Number(cr.left.toFixed(2)),
         containerRight: Number(cr.right.toFixed(2)),
         scrollWidth: document.documentElement.scrollWidth,
@@ -9715,6 +9719,15 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
         activeDesign: document.body.dataset.design || '',
       };
     })()`);
+
+  const assertContained = (m, label) => {
+    assert.ok(m, `${label} must be rendered`);
+    assert.ok(m.left >= m.containerLeft - 0.5, `${label} overflows left`);
+    assert.ok(m.right <= m.containerRight + 0.5, `${label} overflows right`);
+    assert.ok(m.top >= m.containerTop - 0.5, `${label} overflows top`);
+    assert.ok(m.bottom <= m.containerBottom + 0.5, `${label} overflows bottom`);
+    assert.ok(m.scrollWidth <= m.innerWidth, `${label} horizontal overflow (${m.scrollWidth} > ${m.innerWidth})`);
+  };
 
   try {
     // 1. Desktop 1280x900 builder writing mode (pencil-workbench, Grade 1, Writing)
@@ -9743,24 +9756,21 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
     );
     assert.ok(desktopBadge, 'furigana-rule-badge must be rendered');
     assert.equal(desktopBadge.activeDesign, 'pencil-workbench');
-    assert.ok(desktopBadge.fontSize >= 14, `Expected badge fontSize >= 14px, got ${desktopBadge.fontSize}`);
-    assert.ok(desktopBadge.lineHeight >= 19, `Expected readable lineHeight >= 19px, got ${desktopBadge.lineHeight}`);
-    assert.equal(desktopBadge.paddingTop, 5);
-    assert.equal(desktopBadge.paddingRight, 12);
-    assert.equal(desktopBadge.paddingBottom, 5);
-    assert.equal(desktopBadge.paddingLeft, 12);
-    assert.equal(desktopBadge.borderRadius, 14);
+    assert.ok(desktopBadge.fontSize >= 16, `Expected badge fontSize >= 16px, got ${desktopBadge.fontSize}`);
+    assert.ok(desktopBadge.lineHeight >= 22, `Expected readable lineHeight >= 22px, got ${desktopBadge.lineHeight}`);
+    assert.equal(desktopBadge.paddingTop, 6);
+    assert.equal(desktopBadge.paddingRight, 14);
+    assert.equal(desktopBadge.paddingBottom, 6);
+    assert.equal(desktopBadge.paddingLeft, 14);
+    assert.equal(desktopBadge.borderRadius, 16);
     assert.equal(desktopBadge.overflowWrap, 'break-word');
     assert.ok(desktopBadge.contrast >= 4.5, `Expected WCAG AA contrast >= 4.5, got ${desktopBadge.contrast}`);
-    assert.ok(desktopBadge.left >= desktopBadge.containerLeft - 0.5, 'Badge overflows left of writing-prompt-pane');
-    assert.ok(desktopBadge.right <= desktopBadge.containerRight + 0.5, 'Badge overflows right of writing-prompt-pane');
-    assert.ok(desktopBadge.scrollWidth <= desktopBadge.innerWidth, 'Desktop writing has horizontal overflow');
+    assertContained(desktopBadge, 'Desktop writing badge');
 
     assert.ok(desktopTargetHeader, 'writing-target-header must be rendered');
     assert.match(desktopTargetHeader.className, /\bfurigana-rule-pill\b/);
-    assert.ok(desktopTargetHeader.fontSize >= 14, `Expected target header fontSize >= 14px, got ${desktopTargetHeader.fontSize}`);
-    assert.ok(desktopTargetHeader.left >= desktopTargetHeader.containerLeft - 0.5, 'Target header overflows left');
-    assert.ok(desktopTargetHeader.right <= desktopTargetHeader.containerRight + 0.5, 'Target header overflows right');
+    assert.ok(desktopTargetHeader.fontSize >= 16, `Expected target header fontSize >= 16px, got ${desktopTargetHeader.fontSize}`);
+    assertContained(desktopTargetHeader, 'Desktop writing target');
 
     t.diagnostic(
       `desktop writing badge: font=${desktopBadge.fontSize}px lh=${desktopBadge.lineHeight}px pad=${desktopBadge.paddingTop}x${desktopBadge.paddingRight} r=${desktopBadge.borderRadius}px h=${desktopBadge.height}px w=${desktopBadge.width}px contrast=${desktopBadge.contrast}:1 (${desktopBadge.activeDesign})`
@@ -9781,17 +9791,16 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
         '[data-testid="writing-prompt-pane"]'
       );
       assert.equal(themed.activeDesign, design);
-      assert.ok(themed.fontSize >= 14);
+      assert.ok(themed.fontSize >= 16);
+      assert.ok(themed.lineHeight >= 22);
       assert.ok(themed.contrast >= 4.5, `${design} contrast ${themed.contrast} below WCAG AA`);
-      assert.ok(themed.left >= themed.containerLeft - 0.5, `${design} badge overflows left`);
-      assert.ok(themed.right <= themed.containerRight + 0.5, `${design} badge overflows writing-prompt-pane`);
-      assert.ok(themed.scrollWidth <= themed.innerWidth, `${design} horizontal overflow`);
+      assertContained(themed, `${design} writing badge`);
       t.diagnostic(
-        `theme ${design}: font=${themed.fontSize}px h=${themed.height}px w=${themed.width}px contrast=${themed.contrast}:1`
+        `theme ${design}: font=${themed.fontSize}px lh=${themed.lineHeight}px pad=${themed.paddingTop}x${themed.paddingRight} r=${themed.borderRadius}px h=${themed.height}px w=${themed.width}px contrast=${themed.contrast}:1`
       );
     }
 
-    // 3. Desktop 1280x900 builder reading mode (pencil-workbench)
+    // 3. Desktop 1280x900 builder reading mode (pencil-workbench) and embed header
     await browser.evaluate(`(() => {
       document.querySelector('[data-testid="design-switch-B"]').click();
       document.querySelector('[data-testid="mode-btn-reading"]').click();
@@ -9802,12 +9811,22 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
       '[data-testid="furigana-rule-badge"]',
       '[data-testid="reading-card"]'
     );
-    assert.ok(desktopReadingBadge.fontSize >= 14);
-    assert.ok(desktopReadingBadge.left >= desktopReadingBadge.containerLeft - 0.5, 'Reading badge overflows left');
-    assert.ok(desktopReadingBadge.right <= desktopReadingBadge.containerRight + 0.5, 'Reading badge overflows reading-card');
-    assert.ok(desktopReadingBadge.scrollWidth <= desktopReadingBadge.innerWidth, 'Desktop reading horizontal overflow');
+    assert.ok(desktopReadingBadge.fontSize >= 16);
+    assert.ok(desktopReadingBadge.lineHeight >= 22);
+    assertContained(desktopReadingBadge, 'Desktop reading badge');
+
+    await browser.send('Page.navigate', { url: `${baseUrl}/?embed=1` });
+    await browser.waitForSelector('[data-testid="embed-header"] .furigana-rule-pill');
+    await sleep(80);
+    const desktopEmbedPill = await measurePill(
+      '[data-testid="embed-header"] .furigana-rule-pill',
+      '[data-testid="embed-header"]'
+    );
+    assert.ok(desktopEmbedPill.fontSize >= 16);
+    assert.ok(desktopEmbedPill.lineHeight >= 22);
+    assertContained(desktopEmbedPill, 'Desktop embed pill');
     t.diagnostic(
-      `desktop reading badge: font=${desktopReadingBadge.fontSize}px h=${desktopReadingBadge.height}px w=${desktopReadingBadge.width}px`
+      `desktop (1280x900): reading h=${desktopReadingBadge.height}px w=${desktopReadingBadge.width}px (scrollW=${desktopReadingBadge.scrollWidth}/${desktopReadingBadge.innerWidth}) | embed h=${desktopEmbedPill.height}px w=${desktopEmbedPill.width}px (scrollW=${desktopEmbedPill.scrollWidth}/${desktopEmbedPill.innerWidth})`
     );
 
     // 4. iPad Landscape (1024x768) & Mobile (390x844): writing badge, reading badge, and embed header pill
@@ -9831,10 +9850,9 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
         '[data-testid="furigana-rule-badge"]',
         '[data-testid="reading-card"]'
       );
-      assert.ok(vpReading.fontSize >= 14);
-      assert.ok(vpReading.left >= vpReading.containerLeft - 0.5, `${vp.label} reading badge overflows left`);
-      assert.ok(vpReading.right <= vpReading.containerRight + 0.5, `${vp.label} reading badge overflows right`);
-      assert.ok(vpReading.scrollWidth <= vpReading.innerWidth, `${vp.label} reading horizontal overflow`);
+      assert.ok(vpReading.fontSize >= 16);
+      assert.ok(vpReading.lineHeight >= 22);
+      assertContained(vpReading, `${vp.label} reading badge`);
 
       await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
       await browser.waitForSelector('[data-testid="writing-prompt-pane"] [data-testid="furigana-rule-badge"]');
@@ -9843,10 +9861,9 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
         '[data-testid="furigana-rule-badge"]',
         '[data-testid="writing-prompt-pane"]'
       );
-      assert.ok(vpWriting.fontSize >= 14);
-      assert.ok(vpWriting.left >= vpWriting.containerLeft - 0.5, `${vp.label} writing badge overflows left`);
-      assert.ok(vpWriting.right <= vpWriting.containerRight + 0.5, `${vp.label} writing badge overflows right`);
-      assert.ok(vpWriting.scrollWidth <= vpWriting.innerWidth, `${vp.label} writing horizontal overflow`);
+      assert.ok(vpWriting.fontSize >= 16);
+      assert.ok(vpWriting.lineHeight >= 22);
+      assertContained(vpWriting, `${vp.label} writing badge`);
 
       await browser.send('Page.navigate', { url: `${baseUrl}/?embed=1` });
       await browser.waitForSelector('[data-testid="embed-header"] .furigana-rule-pill');
@@ -9855,10 +9872,9 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
         '[data-testid="embed-header"] .furigana-rule-pill',
         '[data-testid="embed-header"]'
       );
-      assert.ok(vpEmbed.fontSize >= 14);
-      assert.ok(vpEmbed.left >= vpEmbed.containerLeft - 0.5, `${vp.label} embed pill overflows left`);
-      assert.ok(vpEmbed.right <= vpEmbed.containerRight + 0.5, `${vp.label} embed pill overflows right`);
-      assert.ok(vpEmbed.scrollWidth <= vpEmbed.innerWidth, `${vp.label} embed horizontal overflow`);
+      assert.ok(vpEmbed.fontSize >= 16);
+      assert.ok(vpEmbed.lineHeight >= 22);
+      assertContained(vpEmbed, `${vp.label} embed pill`);
 
       t.diagnostic(
         `${vp.label} (${vp.width}x${vp.height}): writing h=${vpWriting.height}px w=${vpWriting.width}px (scrollW=${vpWriting.scrollWidth}/${vpWriting.innerWidth}) | reading h=${vpReading.height}px w=${vpReading.width}px (scrollW=${vpReading.scrollWidth}/${vpReading.innerWidth}) | embed h=${vpEmbed.height}px w=${vpEmbed.width}px (scrollW=${vpEmbed.scrollWidth}/${vpEmbed.innerWidth})`
