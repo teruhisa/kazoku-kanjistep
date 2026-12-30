@@ -1,9 +1,10 @@
 /**
- * Single-responsibility UI renderer: Parent Rewards Shop & Learning Streak Calendar Drawer.
+ * Single-responsibility UI renderer: Parent Hub Drawer (Rewards Shop, Streak Calendar & Grade Settings).
  *
  * Pure HTML builder + math Parent Gate generator for:
  *  1. Positive Coin Wallet & Parent-Approved Reward Exchange (TV time, treats, custom rewards)
  *  2. Monthly Learning Streak Calendar showing studied days vs skipped days for parents
+ *  3. Parent-Locked MEXT Grades 1–6 Selector (keeps kids from switching grade on their own)
  */
 
 import { buildMonthCalendar } from '../../src/domain/streakCalendar.js';
@@ -43,23 +44,23 @@ function formatIsoShort(iso) {
   return `${d.getFullYear()}/${mm}/${dd} ${hh}:${min}`;
 }
 
-function renderRewardsTab(
-  payload,
-  { parentUnlocked, parentGate, parentGateError, rewardStatusMessage, rewardErrorMessage }
-) {
-  const rewards = payload.rewards;
-  const rules = rewards.rules;
-  const coins = rewards.coins || 0;
-
-  const gateBannerHtml = parentUnlocked
-    ? `<div class="parent-gate-banner unlocked" data-testid="parent-gate-unlocked">
-         <span>🔓 <strong>おとなモード解除中 · Parent Mode Unlocked</strong> — You can approve coin exchanges and edit rewards.</span>
+function renderParentGateBanner({
+  parentUnlocked,
+  parentGate,
+  parentGateError,
+  unlockedDescription,
+  lockedDescription,
+}) {
+  if (parentUnlocked) {
+    return `<div class="parent-gate-banner unlocked" data-testid="parent-gate-unlocked">
+         <span>🔓 <strong>おとなモード解除中 · Parent Mode Unlocked</strong> — ${escapeHtml(unlockedDescription)}</span>
          <button type="button" class="mini-btn" data-action="lock-parent-gate" data-testid="parent-gate-lock-btn">🔒 Lock</button>
-       </div>`
-    : `<div class="parent-gate-banner locked" data-testid="parent-gate-panel">
+       </div>`;
+  }
+  return `<div class="parent-gate-banner locked" data-testid="parent-gate-panel">
          <div class="parent-gate-info">
            <strong>🔒 おとな確認 (Parent Approval)</strong>
-           <span>Parents: solve to exchange coins for TV time or edit rewards.</span>
+           <span>${escapeHtml(lockedDescription)}</span>
          </div>
          <form class="parent-gate-form" data-action="unlock-parent-gate" autocomplete="off">
            <span class="parent-gate-question" data-testid="parent-gate-question">${escapeHtml(parentGate.prompt)}</span>
@@ -75,6 +76,23 @@ function renderRewardsTab(
          </form>
          ${parentGateError ? `<p class="parent-gate-error" data-testid="parent-gate-error">${escapeHtml(parentGateError)}</p>` : ''}
        </div>`;
+}
+
+function renderRewardsTab(
+  payload,
+  { parentUnlocked, parentGate, parentGateError, rewardStatusMessage, rewardErrorMessage }
+) {
+  const rewards = payload.rewards;
+  const rules = rewards.rules;
+  const coins = rewards.coins || 0;
+
+  const gateBannerHtml = renderParentGateBanner({
+    parentUnlocked,
+    parentGate,
+    parentGateError,
+    unlockedDescription: 'You can approve coin exchanges, edit rewards, and change grade.',
+    lockedDescription: 'Parents: solve to exchange coins for TV time, edit rewards, or change grade.',
+  });
 
   const errorHtml = rewardErrorMessage
     ? `<div class="reward-error-banner" data-testid="reward-error-banner" role="alert">⚠️ ${escapeHtml(rewardErrorMessage)}</div>`
@@ -325,6 +343,94 @@ function renderCalendarTab(payload, { calendarYear, calendarMonth }) {
   `;
 }
 
+function renderGradeTab(
+  payload,
+  { parentUnlocked, parentGate, parentGateError, rewardStatusMessage, rewardErrorMessage }
+) {
+  const grades = Array.isArray(payload.grades) ? payload.grades : [];
+  const activeGradeObj =
+    grades.find((g) => g.active) || payload.activeGradeMeta || {
+      grade: payload.preferences?.grade || 1,
+      shortJa: `小${payload.preferences?.grade || 1}`,
+      labelEn: `Grade ${payload.preferences?.grade || 1}`,
+      mextKanjiCount: 80,
+      readingMastered: 0,
+      writingMastered: 0,
+      practiceItemCount: 12,
+      bankActiveCount: 0,
+    };
+
+  const gateBannerHtml = renderParentGateBanner({
+    parentUnlocked,
+    parentGate,
+    parentGateError,
+    unlockedDescription: 'You can change the active grade level below.',
+    lockedDescription: 'Parents: solve to change the learner\'s grade level.',
+  });
+
+  const errorHtml = rewardErrorMessage
+    ? `<div class="reward-error-banner" data-testid="reward-error-banner" role="alert">⚠️ ${escapeHtml(rewardErrorMessage)}</div>`
+    : '';
+
+  const statusHtml = rewardStatusMessage
+    ? `<div class="reward-toast" data-testid="reward-status-toast" role="status">${escapeHtml(rewardStatusMessage)}</div>`
+    : '';
+
+  const gradeSectionHtml = parentUnlocked
+    ? `<div class="parent-grade-section" data-testid="parent-grade-selector">
+         <h3 class="hub-subhead">🎓 がくねんをえらぶ (Select Grade · MEXT G1–G6)</h3>
+         <div class="grade-tabs parent-grade-tabs" role="group" aria-label="Elementary Grades 1 to 6">
+           ${grades
+             .map((g) => {
+               const bankBadge =
+                 g.bankActiveCount > 0
+                   ? `<span class="grade-bank-dot">${g.bankActiveCount}</span>`
+                   : '';
+               return `
+                 <button type="button"
+                   class="grade-tab ${g.active ? 'active' : ''}"
+                   aria-pressed="${g.active ? 'true' : 'false'}"
+                   data-action="select-grade"
+                   data-grade="${g.grade}"
+                   data-testid="grade-tab-${g.grade}"
+                   title="Grade ${g.grade} (${g.mextKanjiCount} MEXT kanji)">
+                   <span>${escapeHtml(g.shortJa)}</span>
+                   <span class="grade-count">G${g.grade} (${g.mextKanjiCount})</span>
+                   ${bankBadge}
+                 </button>`;
+             })
+             .join('')}
+         </div>
+         <p class="hub-muted">Progress is saved separately for each grade. Switching grades preserves completed work and your Practice List.</p>
+       </div>`
+    : `<div class="parent-grade-locked-note" data-testid="parent-grade-locked-note">
+         <strong>🔒 学年変更はロック中です (Grade switching locked)</strong>
+         <p>Learners cannot switch grades on their own. Solve the parent check above to unlock Grades 1–6.</p>
+       </div>`;
+
+  const maxCards = activeGradeObj.practiceItemCount || 12;
+
+  return `
+    <div class="parent-grade-summary" data-testid="parent-current-grade-summary">
+      <div class="parent-grade-summary-main">
+        <span class="wallet-label">いまの学年 · Active Grade</span>
+        <strong class="parent-grade-summary-title">${escapeHtml(activeGradeObj.shortJa)} · ${escapeHtml(activeGradeObj.labelEn)}</strong>
+      </div>
+      <div class="parent-grade-summary-meta" data-testid="parent-grade-summary-count">
+        <span>MEXT: <strong>${activeGradeObj.mextKanjiCount}</strong> kanji</span>
+        <span>読み: <strong>${activeGradeObj.readingMastered || 0}/${maxCards}</strong></span>
+        <span>書き: <strong>${activeGradeObj.writingMastered || 0}/${maxCards}</strong></span>
+        <span>復習: <strong>${activeGradeObj.bankActiveCount || 0}</strong></span>
+      </div>
+    </div>
+
+    ${gateBannerHtml}
+    ${errorHtml}
+    ${statusHtml}
+    ${gradeSectionHtml}
+  `;
+}
+
 export function renderRewardsHubDrawer(
   payload,
   {
@@ -341,17 +447,30 @@ export function renderRewardsHubDrawer(
 ) {
   if (!open || !payload) return '';
 
-  const safeTab = activeTab === 'calendar' ? 'calendar' : 'rewards';
+  const safeTab =
+    activeTab === 'calendar' || activeTab === 'grade' ? activeTab : 'rewards';
+  const activeGradeShort =
+    payload.activeGradeMeta?.shortJa || `小${payload.preferences?.grade || 1}`;
+  const activeGradeEn =
+    payload.activeGradeMeta?.labelEn || `Grade ${payload.preferences?.grade || 1}`;
   const bodyHtml =
     safeTab === 'calendar'
       ? renderCalendarTab(payload, { calendarYear, calendarMonth })
-      : renderRewardsTab(payload, {
-          parentUnlocked,
-          parentGate,
-          parentGateError,
-          rewardStatusMessage,
-          rewardErrorMessage,
-        });
+      : safeTab === 'grade'
+        ? renderGradeTab(payload, {
+            parentUnlocked,
+            parentGate,
+            parentGateError,
+            rewardStatusMessage,
+            rewardErrorMessage,
+          })
+        : renderRewardsTab(payload, {
+            parentUnlocked,
+            parentGate,
+            parentGateError,
+            rewardStatusMessage,
+            rewardErrorMessage,
+          });
 
   return `
     <div class="bank-drawer-backdrop" data-testid="rewards-hub-backdrop">
@@ -359,11 +478,11 @@ export function renderRewardsHubDrawer(
         data-testid="rewards-hub-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Rewards Shop and Parent Streak Calendar"
+        aria-label="Parent Hub: Rewards Shop, Streak Calendar, and Grade Settings"
         tabindex="-1">
         <div class="bank-drawer-header">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <h2 class="bank-drawer-title">🪙 ごほうび & 学習カレンダー (Parent Hub)</h2>
+            <h2 class="bank-drawer-title">🔒 おとなページ · Parent Hub</h2>
             <button type="button" class="btn" data-action="close-rewards-hub" data-testid="close-rewards-hub-btn">Close</button>
           </div>
           <div class="hub-tab-strip" role="group" aria-label="Parent Hub Sections">
@@ -372,16 +491,30 @@ export function renderRewardsHubDrawer(
               data-action="switch-hub-tab"
               data-hub-tab="rewards"
               data-testid="hub-tab-rewards"
+              aria-label="Rewards Shop (${payload.rewards?.coins || 0} coins)"
               aria-pressed="${safeTab === 'rewards' ? 'true' : 'false'}">
-              🎁 ごほうび交換 (Coins: ${payload.rewards?.coins || 0})
+              <span class="hub-tab-label">🎁 ごほうび</span>
+              <span class="hub-tab-meta">🪙 ${payload.rewards?.coins || 0}</span>
             </button>
             <button type="button"
               class="btn hub-tab-btn ${safeTab === 'calendar' ? 'active' : ''}"
               data-action="switch-hub-tab"
               data-hub-tab="calendar"
               data-testid="hub-tab-calendar"
+              aria-label="Learning Streak Calendar (${payload.streakCalendar?.stats?.currentStreak || 0} day streak)"
               aria-pressed="${safeTab === 'calendar' ? 'true' : 'false'}">
-              📅 学習カレンダー (🔥 ${payload.streakCalendar?.stats?.currentStreak || 0}日)
+              <span class="hub-tab-label">📅 カレンダー</span>
+              <span class="hub-tab-meta">🔥 ${payload.streakCalendar?.stats?.currentStreak || 0}日</span>
+            </button>
+            <button type="button"
+              class="btn hub-tab-btn ${safeTab === 'grade' ? 'active' : ''}"
+              data-action="switch-hub-tab"
+              data-hub-tab="grade"
+              data-testid="hub-tab-grade"
+              aria-label="Grade Settings (${escapeHtml(activeGradeEn)})"
+              aria-pressed="${safeTab === 'grade' ? 'true' : 'false'}">
+              <span class="hub-tab-label">🎓 学年</span>
+              <span class="hub-tab-meta">${escapeHtml(activeGradeShort)}</span>
             </button>
           </div>
         </div>

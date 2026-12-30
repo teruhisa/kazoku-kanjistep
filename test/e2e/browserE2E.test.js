@@ -17,6 +17,71 @@ async function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+async function openParentGradeTabUnlocked(browser) {
+  const isOpen = await browser.evaluate(
+    `Boolean(document.querySelector('[data-testid="rewards-hub-drawer"]'))`
+  );
+  if (!isOpen) {
+    await browser.evaluate(`(() => {
+      const desktopBtn = document.querySelector('[data-testid="parent-hub-grade-toggle"]');
+      const mobileBtn = document.querySelector('[data-testid="mobile-grade-trigger"]');
+      const target =
+        desktopBtn && getComputedStyle(desktopBtn).display !== 'none'
+          ? desktopBtn
+          : mobileBtn && getComputedStyle(mobileBtn).display !== 'none'
+            ? mobileBtn
+            : desktopBtn || mobileBtn || document.querySelector('[data-testid="rewards-hub-toggle"]');
+      if (!target) throw new Error('Could not find Parent Hub entry button');
+      target.click();
+    })()`);
+    await browser.waitForSelector('[data-testid="rewards-hub-drawer"]');
+  }
+
+  await browser.evaluate(`(() => {
+    const gradeTabBtn = document.querySelector('[data-testid="hub-tab-grade"]');
+    if (gradeTabBtn && gradeTabBtn.getAttribute('aria-pressed') !== 'true') {
+      gradeTabBtn.click();
+    }
+  })()`);
+  await browser.waitForSelector('[data-testid="parent-current-grade-summary"]');
+
+  const gatePrompt = await browser.evaluate(
+    `document.querySelector('[data-testid="parent-gate-question"]')?.textContent?.trim() || null`
+  );
+  if (gatePrompt) {
+    const m = gatePrompt.match(/(\d+)\s*×\s*(\d+)/);
+    assert.ok(m, `Expected Parent Gate multiplication prompt, got ${gatePrompt}`);
+    const ans = Number(m[1]) * Number(m[2]);
+    await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="parent-gate-input"]');
+      inp.value = '${ans}';
+      document.querySelector('[data-testid="parent-gate-unlock-btn"]').click();
+    })()`);
+  }
+  await browser.waitForSelector('[data-testid="grade-tab-1"]');
+}
+
+async function closeParentHubIfOpen(browser) {
+  const closed = await browser.evaluate(`(() => {
+    const btn = document.querySelector('[data-testid="close-rewards-hub-btn"]');
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })()`);
+  if (closed) {
+    await sleep(40);
+  }
+}
+
+async function selectGradeViaParentHub(browser, grade, { close = true } = {}) {
+  await openParentGradeTabUnlocked(browser);
+  await browser.evaluate(`document.querySelector('[data-testid="grade-tab-${grade}"]').click()`);
+  await sleep(60);
+  if (close) {
+    await closeParentHubIfOpen(browser);
+  }
+}
+
 async function launchChromeCdp() {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-chrome-'));
   const chrome = spawn(
@@ -475,8 +540,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.ok(qa009RestoredRight.promptLeft < qa009RestoredRight.canvasLeft, 'QA-009: Restored Right-Hand Layout places prompt left of canvas');
     assert.ok(qa009RestoredRight.canvasWidth > qa009RestoredRight.promptWidth, 'QA-009: Restored Right-Hand Layout keeps wider track on canvas');
 
-    // Switch to Grade 3 (図書館 — 3 boxes) at 1024x768
-    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-3"]').click()`);
+    // Switch to Grade 3 (図書館 — 3 boxes) via Parent Hub at 1024x768
+    await selectGradeViaParentHub(browser, 3);
     await browser.waitForSelector('[data-testid="kanji-canvas-2"]');
     await sleep(150);
 
@@ -669,7 +734,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     });
     await sleep(150);
 
-    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-1"]').click()`);
+    await selectGradeViaParentHub(browser, 1);
     await browser.waitForSelector('[data-testid="kanji-canvas-1"]');
     await sleep(150);
 
@@ -1100,7 +1165,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const selectors = [
         '.design-pill',
         '.studio-link',
-        '.grade-tab',
+        '.parent-settings-btn',
         '.mode-btn',
         '.bank-trigger-btn',
         '.btn',
@@ -1137,7 +1202,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     const expectedMinCounts = {
       '.design-pill': 3,
       '.studio-link': 1,
-      '.grade-tab': 6,
+      '.parent-settings-btn': 1,
       '.mode-btn': 2,
       '.bank-trigger-btn': 1,
       '.btn': 4,
@@ -1283,8 +1348,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 5. Switch to Design C (Bento Garden) + Grade 6 + Open Learning Bank drawer + Start Reinforcement Session
     await browser.evaluate(`document.querySelector('[data-testid="design-switch-C"]').click()`);
     await sleep(180);
-    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-6"]').click()`);
-    await sleep(200);
+    await selectGradeViaParentHub(browser, 6);
+    await sleep(140);
     await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
     await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
     await sleep(150);
@@ -1721,16 +1786,18 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //  - G1 Reading g1-01 (Give Up)
     //  - G5 Reading g5-01 (Give Up)
     //  - G5 Writing g5-01 (Give Up)
-    // Then return to Grade 1 Reading Curriculum
+    // Then return to Grade 1 Reading Curriculum (switching grades via gated Parent Hub)
     await browser.evaluate(`(() => {
       document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g1-01
-      document.querySelector('[data-testid="grade-tab-5"]').click();
+    })()`);
+    await selectGradeViaParentHub(browser, 5);
+    await browser.evaluate(`(() => {
       document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g5-01
       document.querySelector('[data-testid="mode-btn-writing"]').click();
       document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // writing:g5-01
-      document.querySelector('[data-testid="grade-tab-1"]').click();
-      document.querySelector('[data-testid="mode-btn-reading"]').click();
     })()`);
+    await selectGradeViaParentHub(browser, 1);
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 9a. Open Learning Bank drawer -> verify 1-line graduation explainer & Practice Reading Bank (2) queues ALL 2 items (G1 prioritized first)
@@ -1919,9 +1986,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.send('Page.reload', { ignoreCache: true });
     await browser.waitForSelector('[data-testid="reading-card"]');
 
-    // Switch to Grade 2 Reading, skip 3 items to land on g2-04 (春), open English Hint
+    // Switch to Grade 2 Reading via Parent Hub, skip 3 items to land on g2-04 (春), open English Hint
+    await selectGradeViaParentHub(browser, 2);
     await browser.evaluate(`(() => {
-      document.querySelector('[data-testid="grade-tab-2"]').click();
       for (let i = 0; i < 3; i++) document.querySelector('[data-testid="skip-btn"]').click();
       document.querySelector('[data-testid="hint-btn"]').click();
     })()`);
@@ -2067,7 +2134,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 11b. QA-021: Activate English Hint to populate Learning Bank -> verify WCAG AA (>= 4.5:1)
     //      computed contrast ratios on .grade-bank-dot (active & inactive tab), .bank-trigger-btn, and .bank-count-pill!
     await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
-    await browser.waitForSelector('.grade-bank-dot');
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
     await sleep(100);
 
     const qa021ContrastAudit = await browser.evaluate(`(() => {
@@ -2097,25 +2164,54 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         };
       };
 
-      const dotActiveTab = document.querySelector('[data-testid="grade-tab-1"] .grade-bank-dot');
       const bankTrigger = document.querySelector('[data-testid="learning-bank-toggle"]');
       const bankCountPill = document.querySelector('[data-testid="learning-bank-count"]');
-      const activeDotMetrics = contrast(dotActiveTab);
       const triggerMetrics = contrast(bankTrigger);
       const pillMetrics = contrast(bankCountPill);
 
-      // Switch to Grade 2 so Grade 1 tab becomes inactive, verifying .grade-bank-dot on inactive white tab too
-      document.querySelector('[data-testid="grade-tab-2"]').click();
-      const dotInactiveTab = document.querySelector('[data-testid="grade-tab-1"] .grade-bank-dot');
-      const inactiveDotMetrics = contrast(dotInactiveTab);
-
       return {
-        activeDotMetrics,
-        inactiveDotMetrics,
         triggerMetrics,
         pillMetrics,
       };
     })()`);
+
+    await openParentGradeTabUnlocked(browser);
+    await browser.waitForSelector('.grade-bank-dot');
+    const qa021GradeDotAudit = await browser.evaluate(`(() => {
+      const parseRgb = (str) => {
+        const m = String(str).match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        if (!m) return null;
+        return [Number(m[1]), Number(m[2]), Number(m[3])];
+      };
+      const relLum = ([r, g, b]) => {
+        const lin = [r, g, b].map((v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+      };
+      const contrast = (el) => {
+        const cs = getComputedStyle(el);
+        const fg = parseRgb(cs.color);
+        const bg = parseRgb(cs.backgroundColor);
+        const l1 = relLum(fg);
+        const l2 = relLum(bg);
+        const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        return { fg: cs.color, bg: cs.backgroundColor, ratio: Math.round(ratio * 100) / 100 };
+      };
+
+      const dotActiveTab = document.querySelector('[data-testid="grade-tab-1"] .grade-bank-dot');
+      const activeDotMetrics = contrast(dotActiveTab);
+
+      // Switch to Grade 2 inside Parent Hub so Grade 1 tab becomes inactive, verifying .grade-bank-dot on inactive white tab too
+      document.querySelector('[data-testid="grade-tab-2"]').click();
+      const dotInactiveTab = document.querySelector('[data-testid="grade-tab-1"] .grade-bank-dot');
+      const inactiveDotMetrics = contrast(dotInactiveTab);
+      return { activeDotMetrics, inactiveDotMetrics };
+    })()`);
+    qa021ContrastAudit.activeDotMetrics = qa021GradeDotAudit.activeDotMetrics;
+    qa021ContrastAudit.inactiveDotMetrics = qa021GradeDotAudit.inactiveDotMetrics;
+    await closeParentHubIfOpen(browser);
     assert.ok(
       qa021ContrastAudit.activeDotMetrics.ratio >= 4.5,
       `QA-021: .grade-bank-dot on active tab must meet WCAG AA >= 4.5:1 (got ${qa021ContrastAudit.activeDotMetrics.ratio}:1, fg=${qa021ContrastAudit.activeDotMetrics.fg}, bg=${qa021ContrastAudit.activeDotMetrics.bg})`
@@ -2136,10 +2232,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 11c. QA-021: Writing Mode at 1024x768 on g1-01 ([がっこう]まで) and g3-01 (図書館 / 自由 / 研究):
     //      Verify ま/で stays together on ONE line right next to [がっこう], 自由 & 研究 NEVER split across lines,
     //      and Check My Kanji still fits above 768px fold!
-    await browser.evaluate(`(() => {
-      document.querySelector('[data-testid="grade-tab-1"]').click();
-      document.querySelector('[data-testid="mode-btn-writing"]').click();
-    })()`);
+    await selectGradeViaParentHub(browser, 1);
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
     await browser.waitForSelector('[data-testid="writing-target-slot"]');
     await sleep(150);
 
@@ -2206,8 +2300,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       `QA-021/QA-005: Writing Mode g1-01 Check My Kanji must stay above 768px fold (bottom=${qa021G1Typography.checkBtnBottom})`
     );
 
-    // Switch to Grade 3 (g3-01: しずかな[[図書館]]で自由研究の調べものをします。)
-    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-3"]').click()`);
+    // Switch to Grade 3 (g3-01: しずかな[[図書館]]で自由研究の調べものをします。) via Parent Hub
+    await selectGradeViaParentHub(browser, 3);
     await browser.waitForSelector('[data-testid="kanji-canvas-2"]');
     await sleep(150);
 
@@ -2456,7 +2550,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // Trigger another failed command, then run a successful command -> clears automatically!
     await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('unknown_qa022_command')`);
     await browser.waitForSelector('[data-testid="inline-error-banner"]');
-    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-1"]').click()`);
+    await selectGradeViaParentHub(browser, 1);
     await sleep(100);
     const bannerAfterSuccess = await browser.evaluate(
       `Boolean(document.querySelector('[data-testid="inline-error-banner"]'))`
@@ -2501,11 +2595,23 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       document.querySelector('[data-testid="mode-btn-reading"]').click();
       const snapAfterActiveModeClick = snapshot(window.__KANJI_APP__.getState());
 
-      document.querySelector('[data-testid="grade-tab-1"]').click();
-      const snapAfterActiveGradeClick = snapshot(window.__KANJI_APP__.getState());
-
-      return { snapBefore, snapAfterActiveModeClick, snapAfterActiveGradeClick };
+      return { snapBefore, snapAfterActiveModeClick };
     })()`);
+    await openParentGradeTabUnlocked(browser);
+    qa030ReadingAudit.snapAfterActiveGradeClick = await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      const s = window.__KANJI_APP__.getState();
+      return {
+        grade: s.preferences.grade,
+        mode: s.preferences.mode,
+        source: s.sessionProgress.source,
+        currentIndex: s.sessionProgress.currentIndex,
+        cleanCorrectCount: s.sessionProgress.cleanCorrectCount,
+        itemId: s.card.itemId,
+        draft: document.querySelector('[data-testid="reading-text-input"]')?.value || '',
+      };
+    })()`);
+    await closeParentHubIfOpen(browser);
     assert.equal(qa030ReadingAudit.snapBefore.currentIndex, 1, 'QA-030: Expected to be on Reading Card 2 (index 1)');
     assert.equal(qa030ReadingAudit.snapBefore.itemId, 'g1-02');
     assert.equal(qa030ReadingAudit.snapBefore.cleanCorrectCount, 1);
@@ -2567,18 +2673,34 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const snapAfterActiveModeClick = snapshot();
       const samePadAfterModeClick = window.__KANJI_APP__.getPads()[0] === pad0RefBefore;
 
-      document.querySelector('[data-testid="grade-tab-1"]').click();
-      const snapAfterActiveGradeClick = snapshot();
-      const samePadAfterGradeClick = window.__KANJI_APP__.getPads()[0] === pad0RefBefore;
-
       return {
         snapBefore,
         snapAfterActiveModeClick,
-        snapAfterActiveGradeClick,
         samePadAfterModeClick,
-        samePadAfterGradeClick,
       };
     })()`);
+    await openParentGradeTabUnlocked(browser);
+    const qa030GradeClick = await browser.evaluate(`(() => {
+      const pad0RefBefore = window.__KANJI_APP__.getPads()[0];
+      document.querySelector('[data-testid="grade-tab-1"]').click();
+      const s = window.__KANJI_APP__.getState();
+      const pad0 = window.__KANJI_APP__.getPads()[0];
+      return {
+        snapAfterActiveGradeClick: {
+          grade: s.preferences.grade,
+          mode: s.preferences.mode,
+          source: s.sessionProgress.source,
+          currentIndex: s.sessionProgress.currentIndex,
+          skipCount: s.sessionProgress.skipCount,
+          itemId: s.card.itemId,
+          pad0StrokeCount: pad0 ? pad0.getStrokeCount() : -1,
+        },
+        samePadAfterGradeClick: pad0 === pad0RefBefore,
+      };
+    })()`);
+    qa030WritingAudit.snapAfterActiveGradeClick = qa030GradeClick.snapAfterActiveGradeClick;
+    qa030WritingAudit.samePadAfterGradeClick = qa030GradeClick.samePadAfterGradeClick;
+    await closeParentHubIfOpen(browser);
     assert.equal(qa030WritingAudit.snapBefore.grade, 1);
     assert.equal(qa030WritingAudit.snapBefore.mode, 'writing');
     assert.equal(qa030WritingAudit.snapBefore.currentIndex, 1);
@@ -2604,12 +2726,14 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       document.querySelector('[data-testid="practice-writing-bank-btn"]').click();
     })()`);
     await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    const qa030ReinfSourceBefore = await browser.evaluate(
+      `window.__KANJI_APP__.getState().sessionProgress.source`
+    );
+    await selectGradeViaParentHub(browser, 1);
     const qa030ReinfExit = await browser.evaluate(`(() => {
-      const before = window.__KANJI_APP__.getState().sessionProgress;
-      document.querySelector('[data-testid="grade-tab-1"]').click();
       const after = window.__KANJI_APP__.getState().sessionProgress;
       return {
-        sourceBefore: before.source,
+        sourceBefore: ${JSON.stringify(qa030ReinfSourceBefore)},
         sourceAfter: after.source,
         indexAfter: after.currentIndex,
       };
@@ -2630,21 +2754,27 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const finishedBefore = window.__KANJI_APP__.getState().sessionProgress.finished;
       document.querySelector('[data-testid="mode-btn-writing"]').click();
       const afterModeClick = window.__KANJI_APP__.getState().sessionProgress;
-      // Finish again, then restart Curriculum via active 小1 grade tab
+      // Finish again, then restart Curriculum via active 小1 grade tab inside Parent Hub
       document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       document.querySelector('[data-testid="next-item-btn"]').click();
       const finishedBeforeGradeClick = window.__KANJI_APP__.getState().sessionProgress.finished;
-      document.querySelector('[data-testid="grade-tab-1"]').click();
-      const afterGradeClick = window.__KANJI_APP__.getState().sessionProgress;
       return {
         finishedBefore,
         finishedAfterModeClick: afterModeClick.finished,
         sourceAfterModeClick: afterModeClick.source,
         finishedBeforeGradeClick,
+      };
+    })()`);
+    await selectGradeViaParentHub(browser, 1);
+    const qa030AfterGradeRestart = await browser.evaluate(`(() => {
+      const afterGradeClick = window.__KANJI_APP__.getState().sessionProgress;
+      return {
         finishedAfterGradeClick: afterGradeClick.finished,
         sourceAfterGradeClick: afterGradeClick.source,
       };
     })()`);
+    qa030RestartFromFinished.finishedAfterGradeClick = qa030AfterGradeRestart.finishedAfterGradeClick;
+    qa030RestartFromFinished.sourceAfterGradeClick = qa030AfterGradeRestart.sourceAfterGradeClick;
     assert.equal(qa030RestartFromFinished.finishedBefore, true);
     assert.equal(qa030RestartFromFinished.finishedAfterModeClick, false, 'QA-030: Clicking active mode button on finished session must restart');
     assert.equal(qa030RestartFromFinished.sourceAfterModeClick, 'reinforcement');
@@ -2664,8 +2794,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`(() => {
       document.querySelector('[data-testid="design-switch-B"]').click();
       document.querySelector('[data-testid="mode-btn-writing"]').click();
-      document.querySelector('[data-testid="grade-tab-3"]').click();
     })()`);
+    await selectGradeViaParentHub(browser, 3);
     await browser.waitForSelector('[data-testid="kanji-canvas-2"]');
     await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-animator-館"]');
@@ -3249,7 +3379,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
-    await browser.waitForSelector('[data-testid="grade-tab-1"]');
+    await browser.waitForSelector('[data-testid="current-grade-indicator"]');
     await sleep(150);
 
     const measureQa035Selectors = async (selectors) =>
@@ -3328,15 +3458,18 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       await browser.waitForSelector('[data-testid="mode-btn-reading"].active');
       await sleep(80);
 
-      await browser.evaluate(`document.querySelector('[data-testid="grade-tab-1"]').click()`);
+      await selectGradeViaParentHub(browser, 1, { close: false });
       await browser.waitForSelector('[data-testid="grade-tab-1"].active .grade-count');
       await browser.waitForSelector('.target-reading-span');
-      await sleep(80);
+      await sleep(280); // Wait for 200ms .bank-drawer slide-in opacity animation to settle to 1
 
       const readingContrast = await measureQa035Selectors([
         '.grade-tab.active .grade-count',
         '.target-reading-span',
+        '.current-grade-pill',
+        '.parent-settings-btn',
       ]);
+      await closeParentHubIfOpen(browser);
       assert.equal(readingContrast.design, design.key, `QA-035: Expected active design ${design.key}`);
 
       const activeGradeCount = readingContrast.results['.grade-tab.active .grade-count'];
@@ -3350,6 +3483,15 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         activeGradeCount.ratio >= 4.5,
         `QA-035 (${design.key}): .grade-tab.active .grade-count must meet WCAG AA >= 4.5:1 (got ${activeGradeCount.ratio}:1, fg=${activeGradeCount.effectiveFg}, bg=${activeGradeCount.effectiveBg})`
       );
+
+      for (const newSel of ['.current-grade-pill', '.parent-settings-btn']) {
+        const res = readingContrast.results[newSel];
+        assert.ok(res, `QA-035 (${design.key}): ${newSel} must exist`);
+        assert.ok(
+          res.ratio >= 4.5,
+          `QA-035 (${design.key}): ${newSel} must meet WCAG AA >= 4.5:1 (got ${res.ratio}:1, fg=${res.effectiveFg}, bg=${res.effectiveBg})`
+        );
+      }
 
       const targetReading = readingContrast.results['.target-reading-span'];
       assert.ok(targetReading, `QA-035 (${design.key}): .target-reading-span must exist`);
@@ -3874,7 +4016,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
     })()`);
 
-    assert.equal(qa041InitialReading.tablists.length, 2, 'QA-041: Expected 2 ARIA tablists (.grade-tabs and .mode-segment)');
+    assert.equal(qa041InitialReading.tablists.length, 1, 'QA-041: Expected 1 ARIA tablist (.mode-segment) on main kid screen (grade tabs live in Parent Hub)');
     for (const tl of qa041InitialReading.tablists) {
       assert.ok(tl.tabCount > 0, `QA-041: tablist "${tl.className}" must contain [role="tab"] children`);
       assert.equal(
@@ -3885,8 +4027,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       assert.equal(tl.allValidAriaSelected, true, `QA-041: Every tab in "${tl.className}" must carry aria-selected="true"|"false"`);
       assert.equal(tl.selectedCount, 1, `QA-041: Exactly one tab must be aria-selected="true" in "${tl.className}"`);
     }
-    assert.deepEqual(qa041InitialReading.tablists[0].selectedTestIds, ['grade-tab-1']);
-    assert.deepEqual(qa041InitialReading.tablists[1].selectedTestIds, ['mode-btn-reading']);
+    assert.deepEqual(qa041InitialReading.tablists[0].selectedTestIds, ['mode-btn-reading']);
 
     assert.equal(qa041InitialReading.progress.role, 'progressbar', 'QA-041: .progress-track must carry role="progressbar"');
     assert.equal(qa041InitialReading.progress.ariaLabel, 'Session progress');
@@ -3907,10 +4048,17 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa041InitialReading.hintPressed, 'false');
     assert.equal(qa041InitialReading.choiceHintPressed, 'false');
 
-    // Toggle design pill, grade tab, hints, give-up feedback, and advance to verify progressbar aria-valuenow updates
+    // Toggle design pill, switch grade inside unlocked Parent Hub, hints, give-up feedback, and advance to verify progressbar aria-valuenow updates
+    await browser.evaluate(`document.querySelector('[data-testid="design-switch-A"]').click()`);
+    await openParentGradeTabUnlocked(browser);
+    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-2"]').click()`);
+    const qa041ParentGradeSelected = await browser.evaluate(`({
+      gradeGroupRole: document.querySelector('[data-testid="parent-grade-selector"] [role="group"]')?.getAttribute('role') || null,
+      grade1Pressed: document.querySelector('[data-testid="grade-tab-1"]')?.getAttribute('aria-pressed'),
+      grade2Pressed: document.querySelector('[data-testid="grade-tab-2"]')?.getAttribute('aria-pressed'),
+    })`);
+    await closeParentHubIfOpen(browser);
     await browser.evaluate(`(() => {
-      document.querySelector('[data-testid="design-switch-A"]').click();
-      document.querySelector('[data-testid="grade-tab-2"]').click();
       document.querySelector('[data-testid="hint-btn"]').click();
       document.querySelector('[data-testid="choice-hint-btn"]').click();
       document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
@@ -3922,18 +4070,17 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       return {
         designAPressed: document.querySelector('[data-testid="design-switch-A"]')?.getAttribute('aria-pressed'),
         designBPressed: document.querySelector('[data-testid="design-switch-B"]')?.getAttribute('aria-pressed'),
-        grade1Selected: document.querySelector('[data-testid="grade-tab-1"]')?.getAttribute('aria-selected'),
-        grade2Selected: document.querySelector('[data-testid="grade-tab-2"]')?.getAttribute('aria-selected'),
         hintPressed: document.querySelector('[data-testid="hint-btn"]')?.getAttribute('aria-pressed'),
         choiceHintPressed: document.querySelector('[data-testid="choice-hint-btn"]')?.getAttribute('aria-pressed'),
         feedbackRole: fb?.getAttribute('role'),
         feedbackAriaLive: fb?.getAttribute('aria-live'),
       };
     })()`);
+    assert.equal(qa041ParentGradeSelected.gradeGroupRole, 'group');
+    assert.equal(qa041ParentGradeSelected.grade1Pressed, 'false');
+    assert.equal(qa041ParentGradeSelected.grade2Pressed, 'true');
     assert.equal(qa041ReadingToggled.designAPressed, 'true');
     assert.equal(qa041ReadingToggled.designBPressed, 'false');
-    assert.equal(qa041ReadingToggled.grade1Selected, 'false');
-    assert.equal(qa041ReadingToggled.grade2Selected, 'true');
     assert.equal(qa041ReadingToggled.hintPressed, 'true');
     assert.equal(qa041ReadingToggled.choiceHintPressed, 'true');
     assert.equal(qa041ReadingToggled.feedbackRole, 'status', 'QA-041: attempt-feedback must have role="status"');
@@ -3951,11 +4098,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     );
 
     // Switch back to Design B + Grade 1 + Writing Mode to verify mode tablist, writing toggles, and strokeAnimator speed toggle
-    await browser.evaluate(`(() => {
-      document.querySelector('[data-testid="design-switch-B"]').click();
-      document.querySelector('[data-testid="grade-tab-1"]').click();
-      document.querySelector('[data-testid="mode-btn-writing"]').click();
-    })()`);
+    await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
+    await selectGradeViaParentHub(browser, 1);
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
     await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
     await sleep(100);
 
@@ -4541,7 +4686,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         const qa045Audit = await browser.evaluate(`(() => {
           window.scrollTo(0, 0);
           const currBar = document.querySelector('.curriculum-bar');
-          const currControls = [...currBar.querySelectorAll('.grade-tab, .mode-btn, .bank-trigger-btn')];
+          const currControls = [...currBar.querySelectorAll('.current-grade-pill, .parent-settings-btn, .mode-btn')];
           const currRects = currControls.map((el) => {
             const r = el.getBoundingClientRect();
             return {
@@ -7405,7 +7550,7 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
       mobile,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
-    await browser.waitForSelector('[data-testid="grade-tab-1"]');
+    await browser.waitForSelector('[data-testid="current-grade-indicator"]');
     await browser.evaluate(`(async () => {
       window.localStorage.clear();
       const app = window.__KANJI_APP__;
@@ -7658,7 +7803,7 @@ test('FB-007: section transition notice is consolidated into the session progres
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
-    await browser.waitForSelector('[data-testid="grade-tab-1"]');
+    await browser.waitForSelector('[data-testid="current-grade-indicator"]');
     await completeFirstSectionToTransition('reading_first');
 
     await browser.evaluate(`(async () => {
@@ -8123,6 +8268,408 @@ test('FB-008: coin wallet animates with unclipped +N delta badge on every earn, 
     assert.ok(
       contrastRatio(parseRgb(reduced.btnColor), parseRgb(reduced.btnBg)) >= 4.5,
       'Reduced-motion highlighted coin button must maintain WCAG 2.1 AA contrast >= 4.5:1'
+    );
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed from main kid curriculum bar', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb009-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  try {
+    // 1. Default kid mode (`/`): NO grade tabs anywhere on main screen, read-only current grade indicator shown
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="current-grade-indicator"]');
+    await sleep(100);
+
+    const mainScreenAudit = await browser.evaluate(`(() => {
+      const currBar = document.querySelector('.curriculum-bar');
+      const indicator = document.querySelector('[data-testid="current-grade-indicator"]');
+      const parentBtn = document.querySelector('[data-testid="parent-hub-grade-toggle"]');
+      const mobileBtn = document.querySelector('[data-testid="mobile-grade-trigger"]');
+      const parentBtnRect = parentBtn?.getBoundingClientRect();
+      return {
+        gradeTabsCount: document.querySelectorAll('[data-testid^="grade-tab-"]').length,
+        currBarHasGradeTabs: Boolean(currBar?.querySelector('.grade-tabs, [data-action="select-grade"]')),
+        indicatorTag: indicator?.tagName?.toLowerCase(),
+        indicatorRole: indicator?.getAttribute('role') || null,
+        indicatorText: indicator?.textContent?.trim().replace(/\\s+/g, ' '),
+        parentBtnVisible: Boolean(parentBtn && parentBtnRect.width >= 44 && parentBtnRect.height >= 44),
+        parentBtnAriaLabel: parentBtn?.getAttribute('aria-label') || '',
+        mobileBtnAriaLabel: mobileBtn?.getAttribute('aria-label') || '',
+        tablistCount: document.querySelectorAll('[role="tablist"]').length,
+      };
+    })()`);
+    assert.equal(mainScreenAudit.gradeTabsCount, 0, 'Main kid screen must NOT expose grade-tab-* buttons');
+    assert.equal(mainScreenAudit.currBarHasGradeTabs, false, '.curriculum-bar must NOT contain grade switcher controls');
+    assert.equal(mainScreenAudit.indicatorTag, 'div', 'Current grade indicator must be non-interactive');
+    assert.equal(mainScreenAudit.indicatorRole, 'status', 'Current grade indicator must expose role="status"');
+    assert.match(mainScreenAudit.indicatorText, /小1\s+1\/12/, 'Desktop pill must show unified session card position (小1 1/12)');
+    assert.equal(mainScreenAudit.parentBtnVisible, true, 'Parent entry button must meet >= 44x44px touch target');
+    assert.match(mainScreenAudit.parentBtnAriaLabel, /おとな/, 'WCAG 2.5.3: parent toggle aria-label must contain visible おとな label');
+    assert.match(mainScreenAudit.mobileBtnAriaLabel, /小1/, 'WCAG 2.5.3: mobile trigger aria-label must contain visible 小1 label');
+    assert.equal(mainScreenAudit.tablistCount, 1, 'Only Mode tablist should appear on main screen');
+
+    // Also verify builder mode (`/?builder=1`) keeps grade tabs out of .curriculum-bar across all 3 designs
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await browser.waitForSelector('[data-testid="current-grade-indicator"]');
+    for (const key of ['B', 'A', 'C']) {
+      await browser.evaluate(`document.querySelector('[data-testid="design-switch-${key}"]').click()`);
+      await sleep(80);
+      const builderCheck = await browser.evaluate(`(() => {
+        const currBar = document.querySelector('.curriculum-bar');
+        const controls = [...currBar.querySelectorAll('.current-grade-pill, .parent-settings-btn, .mode-btn')];
+        const rowSpan = Math.max(...controls.map((el) => el.getBoundingClientRect().bottom)) -
+          Math.min(...controls.map((el) => el.getBoundingClientRect().top));
+        return {
+          gradeTabsCount: document.querySelectorAll('[data-testid^="grade-tab-"]').length,
+          rowSpan: Math.round(rowSpan * 100) / 100,
+          clipped: controls.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      })()`);
+      assert.equal(builderCheck.gradeTabsCount, 0, `Builder design ${key}: no grade-tab-* on main screen`);
+      assert.ok(builderCheck.rowSpan <= 60, `Builder design ${key}: .curriculum-bar must stay 1 row (got ${builderCheck.rowSpan}px)`);
+      assert.equal(builderCheck.clipped, 0, `Builder design ${key}: .curriculum-bar controls must not clip`);
+      assert.equal(builderCheck.overflowX, false, `Builder design ${key}: no horizontal overflow`);
+    }
+
+    // 2. Open Parent Hub via parent-hub-grade-toggle -> starts LOCKED, hides G1-G6 selector, focuses Close
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="parent-hub-grade-toggle"]');
+    await browser.evaluate(`document.querySelector('[data-testid="parent-hub-grade-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="parent-grade-locked-note"]');
+
+    const lockedCheck = await browser.evaluate(`({
+      hasGatePanel: Boolean(document.querySelector('[data-testid="parent-gate-panel"]')),
+      hasLockedNote: Boolean(document.querySelector('[data-testid="parent-grade-locked-note"]')),
+      gradeTabCount: document.querySelectorAll('[data-testid^="grade-tab-"]').length,
+      summaryText: document.querySelector('[data-testid="parent-current-grade-summary"]')?.textContent?.trim() || '',
+      hubTabCount: document.querySelectorAll('.hub-tab-btn').length,
+      focusedOnOpen: document.activeElement?.dataset?.testid || null,
+      overflowX: document.documentElement.scrollWidth > window.innerWidth,
+    })`);
+    assert.equal(lockedCheck.hasGatePanel, true);
+    assert.equal(lockedCheck.hasLockedNote, true);
+    assert.equal(lockedCheck.gradeTabCount, 0, 'Locked Parent Hub must NOT expose grade-tab-* buttons');
+    assert.match(lockedCheck.summaryText, /小1/);
+    assert.equal(lockedCheck.hubTabCount, 3);
+    assert.equal(lockedCheck.focusedOnOpen, 'close-rewards-hub-btn');
+    assert.equal(lockedCheck.overflowX, false);
+
+    // Wrong math answer stays locked, shows error banner, and keeps focus on parent-gate-input
+    await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="parent-gate-input"]');
+      inp.value = '1';
+      document.querySelector('[data-testid="parent-gate-unlock-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="parent-gate-error"]');
+    const afterWrong = await browser.evaluate(`({
+      count: document.querySelectorAll('[data-testid^="grade-tab-"]').length,
+      focused: document.activeElement?.dataset?.testid || null,
+    })`);
+    assert.equal(afterWrong.count, 0, 'Wrong Parent Gate answer must keep grade selector hidden');
+    assert.equal(afterWrong.focused, 'parent-gate-input', 'Wrong answer must keep focus on parent-gate-input');
+
+    // 3. Solve math check -> reveals all 6 G1-G6 grade buttons with >= 44x44px touch targets and focuses active grade button
+    await openParentGradeTabUnlocked(browser);
+    const unlockedAudit = await browser.evaluate(`(() => {
+      const tabs = [...document.querySelectorAll('[data-testid^="grade-tab-"]')].map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          testId: el.dataset.testid,
+          pressed: el.getAttribute('aria-pressed'),
+          width: Math.round(r.width * 100) / 100,
+          height: Math.round(r.height * 100) / 100,
+          text: el.textContent.trim().replace(/\\s+/g, ' '),
+        };
+      });
+      const drawer = document.querySelector('[data-testid="rewards-hub-drawer"]');
+      return {
+        count: tabs.length,
+        tabs,
+        focused: document.activeElement?.dataset?.testid || null,
+        drawerOverflowX: drawer.scrollWidth > drawer.clientWidth + 1,
+      };
+    })()`);
+    assert.equal(unlockedAudit.count, 6);
+    assert.equal(unlockedAudit.tabs[0].pressed, 'true');
+    assert.equal(unlockedAudit.focused, 'grade-tab-1', 'Unlocking on Grade tab must focus active grade button');
+    assert.equal(unlockedAudit.drawerOverflowX, false);
+    for (const tab of unlockedAudit.tabs) {
+      assert.ok(tab.width >= 44 && tab.height >= 44, `${tab.testId} must be >= 44x44px (got ${tab.width}x${tab.height})`);
+    }
+
+    // 4. Switch to Grade 3 -> updates toast, summary, main screen indicator, keeps focus on grade-tab-3, and persists across reload
+    await browser.evaluate(`document.querySelector('[data-testid="grade-tab-3"]').click()`);
+    await sleep(80);
+    const afterSwitch = await browser.evaluate(`({
+      toast: document.querySelector('[data-testid="reward-status-toast"]')?.textContent?.trim() || '',
+      summary: document.querySelector('[data-testid="parent-current-grade-summary"]')?.textContent?.trim() || '',
+      indicator: document.querySelector('[data-testid="current-grade-indicator"]')?.textContent?.trim() || '',
+      grade3Pressed: document.querySelector('[data-testid="grade-tab-3"]')?.getAttribute('aria-pressed'),
+      focused: document.activeElement?.dataset?.testid || null,
+      stateGrade: window.__KANJI_APP__.getState().preferences.grade,
+    })`);
+    assert.match(afterSwitch.toast, /小3/);
+    assert.match(afterSwitch.summary, /小3/);
+    assert.match(afterSwitch.indicator, /小3/);
+    assert.equal(afterSwitch.grade3Pressed, 'true');
+    assert.equal(afterSwitch.focused, 'grade-tab-3', 'Selecting grade must keep focus on clicked grade button');
+    assert.equal(afterSwitch.stateGrade, 3);
+
+    // Clicking Lock immediately hides grade tabs again and focuses parent-gate-input
+    await browser.evaluate(`document.querySelector('[data-testid="parent-gate-lock-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="parent-grade-locked-note"]');
+    const afterLock = await browser.evaluate(`({
+      count: document.querySelectorAll('[data-testid^="grade-tab-"]').length,
+      focused: document.activeElement?.dataset?.testid || null,
+    })`);
+    assert.equal(afterLock.count, 0);
+    assert.equal(afterLock.focused, 'parent-gate-input');
+
+    // Unlock again, switch to Rewards tab then back to Grade tab -> preserves contextual tab focus & unlocked state
+    await openParentGradeTabUnlocked(browser);
+    await browser.evaluate(`document.querySelector('[data-testid="hub-tab-rewards"]').click()`);
+    await browser.waitForSelector('[data-testid="parent-gate-unlocked"]');
+    assert.equal(
+      await browser.evaluate(`document.activeElement?.dataset?.testid || null`),
+      'hub-tab-rewards',
+      'Switching to Rewards tab must keep focus on hub-tab-rewards'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="hub-tab-grade"]').click()`);
+    await browser.waitForSelector('[data-testid="grade-tab-3"]');
+    assert.equal(
+      await browser.evaluate(`document.activeElement?.dataset?.testid || null`),
+      'hub-tab-grade',
+      'Switching back to Grade tab must keep focus on hub-tab-grade'
+    );
+
+    // Close Parent Hub -> restores focus to parent-hub-grade-toggle & automatically re-locks gate
+    await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+    await sleep(60);
+    const afterClose = await browser.evaluate(`({
+      focusedTestId: document.activeElement?.dataset?.testid || null,
+      drawerOpen: Boolean(document.querySelector('[data-testid="rewards-hub-drawer"]')),
+    })`);
+    assert.equal(afterClose.drawerOpen, false);
+    assert.equal(afterClose.focusedTestId, 'parent-hub-grade-toggle');
+
+    // Open on desktop, resize to mobile 390px, and close -> focus falls back to visible mobile-grade-trigger
+    await browser.evaluate(`document.querySelector('[data-testid="parent-hub-grade-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="parent-grade-locked-note"]');
+    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid^="grade-tab-"]').length`), 0);
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(80);
+    await closeParentHubIfOpen(browser);
+    assert.equal(
+      await browser.evaluate(`document.activeElement?.dataset?.testid || null`),
+      'mobile-grade-trigger',
+      'Closing after desktop->mobile resize must restore focus to visible mobile-grade-trigger'
+    );
+
+    // Persists Grade 3 across full page reload
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="current-grade-indicator"]');
+    const afterReload = await browser.evaluate(`({
+      grade: window.__KANJI_APP__.getState().preferences.grade,
+      indicator: document.querySelector('[data-testid="current-grade-indicator"]')?.textContent?.trim() || '',
+      gradeTabsCount: document.querySelectorAll('[data-testid^="grade-tab-"]').length,
+    })`);
+    assert.equal(afterReload.grade, 3);
+    assert.match(afterReload.indicator, /小3/);
+    assert.equal(afterReload.gradeTabsCount, 0);
+
+    // Seed worst-case 3-digit coins, 2-digit streak (12 days), and 12 Practice List items for narrow-mobile 320px/390px stress check
+    await browser.evaluate(`(() => {
+      const key = 'jyouyou_kanji_learner.state.v1';
+      const raw = JSON.parse(window.localStorage.getItem(key) || '{}');
+      const now = new Date();
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const studyHistory = {};
+      for (let i = 0; i < 12; i += 1) {
+        const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const dk = dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+        studyHistory[dk] = { date: dk, itemsAnswered: 5, sessionsCompleted: 1, coinsEarned: 50, readingDone: 3, writingDone: 2 };
+      }
+      raw.rewards = { ...(raw.rewards || {}), coins: 999, lifetimeCoins: 999, spentCoins: 0 };
+      raw.studyHistory = studyHistory;
+      window.localStorage.setItem(key, JSON.stringify(raw));
+    })()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="topbar-coin-count"]');
+    await browser.evaluate(`(() => {
+      for (let i = 0; i < 10; i += 1) {
+        window.__KANJI_APP__.dispatchCommand('skip_item', {});
+      }
+    })()`);
+
+    // 5. Mobile (390x844), ultra-narrow (320x640), & iPad Portrait (768x1024):
+    //    mobile-grade-trigger opens locked Parent Hub Grade tab cleanly, topbar never overflows/wraps,
+    //    all touch targets >= 44x44px, and session-order controls remain reachable via mobile-order-toggle!
+    for (const vp of [
+      { width: 390, height: 844, label: 'mobile 390', mobile: true },
+      { width: 320, height: 640, label: 'narrow 320', mobile: true },
+      { width: 768, height: 1024, label: 'iPad portrait 768', mobile: false },
+    ]) {
+      await browser.send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width,
+        height: vp.height,
+        deviceScaleFactor: 2,
+        mobile: vp.mobile,
+      });
+      await sleep(100);
+      const beforeOpen = await browser.evaluate(`(() => {
+        const topbar = document.querySelector('[data-testid="app-topbar"]');
+        const trigger = document.querySelector('[data-testid="mobile-grade-trigger"]');
+        const currGroup = document.querySelector('.curriculum-grade-group');
+        const orderToggle = document.querySelector('[data-testid="mobile-order-toggle"]');
+        const orderBar = document.querySelector('[data-testid="session-order-bar"]');
+        const topbarBtns = [...topbar.querySelectorAll('button')].filter((el) => getComputedStyle(el).display !== 'none').map((el) => {
+          const r = el.getBoundingClientRect();
+          return { testId: el.dataset.testid || null, w: Math.round(r.width), h: Math.round(r.height) };
+        });
+        const tRect = trigger?.getBoundingClientRect();
+        return {
+          triggerText: trigger?.textContent?.trim().replace(/\\s+/g, ' ') || '',
+          triggerAriaLabel: trigger?.getAttribute('aria-label') || '',
+          triggerVisible: Boolean(trigger && getComputedStyle(trigger).display !== 'none'),
+          triggerW: tRect ? Math.round(tRect.width) : 0,
+          triggerH: tRect ? Math.round(tRect.height) : 0,
+          currGroupHidden: Boolean(currGroup && getComputedStyle(currGroup).display === 'none'),
+          orderToggleVisible: Boolean(orderToggle && getComputedStyle(orderToggle).display !== 'none'),
+          orderBarHiddenInitially: Boolean(orderBar && getComputedStyle(orderBar).display === 'none'),
+          topbarOverflowX: topbar.scrollWidth > topbar.clientWidth + 1,
+          topbarBtns,
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      })()`);
+      assert.equal(beforeOpen.triggerVisible, true, `${vp.label}: mobile-grade-trigger must be visible`);
+      assert.ok(beforeOpen.triggerW >= 44 && beforeOpen.triggerH >= 44, `${vp.label}: mobile-grade-trigger must be >= 44x44px (got ${beforeOpen.triggerW}x${beforeOpen.triggerH})`);
+      assert.match(beforeOpen.triggerText, /小3/, `${vp.label}: mobile trigger shows current grade`);
+      assert.match(beforeOpen.triggerAriaLabel, /小3/, `${vp.label}: mobile trigger aria-label includes visible 小3`);
+      assert.equal(beforeOpen.currGroupHidden, true, `${vp.label}: curriculum-grade-group collapses cleanly`);
+      assert.equal(beforeOpen.orderToggleVisible, true, `${vp.label}: mobile-order-toggle must be visible`);
+      assert.equal(beforeOpen.orderBarHiddenInitially, true, `${vp.label}: session-order-bar collapses initially`);
+      assert.equal(beforeOpen.topbarOverflowX, false, `${vp.label}: .kid-topbar must not overflow horizontally`);
+      assert.equal(beforeOpen.overflowX, false, `${vp.label}: main screen must not overflow horizontally`);
+      for (const tb of beforeOpen.topbarBtns) {
+        assert.ok(tb.w >= 44 && tb.h >= 44, `${vp.label}: topbar button ${tb.testId} must be >= 44x44px (got ${tb.w}x${tb.h})`);
+        assert.ok(tb.h <= 50, `${vp.label}: topbar button ${tb.testId} must stay single-line (height=${tb.h}px)`);
+      }
+
+      // Open mobile session-order disclosure -> verify order-btn-* and flip-split-btn are reachable & interactive
+      await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]').click()`);
+      await sleep(60);
+      const orderOpenAudit = await browser.evaluate(`(() => {
+        const orderBar = document.querySelector('[data-testid="session-order-bar"]');
+        const writeFirstBtn = document.querySelector('[data-testid="order-btn-writing_first"]');
+        const flipBtn = document.querySelector('[data-testid="flip-split-btn"]');
+        const wfRect = writeFirstBtn?.getBoundingClientRect();
+        const flRect = flipBtn?.getBoundingClientRect();
+        return {
+          barVisible: Boolean(orderBar && getComputedStyle(orderBar).display !== 'none'),
+          writeFirstOk: Boolean(wfRect && wfRect.width >= 44 && wfRect.height >= 44),
+          flipOk: Boolean(flRect && flRect.width >= 44 && flRect.height >= 44),
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      })()`);
+      assert.equal(orderOpenAudit.barVisible, true, `${vp.label}: session-order-bar must open on toggle`);
+      assert.equal(orderOpenAudit.writeFirstOk, true, `${vp.label}: order-btn-writing_first must be >= 44x44px`);
+      assert.equal(orderOpenAudit.flipOk, true, `${vp.label}: flip-split-btn must be >= 44x44px`);
+      assert.equal(orderOpenAudit.overflowX, false, `${vp.label}: open session-order-bar must not overflow`);
+      await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]').click()`);
+      await sleep(40);
+
+      // Open Parent Hub via mobile-grade-trigger -> locked, unclipped hub tabs, >= 44x44px grade tabs, focus restore on close
+      await browser.evaluate(`document.querySelector('[data-testid="mobile-grade-trigger"]').click()`);
+      await browser.waitForSelector('[data-testid="parent-grade-locked-note"]');
+      const lockedMobileDrawer = await browser.evaluate(`(() => {
+        const drawer = document.querySelector('[data-testid="rewards-hub-drawer"]');
+        const hubTabs = [...drawer.querySelectorAll('.hub-tab-btn')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { w: Math.round(r.width), h: Math.round(r.height), clipped: el.scrollWidth > el.clientWidth + 1 };
+        });
+        return {
+          gradeTabsCount: document.querySelectorAll('[data-testid^="grade-tab-"]').length,
+          drawerOverflowX: drawer.scrollWidth > drawer.clientWidth + 1,
+          hubTabs,
+        };
+      })()`);
+      assert.equal(lockedMobileDrawer.gradeTabsCount, 0);
+      assert.equal(lockedMobileDrawer.drawerOverflowX, false, `${vp.label}: Parent Hub drawer must not overflow`);
+      for (const ht of lockedMobileDrawer.hubTabs) {
+        assert.ok(ht.h >= 44 && ht.w >= 44, `${vp.label}: hub tab must be >= 44x44px (got ${ht.w}x${ht.h})`);
+        assert.equal(ht.clipped, false, `${vp.label}: hub tab must not clip text`);
+      }
+
+      await openParentGradeTabUnlocked(browser);
+      const unlockedMobileDrawer = await browser.evaluate(`(() => {
+        const drawer = document.querySelector('[data-testid="rewards-hub-drawer"]');
+        const tabs = [...drawer.querySelectorAll('[data-testid^="grade-tab-"]')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { testId: el.dataset.testid, w: Math.round(r.width), h: Math.round(r.height) };
+        });
+        return {
+          tabs,
+          drawerOverflowX: drawer.scrollWidth > drawer.clientWidth + 1,
+        };
+      })()`);
+      assert.equal(unlockedMobileDrawer.tabs.length, 6);
+      for (const gt of unlockedMobileDrawer.tabs) {
+        assert.ok(gt.w >= 44 && gt.h >= 44, `${vp.label}: ${gt.testId} must be >= 44x44px (got ${gt.w}x${gt.h})`);
+      }
+      assert.equal(unlockedMobileDrawer.drawerOverflowX, false, `${vp.label}: unlocked grade tabs must not overflow`);
+      await closeParentHubIfOpen(browser);
+      assert.equal(
+        await browser.evaluate(`document.activeElement?.dataset?.testid || null`),
+        'mobile-grade-trigger',
+        `${vp.label}: closing Parent Hub must restore focus to mobile-grade-trigger`
+      );
+    }
+
+    // Confirm tapping order-btn-writing_first on 390px actually updates sessionOrder
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="order-btn-writing_first"]');
+    await browser.evaluate(`document.querySelector('[data-testid="order-btn-writing_first"]').click()`);
+    await sleep(60);
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`),
+      'writing_first',
+      'Mobile session-order toggle must allow switching to writing_first'
     );
 
     assert.deepEqual(browser.pageErrors, []);

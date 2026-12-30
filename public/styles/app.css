@@ -268,7 +268,7 @@ body.embed-mode .app-shell {
   color: #ffffff;
 }
 
-/* Curriculum Bar (Grades 1–6 + Mode + Learning Bank Trigger) */
+/* Curriculum Bar (Read-Only Grade Indicator + Parent Entry + Mode + Buddy) */
 .curriculum-bar {
   display: flex;
   flex-wrap: wrap;
@@ -276,6 +276,60 @@ body.embed-mode .app-shell {
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.curriculum-grade-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.current-grade-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 13px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.current-grade-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.parent-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.parent-settings-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
 }
 
 .grade-tabs {
@@ -1836,6 +1890,8 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   .design-pill,
   .studio-link,
   .grade-tab,
+  .parent-settings-btn,
+  .mobile-order-toggle,
   .mode-btn,
   .bank-trigger-btn,
   .choice-btn,
@@ -1890,16 +1946,13 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
     gap: 6px;
     margin-bottom: 8px;
   }
-  .grade-tabs {
-    gap: 4px;
+  .curriculum-grade-group {
+    gap: 6px;
   }
-  .grade-tab {
-    padding: 6px 7px;
-    gap: 4px;
+  .current-grade-pill,
+  .parent-settings-btn {
+    padding: 6px 10px;
     font-size: 12px;
-  }
-  .grade-tab .grade-count {
-    font-size: 10.5px;
   }
   .mode-bank-group {
     gap: 6px;
@@ -3247,14 +3300,126 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
 
 .hub-tab-strip {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.hub-tab-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 48px;
+  min-width: 44px;
+  padding: 6px 6px;
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.hub-tab-label {
+  font-weight: 800;
+}
+
+.hub-tab-meta {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.9;
 }
 
 .hub-tab-btn.active {
   background: var(--accent);
   border-color: var(--accent);
   color: #FFFFFF;
+}
+
+.hub-tab-btn.active .hub-tab-meta {
+  opacity: 1;
+}
+
+.parent-grade-summary {
+  background: linear-gradient(135deg, #EFF6FF 0%, #DBEAFE 100%);
+  border: 1.5px solid #60A5FA;
+  border-radius: 14px;
+  padding: 14px 16px;
+  color: #1E3A8A;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.parent-grade-summary-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.parent-grade-summary-title {
+  font-size: 20px;
+  font-weight: 900;
+  color: #1E3A8A;
+}
+
+.parent-grade-summary-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.parent-grade-locked-note {
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: #F8FAFC;
+  border: 1.5px dashed #94A3B8;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.parent-grade-locked-note p {
+  margin: 0;
+  font-size: 12.5px;
+  color: #475569;
+}
+
+.parent-grade-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.parent-grade-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.parent-grade-tabs .grade-tab {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  justify-content: center;
+}
+
+@media (max-width: 480px) {
+  .hub-tab-btn {
+    padding: 6px 4px;
+    font-size: 11px;
+  }
+  .hub-tab-meta {
+    font-size: 10.5px;
+  }
+  .parent-grade-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .rewards-hub-body {
@@ -3332,8 +3497,10 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
   border-color: #34D399;
   color: #065F46;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12.5px;
 }
 
@@ -3365,7 +3532,7 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
   min-height: 44px;
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--input-border);
   font-size: 15px;
   font-weight: 800;
   text-align: center;
@@ -3859,7 +4026,9 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
 .mobile-grade-trigger {
   display: none;
   align-items: center;
+  justify-content: center;
   gap: 5px;
+  min-width: 44px;
   min-height: 44px;
   padding: 6px 11px;
   border-radius: 12px;
@@ -3868,8 +4037,35 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
   color: #ffffff;
   font-size: 13px;
   font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   touch-action: manipulation;
+}
+
+.mobile-order-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.mobile-order-toggle:hover {
+  border-color: var(--accent);
 }
 
 .mobile-grade-progress {
@@ -4126,6 +4322,9 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
     padding: 6px 8px;
     font-size: 12px;
   }
+  .mobile-order-toggle {
+    display: inline-flex;
+  }
   .topbar-kid-actions {
     gap: 4px;
     flex-wrap: nowrap;
@@ -4133,26 +4332,25 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
   .topbar-kid-actions .bank-trigger-btn {
     padding: 6px 8px;
     font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .topbar-kid-actions .coin-wallet-btn,
   .topbar-kid-actions .streak-cal-btn {
     padding: 4px 7px;
     font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .topbar-kid-actions .sound-toggle-btn {
+    flex-shrink: 0;
   }
   .curriculum-bar {
     gap: 6px;
     margin-bottom: 6px;
   }
-  .curriculum-bar:not(.mobile-grades-open) .grade-tabs {
+  .curriculum-grade-group {
     display: none;
-  }
-  .curriculum-bar.mobile-grades-open .grade-tabs {
-    display: flex;
-    width: 100%;
-    padding: 6px;
-    border-radius: 12px;
-    background: var(--surface);
-    border: 1px solid var(--border);
   }
   .mode-bank-group {
     width: 100%;
@@ -4191,7 +4389,7 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
   .session-order-bar {
     display: none;
   }
-  .curriculum-bar.mobile-grades-open ~ .session-order-bar {
+  .session-order-bar.is-mobile-open {
     display: flex;
   }
   .companion-buddy {
@@ -4218,5 +4416,49 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
   .sentence-jp {
     font-size: 20px;
     line-height: 1.9;
+  }
+}
+
+@media (max-width: 480px) {
+  .mobile-grade-progress {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .app-shell {
+    padding: 6px 8px 24px;
+  }
+  .kid-topbar:not(.is-builder) {
+    padding: 5px 6px;
+    gap: 4px;
+  }
+  .mobile-grade-trigger {
+    padding: 6px 7px;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+  .gamify-pills {
+    gap: 4px;
+  }
+  .topbar-kid-actions .coin-wallet-btn,
+  .topbar-kid-actions .streak-cal-btn {
+    min-width: 44px;
+    padding: 4px 6px;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+  .topbar-kid-actions .bank-trigger-btn {
+    min-width: 44px;
+    padding: 6px 7px;
+    gap: 3px;
+    font-size: 11.5px;
+  }
+  .topbar-kid-actions .bank-trigger-label {
+    display: none;
+  }
+  .topbar-kid-actions .sound-toggle-btn {
+    padding: 6px 7px;
+    font-size: 15px;
   }
 }

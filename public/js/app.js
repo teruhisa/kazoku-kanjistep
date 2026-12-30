@@ -87,7 +87,7 @@ let touchRejectedBannerVisible = false;
 let touchRejectedTimerId = null;
 let activeStrokeCharIdx = 0;
 let tracePracticeMessage = null;
-let mobileGradeMenuOpen = false;
+let mobileOrderBarOpen = false;
 
 const coinEarnAnimator = createCoinEarnAnimator({
   onExpire: () => {
@@ -250,7 +250,11 @@ async function initStateStore() {
   return store;
 }
 
-function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
+function dispatchCommand(
+  command,
+  payload = {},
+  { focusTarget = null, onBeforeRender = null, onError = null } = {}
+) {
   if (!stateStore) return false;
   try {
     const prevStatus = currentPayload?.card?.attempt?.status || 'pending';
@@ -285,6 +289,10 @@ function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
       }
     }
 
+    if (typeof onBeforeRender === 'function') {
+      onBeforeRender(nextPayload);
+    }
+
     render(nextPayload, {
       focusTarget,
       forceClearDrafts,
@@ -292,14 +300,19 @@ function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
     });
     return true;
   } catch (err) {
-    inlineErrorMessage =
+    const errMessage =
       err instanceof Error && err.message
         ? err.message
         : 'Unable to complete that action. Please try again.';
+    if (typeof onError === 'function') {
+      onError(errMessage);
+    } else {
+      inlineErrorMessage = errMessage;
+    }
     if (currentPayload) {
       snapshotCurrentPadStrokes();
       snapshotReadingDraft();
-      render(currentPayload);
+      render(currentPayload, { focusTarget });
     } else {
       bankDrawerOpen = false;
       document.body.classList.remove('drawer-open');
@@ -388,9 +401,24 @@ function syncLearningBankModalState() {
   }
 }
 
-function focusLearningBankDrawer() {
+function isElementVisible(el) {
+  if (!el || el.hidden || el.closest('[hidden]')) return false;
+  const style = getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function focusLearningBankDrawer(preferredTestId = null) {
   const drawerEl = getActiveDrawerElement();
   if (!drawerEl) return;
+  if (preferredTestId) {
+    const preferredEl = drawerEl.querySelector(`[data-testid="${preferredTestId}"]`);
+    if (preferredEl && !preferredEl.disabled && isElementVisible(preferredEl)) {
+      preferredEl.focus({ preventScroll: true });
+      return;
+    }
+  }
   const closeBtn = drawerEl.querySelector(
     '[data-testid="close-learning-bank-btn"], [data-testid="close-rewards-hub-btn"]'
   );
@@ -475,7 +503,7 @@ function openRewardsHubDrawer(tab = 'rewards', returnFocus = 'rewards-hub-toggle
   snapshotReadingDraft();
   bankDrawerOpen = false;
   rewardsHubOpen = true;
-  rewardsHubTab = tab === 'calendar' ? 'calendar' : 'rewards';
+  rewardsHubTab = tab === 'calendar' || tab === 'grade' ? tab : 'rewards';
   rewardsHubReturnFocus = returnFocus;
   parentGateError = null;
   rewardStatusMessage = null;
@@ -811,6 +839,12 @@ function syncFeedbackTriggerBadge() {
   }
 }
 
+function formatSessionCardPosition(payload) {
+  const sp = payload?.sessionProgress;
+  if (!sp || !sp.totalItems || sp.totalItems <= 0) return '';
+  return `${Math.min(sp.currentIndex + 1, sp.totalItems)}/${sp.totalItems}`;
+}
+
 function renderTopbar(payload, designSlug) {
   if (EMBED_MODE) {
     return `
@@ -868,8 +902,7 @@ function renderTopbar(payload, designSlug) {
   const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
   const totalBank = payload.learningBank.allGrades.activeCount;
   const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
-  const sp = payload.sessionProgress;
-  const progressShort = sp ? `${Math.min(sp.currentIndex + 1, sp.totalItems)}/${sp.totalItems}` : '';
+  const progressShort = formatSessionCardPosition(payload);
 
   return `
     <header class="topbar kid-topbar ${BUILDER_MODE ? 'is-builder' : ''}" data-testid="app-topbar">
@@ -881,12 +914,15 @@ function renderTopbar(payload, designSlug) {
         </div>
         <button type="button"
           class="mobile-grade-trigger"
-          data-action="toggle-mobile-grades"
+          data-action="open-rewards-hub"
+          data-hub-tab="grade"
           data-testid="mobile-grade-trigger"
-          aria-expanded="${mobileGradeMenuOpen ? 'true' : 'false'}">
+          aria-expanded="${rewardsHubOpen && rewardsHubTab === 'grade' ? 'true' : 'false'}"
+          aria-label="${escapeHtml(activeGradeObj.shortJa)}${progressShort ? ` ${progressShort}` : ''} — Open Parent Hub to change grade (${escapeHtml(activeGradeObj.labelEn)})"
+          title="Parent Hub: change grade (parent check required)">
+          <span aria-hidden="true">🔒</span>
           <span>${escapeHtml(activeGradeObj.shortJa)}</span>
-          <span class="mobile-grade-progress">${escapeHtml(progressShort)}</span>
-          <span aria-hidden="true">${mobileGradeMenuOpen ? '▴' : '▾'}</span>
+          ${progressShort ? `<span class="mobile-grade-progress">${escapeHtml(progressShort)}</span>` : ''}
         </button>
       </div>
 
@@ -917,8 +953,10 @@ function renderTopbar(payload, designSlug) {
           class="bank-trigger-btn ${totalBank === 0 ? 'empty' : ''}"
           data-action="toggle-bank"
           data-testid="learning-bank-toggle"
+          aria-label="れんしゅう (${totalBank})"
           aria-expanded="${bankDrawerOpen ? 'true' : 'false'}">
-          <span>★ ${renderUiJa('れんしゅう', payload.preferences.grade)}</span>
+          <span class="bank-trigger-star" aria-hidden="true">★</span>
+          <span class="bank-trigger-label">${renderUiJa('れんしゅう', payload.preferences.grade)}</span>
           <span class="bank-count-pill" data-testid="learning-bank-count">${totalBank}</span>
         </button>
         <button type="button"
@@ -936,33 +974,40 @@ function renderTopbar(payload, designSlug) {
 }
 
 function renderCurriculumBar(payload) {
-  const gradeTabs = payload.grades
-    .map((g) => {
-      const bankBadge = g.bankActiveCount > 0 ? `<span class="grade-bank-dot">${g.bankActiveCount}</span>` : '';
-      const masteredCards = Math.min(g.practiceItemCount || 12, Math.max(g.readingMastered || 0, g.writingMastered || 0));
-      const countText = BUILDER_MODE
-        ? `G${g.grade} (${g.mextKanjiCount})`
-        : `${masteredCards}/${g.practiceItemCount || 12}`;
-      return `
-        <button type="button"
-          class="grade-tab ${g.active ? 'active' : ''}"
-          role="tab"
-          aria-selected="${g.active ? 'true' : 'false'}"
-          data-action="select-grade"
-          data-grade="${g.grade}"
-          data-testid="grade-tab-${g.grade}"
-          title="Grade ${g.grade} (${g.mextKanjiCount} MEXT kanji)">
-          <span>${escapeHtml(g.shortJa)}</span>
-          <span class="grade-count">${countText}</span>
-          ${bankBadge}
-        </button>`;
-    })
-    .join('');
+  const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
+  const progressShort = formatSessionCardPosition(payload);
+  const countText = BUILDER_MODE
+    ? `G${activeGradeObj.grade} (${activeGradeObj.mextKanjiCount})`
+    : progressShort;
+  const indicatorAriaLabel = BUILDER_MODE
+    ? `Current grade: ${activeGradeObj.shortJa} ${activeGradeObj.labelEn} (${activeGradeObj.mextKanjiCount} MEXT kanji)`
+    : `Current grade: ${activeGradeObj.shortJa} ${activeGradeObj.labelEn}${progressShort ? `, card ${progressShort}` : ''}`;
 
   return `
-    <section class="curriculum-bar ${mobileGradeMenuOpen ? 'mobile-grades-open' : ''}" aria-label="Grade and Mode Controls">
-      <div class="grade-tabs" role="tablist" aria-label="Elementary Grades 1 to 6">
-        ${gradeTabs}
+    <section class="curriculum-bar" aria-label="Mode and Buddy Controls">
+      <div class="curriculum-grade-group">
+        <div class="current-grade-pill"
+          role="status"
+          data-testid="current-grade-indicator"
+          aria-label="${escapeHtml(indicatorAriaLabel)}">
+          <span class="current-grade-label">${escapeHtml(activeGradeObj.shortJa)}</span>
+          ${countText ? `<span class="current-grade-count">${escapeHtml(countText)}</span>` : ''}
+        </div>
+        ${
+          EMBED_MODE
+            ? ''
+            : `<button type="button"
+                 class="parent-settings-btn"
+                 data-action="open-rewards-hub"
+                 data-hub-tab="grade"
+                 data-testid="parent-hub-grade-toggle"
+                 aria-expanded="${rewardsHubOpen && rewardsHubTab === 'grade' ? 'true' : 'false'}"
+                 aria-label="おとな — Open Parent Hub to change grade"
+                 title="Parent Hub: change grade (parent check required)">
+                 <span aria-hidden="true">🔒</span>
+                 <span>おとな</span>
+               </button>`
+        }
       </div>
       <div class="mode-bank-group">
         <div class="mode-segment" role="tablist" aria-label="Learning Mode">
@@ -987,6 +1032,19 @@ function renderCurriculumBar(payload) {
         </div>
         ${renderCompanionSwitcher(payload)}
       </div>
+      ${
+        EMBED_MODE || !payload.sessionProgress
+          ? ''
+          : `<button type="button"
+               class="mobile-order-toggle"
+               data-action="toggle-mobile-order"
+               data-testid="mobile-order-toggle"
+               aria-expanded="${mobileOrderBarOpen ? 'true' : 'false'}"
+               aria-controls="session-order-bar">
+               <span>⇄ じゅんばん・セット入替</span>
+               <span class="mobile-order-chevron" aria-hidden="true">${mobileOrderBarOpen ? '▴' : '▾'}</span>
+             </button>`
+      }
     </section>`;
 }
 
@@ -1144,7 +1202,9 @@ function renderSessionOrderBar(payload) {
     .join('');
 
   return `
-    <div class="session-order-bar" data-testid="session-order-bar">
+    <div id="session-order-bar"
+      class="session-order-bar ${mobileOrderBarOpen ? 'is-mobile-open' : ''}"
+      data-testid="session-order-bar">
       <div class="session-order-group" role="group" aria-label="Chained Reading and Writing Order">
         <span class="order-bar-label">1セッション連携:</span>
         ${orderButtons}
@@ -2139,15 +2199,6 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
 }
 
 function wireEvents(payload) {
-  rootEl.querySelectorAll('[data-action="toggle-mobile-grades"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      mobileGradeMenuOpen = !mobileGradeMenuOpen;
-      const bar = rootEl.querySelector('.curriculum-bar');
-      if (bar) bar.classList.toggle('mobile-grades-open', mobileGradeMenuOpen);
-      btn.setAttribute('aria-expanded', mobileGradeMenuOpen ? 'true' : 'false');
-    });
-  });
-
   rootEl.querySelectorAll('[data-action="toggle-sound"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const enabled = audioPlayer.toggleSound();
@@ -2165,20 +2216,40 @@ function wireEvents(payload) {
     });
   });
 
+  rootEl.querySelectorAll('[data-action="toggle-mobile-order"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mobileOrderBarOpen = !mobileOrderBarOpen;
+      const bar = rootEl.querySelector('[data-testid="session-order-bar"]');
+      if (bar) bar.classList.toggle('is-mobile-open', mobileOrderBarOpen);
+      btn.setAttribute('aria-expanded', mobileOrderBarOpen ? 'true' : 'false');
+      const chev = btn.querySelector('.mobile-order-chevron');
+      if (chev) chev.textContent = mobileOrderBarOpen ? '▴' : '▾';
+    });
+  });
+
   rootEl.querySelectorAll('[data-action="select-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      mobileGradeMenuOpen = false;
+      if (!parentUnlocked) return;
       const targetGrade = Number(btn.dataset.grade);
+      const isSameGrade = targetGrade === payload.preferences.grade;
       if (
-        targetGrade === payload.preferences.grade &&
+        isSameGrade &&
         payload.sessionProgress?.source === 'curriculum' &&
         !payload.sessionProgress?.finished
       ) {
         return;
       }
-      resetWritingCardState();
-      clearReadingDraft();
-      dispatchCommand('select_grade', { grade: targetGrade });
+      const targetMeta = payload.grades?.find((g) => g.grade === targetGrade);
+      const msg = targetMeta
+        ? isSameGrade
+          ? `✅ Refreshed ${targetMeta.shortJa} (${targetMeta.labelEn}) session.`
+          : `✅ Switched to ${targetMeta.shortJa} (${targetMeta.labelEn} · ${targetMeta.mextKanjiCount} MEXT kanji).`
+        : isSameGrade
+          ? `✅ Refreshed Grade ${targetGrade} session.`
+          : `✅ Switched to Grade ${targetGrade}.`;
+      dispatchHubCommand('select_grade', { grade: targetGrade }, msg, {
+        focusTarget: `drawer:grade-tab-${targetGrade}`,
+      });
     });
   });
 
@@ -2351,7 +2422,12 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       const targetTab = btn.dataset.hubTab || 'rewards';
       const returnKey =
-        targetTab === 'calendar' ? 'streak-calendar-toggle' : 'rewards-hub-toggle';
+        btn.dataset.testid ||
+        (targetTab === 'calendar'
+          ? 'streak-calendar-toggle'
+          : targetTab === 'grade'
+            ? 'parent-hub-grade-toggle'
+            : 'rewards-hub-toggle');
       openRewardsHubDrawer(targetTab, returnKey);
     });
   });
@@ -2373,14 +2449,17 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="switch-hub-tab"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const nextTab = btn.dataset.hubTab === 'calendar' ? 'calendar' : 'rewards';
+      const nextTab =
+        btn.dataset.hubTab === 'calendar' || btn.dataset.hubTab === 'grade'
+          ? btn.dataset.hubTab
+          : 'rewards';
       if (nextTab === rewardsHubTab) return;
       rewardsHubTab = nextTab;
       parentGateError = null;
       rewardStatusMessage = null;
       rewardErrorMessage = null;
       if (currentPayload) {
-        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+        render(currentPayload, { focusTarget: `drawer:hub-tab-${nextTab}` });
       }
     });
   });
@@ -2391,17 +2470,22 @@ function wireEvents(payload) {
       e.preventDefault();
       const input = parentGateForm.querySelector('[data-testid="parent-gate-input"]');
       const entered = Number((input?.value || '').trim());
+      let focusTarget = 'drawer:parent-gate-input';
       if (Number.isInteger(entered) && entered === parentGate.answer) {
         parentUnlocked = true;
         parentGateError = null;
         rewardErrorMessage = null;
-        rewardStatusMessage = '🔓 Parent mode unlocked! Ready to approve rewards.';
+        rewardStatusMessage = '🔓 Parent mode unlocked! Ready to approve rewards or change grade.';
+        focusTarget =
+          rewardsHubTab === 'grade'
+            ? `drawer:grade-tab-${currentPayload?.preferences?.grade || 1}`
+            : 'drawer:parent-gate-lock-btn';
       } else {
         parentGateError = 'Incorrect answer — try the multiplication again.';
         parentGate = createParentGateChallenge(Date.now() + 13);
       }
       if (currentPayload) {
-        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+        render(currentPayload, { focusTarget });
       }
     });
   }
@@ -2410,26 +2494,29 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       resetParentHubTransientState();
       if (currentPayload) {
-        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
+        render(currentPayload, { focusTarget: 'drawer:parent-gate-input' });
       }
     });
   });
 
-  const dispatchHubCommand = (command, cmdPayload, successMsg) => {
-    rewardErrorMessage = null;
-    if (dispatchCommand(command, cmdPayload)) {
-      rewardStatusMessage = successMsg;
-      if (currentPayload) {
-        render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
-      }
-      return;
-    }
-    rewardStatusMessage = null;
-    rewardErrorMessage = inlineErrorMessage || 'Could not complete reward update.';
-    inlineErrorMessage = null;
-    if (currentPayload) {
-      render(currentPayload, { focusTarget: 'rewards-hub-drawer' });
-    }
+  const dispatchHubCommand = (
+    command,
+    cmdPayload,
+    successMsg,
+    { focusTarget = 'rewards-hub-drawer' } = {}
+  ) => {
+    dispatchCommand(command, cmdPayload, {
+      focusTarget,
+      onBeforeRender: () => {
+        rewardErrorMessage = null;
+        rewardStatusMessage = successMsg;
+      },
+      onError: (errMsg) => {
+        rewardStatusMessage = null;
+        rewardErrorMessage = errMsg || 'Could not complete Parent Hub update.';
+        inlineErrorMessage = null;
+      },
+    });
   };
 
   rootEl.querySelectorAll('[data-action="redeem-reward"]').forEach((btn) => {
@@ -2810,7 +2897,11 @@ function updateRomajiPreview(rawValue) {
 
 function applyPostRenderFocus(payload, focusTarget) {
   if (bankDrawerOpen || rewardsHubOpen) {
-    focusLearningBankDrawer();
+    const preferredTestId =
+      typeof focusTarget === 'string' && focusTarget.startsWith('drawer:')
+        ? focusTarget.slice(7)
+        : null;
+    focusLearningBankDrawer(preferredTestId);
     return;
   }
 
@@ -2824,9 +2915,21 @@ function applyPostRenderFocus(payload, focusTarget) {
     return;
   }
 
-  if (focusTarget === 'rewards-hub-toggle' || focusTarget === 'streak-calendar-toggle') {
-    const toggleBtn = rootEl.querySelector(`[data-testid="${focusTarget}"]`);
-    if (toggleBtn) {
+  if (
+    focusTarget === 'rewards-hub-toggle' ||
+    focusTarget === 'streak-calendar-toggle' ||
+    focusTarget === 'parent-hub-grade-toggle' ||
+    focusTarget === 'mobile-grade-trigger'
+  ) {
+    let toggleBtn = rootEl.querySelector(`[data-testid="${focusTarget}"]`);
+    if (!isElementVisible(toggleBtn)) {
+      if (focusTarget === 'parent-hub-grade-toggle') {
+        toggleBtn = rootEl.querySelector('[data-testid="mobile-grade-trigger"]');
+      } else if (focusTarget === 'mobile-grade-trigger') {
+        toggleBtn = rootEl.querySelector('[data-testid="parent-hub-grade-toggle"]');
+      }
+    }
+    if (toggleBtn && isElementVisible(toggleBtn)) {
       toggleBtn.focus({ preventScroll: true });
     }
     return;
