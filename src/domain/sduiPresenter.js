@@ -35,6 +35,21 @@ import {
 
 export const SDUI_SCHEMA_VERSION = 'uibuilder.v1';
 
+function buildCompletionStamp(session, completionTier, companion) {
+  if (!session?.finished || completionTier === 'skipped_all') {
+    return null;
+  }
+  return {
+    type: 'hanamaru',
+    labelJa: 'はなまる',
+    labelEn: 'hanamaru',
+    variant: companion?.stampKind || 'hanamaru',
+    tier: completionTier || 'hanamaru',
+    animateOnEnter: true,
+    replayable: true,
+  };
+}
+
 export function buildSduiPayload(
   state,
   { todayDateKey = toLocalDateKey(), calendarYear = null, calendarMonth = null } = {}
@@ -284,6 +299,8 @@ export function buildSduiPayload(
   });
 
   const companion = buildCompanionPayload({ ...state, mode: activeMode }, { session, card });
+  const completionTier = resolveCompletionTier(session);
+  const completionStamp = buildCompletionStamp(session, completionTier, companion);
 
   let completionSummaryEn = '';
   if (session) {
@@ -372,7 +389,8 @@ export function buildSduiPayload(
           sectionTransitionBanner: session.sectionTransitionBanner || null,
           stepsOverview,
           finished: session.finished,
-          completionTier: resolveCompletionTier(session),
+          completionTier,
+          completionStamp,
           completionSummaryEn,
         }
       : null,

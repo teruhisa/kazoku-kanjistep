@@ -8680,3 +8680,274 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-010: session complete card displays animated authentic hanamaru stamp, replays on tap, adapts across themes/companions/mobile, and honors prefers-reduced-motion', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb010-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  function parseRgb(rgbStr) {
+    const m = String(rgbStr || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    assert.ok(m, `Expected rgb/rgba color, got: ${rgbStr}`);
+    return [Number(m[1]), Number(m[2]), Number(m[3])];
+  }
+
+  function contrastRatio(fgRgb, bgRgb) {
+    const lum = ([r, g, b]) => {
+      const ch = [r, g, b].map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const l1 = Math.max(lum(fgRgb), lum(bgRgb));
+    const l2 = Math.min(lum(fgRgb), lum(bgRgb));
+    return (l1 + 0.05) / (l2 + 0.05);
+  }
+
+  async function inspectHanamaru() {
+    return browser.evaluate(`(() => {
+      const card = document.querySelector('[data-testid="session-complete-card"]');
+      const stamp = document.querySelector('[data-testid="hanamaru-stamp"]');
+      const label = document.querySelector('[data-testid="hanamaru-label"]');
+      const svg = stamp?.querySelector('.hanamaru-stamp-svg');
+      const spiral = stamp?.querySelector('.hanamaru-spiral');
+      const petals = stamp?.querySelector('.hanamaru-petal-ring');
+      const wash = stamp?.querySelector('.hanamaru-wash');
+      const rect = stamp?.getBoundingClientRect();
+      const labelStyle = label ? getComputedStyle(label) : null;
+      const svgStyle = svg ? getComputedStyle(svg) : null;
+      const spiralStyle = spiral ? getComputedStyle(spiral) : null;
+      const petalsStyle = petals ? getComputedStyle(petals) : null;
+      const washStyle = wash ? getComputedStyle(wash) : null;
+      return {
+        hasCard: Boolean(card),
+        tier: card?.dataset?.completionTier || null,
+        hasNudgeIcon: Boolean(card?.querySelector('.complete-nudge-icon')),
+        hasStamp: Boolean(stamp),
+        variant: stamp?.dataset?.hanamaruVariant || null,
+        isAnimating: Boolean(stamp?.classList.contains('is-hanamaru-animating')),
+        animatingAttr: stamp?.dataset?.hanamaruAnimating || null,
+        seq: stamp?.dataset?.hanamaruSeq || null,
+        elapsedVar: stamp?.style?.getPropertyValue('--hanamaru-elapsed') || '',
+        ariaLabel: stamp?.getAttribute('aria-label') || '',
+        labelText: label?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+        width: rect ? Math.round(rect.width) : 0,
+        height: rect ? Math.round(rect.height) : 0,
+        hasSpiral: Boolean(spiral),
+        hasPetals: Boolean(petals),
+        spiralPathLength: spiral?.getAttribute('pathLength') || null,
+        petalsPathLength: petals?.getAttribute('pathLength') || null,
+        hasEmblem: Boolean(stamp?.querySelector('.hanamaru-center-emblem')),
+        labelColor: labelStyle?.color || null,
+        labelBg: labelStyle?.backgroundColor || null,
+        labelOpacity: labelStyle?.opacity || null,
+        labelAnimationName: labelStyle?.animationName || null,
+        svgAnimationName: svgStyle?.animationName || null,
+        spiralAnimationName: spiralStyle?.animationName || null,
+        spiralStrokeDashoffset: spiralStyle?.strokeDashoffset || null,
+        petalsAnimationName: petalsStyle?.animationName || null,
+        petalsStrokeDashoffset: petalsStyle?.strokeDashoffset || null,
+        washOpacity: washStyle?.opacity || null,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        snapshot: window.__KANJI_APP__.getHanamaruAnimation(),
+      };
+    })()`);
+  }
+
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1400,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    // Match exact FB-010 context: pencil-workbench, grade 1, mode writing
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="rewards-hub-toggle"]');
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('set_design_candidate', { designCandidate: 'pencil-workbench' });
+      app.dispatchCommand('set_mode', { mode: 'writing' });
+    })()`);
+    await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
+
+    // Complete all 12 items (using give-up to reach effort tier session complete card)
+    const remaining = await browser.evaluate(`(() => {
+      const sp = window.__KANJI_APP__.getState().sessionProgress;
+      return sp.totalItems - sp.currentIndex;
+    })()`);
+    for (let i = 0; i < remaining; i += 1) {
+      await browser.evaluate(`(() => {
+        const app = window.__KANJI_APP__;
+        if (!app.getState().card.attempt.canAdvance) {
+          app.dispatchCommand('give_up', {});
+        }
+        app.dispatchCommand('next_item', {});
+      })()`);
+    }
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    await sleep(60);
+
+    const initial = await inspectHanamaru();
+    assert.equal(initial.hasCard, true);
+    assert.equal(initial.tier, 'effort');
+    assert.equal(initial.hasStamp, true);
+    assert.equal(initial.variant, 'hanamaru');
+    assert.equal(initial.isAnimating, true);
+    assert.equal(initial.animatingAttr, 'true');
+    assert.equal(initial.seq, '1');
+    assert.equal(initial.snapshot.seq, 1);
+    assert.match(initial.labelText, /はなまる/);
+    assert.match(initial.labelText, /hanamaru/i);
+    assert.match(initial.ariaLabel, /hanamaru/i);
+    assert.equal(initial.hasSpiral, true);
+    assert.equal(initial.hasPetals, true);
+    assert.equal(initial.spiralPathLength, '100');
+    assert.equal(initial.petalsPathLength, '100');
+    assert.equal(initial.spiralAnimationName, 'hanamaruDrawPath');
+    assert.equal(initial.petalsAnimationName, 'hanamaruDrawPath');
+    assert.equal(initial.svgAnimationName, 'hanamaruStampPop');
+    assert.equal(initial.labelAnimationName, 'hanamaruLabelReveal');
+    assert.ok(initial.width >= 44 && initial.height >= 44, `Hanamaru stamp button must be >= 44x44px (got ${initial.width}x${initial.height})`);
+    assert.equal(initial.overflowX, false);
+    assert.ok(
+      contrastRatio(parseRgb(initial.labelColor), parseRgb(initial.labelBg)) >= 4.5,
+      'Hanamaru label text must meet WCAG 2.1 AA contrast >= 4.5:1'
+    );
+
+    // Non-completing full re-render mid-flight preserves seq=1 with negative --hanamaru-elapsed
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_hand_preference', { handPreference: 'left' })`);
+    await sleep(40);
+    const afterMidFlightRerender = await inspectHanamaru();
+    assert.equal(afterMidFlightRerender.isAnimating, true);
+    assert.equal(afterMidFlightRerender.seq, '1');
+    assert.match(afterMidFlightRerender.elapsedVar, /^-\d+ms$/);
+
+    // Wait for animation expiry -> resting complete hanamaru stays visible with no restart on re-render
+    await sleep(1500);
+    const afterExpiry = await inspectHanamaru();
+    assert.equal(afterExpiry.isAnimating, false);
+    assert.equal(afterExpiry.washOpacity, '1');
+    assert.equal(afterExpiry.labelOpacity, '1');
+    assert.equal(afterExpiry.spiralStrokeDashoffset, '0px');
+    assert.equal(afterExpiry.petalsStrokeDashoffset, '0px');
+
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_hand_preference', { handPreference: 'right' })`);
+    await sleep(40);
+    const afterExpiredRerender = await inspectHanamaru();
+    assert.equal(afterExpiredRerender.isAnimating, false);
+    assert.equal(afterExpiredRerender.snapshot.seq, 1);
+
+    // Tap/click hanamaru stamp -> replays animation cleanly (seq=2)
+    await browser.evaluate(`document.querySelector('[data-testid="hanamaru-stamp"]').click()`);
+    await sleep(60);
+    const replayed = await inspectHanamaru();
+    assert.equal(replayed.isAnimating, true);
+    assert.equal(replayed.seq, '2');
+    assert.equal(replayed.snapshot.seq, 2);
+    assert.equal(replayed.elapsedVar, '');
+    assert.equal(replayed.spiralAnimationName, 'hanamaruDrawPath');
+
+    // Check WCAG AA contrast across all 3 design candidates & companion variants
+    for (const slug of ['kokugo-notebook', 'bento-garden', 'pencil-workbench']) {
+      await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: '${slug}' })`);
+      await sleep(40);
+      const check = await inspectHanamaru();
+      assert.equal(check.overflowX, false, `${slug}: must not overflow horizontally`);
+      assert.ok(
+        contrastRatio(parseRgb(check.labelColor), parseRgb(check.labelBg)) >= 4.5,
+        `${slug}: hanamaru label contrast must be >= 4.5:1`
+      );
+    }
+
+    for (const [mode, expectedVariant] of [
+      ['cat', 'cat_paw'],
+      ['corgi', 'corgi_paw'],
+    ]) {
+      await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_companion_mode', { companionMode: '${mode}' })`);
+      await sleep(40);
+      const comp = await inspectHanamaru();
+      assert.equal(comp.variant, expectedVariant);
+      assert.equal(comp.hasEmblem, true);
+      assert.equal(comp.hasPetals, true);
+      assert.match(comp.labelText, /hanamaru/i);
+      assert.ok(
+        contrastRatio(parseRgb(comp.labelColor), parseRgb(comp.labelBg)) >= 4.5,
+        `${expectedVariant}: hanamaru label contrast must be >= 4.5:1`
+      );
+    }
+
+    // Mobile 390x844 viewport check
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_companion_mode', { companionMode: 'none' })`);
+    await sleep(60);
+    const mobileCheck = await inspectHanamaru();
+    assert.equal(mobileCheck.overflowX, false, 'Mobile 390x844 complete card must not overflow horizontally');
+    assert.ok(mobileCheck.width >= 44 && mobileCheck.height >= 44, `Mobile hanamaru button must be >= 44x44px (got ${mobileCheck.width}x${mobileCheck.height})`);
+
+    // skipped_all tier keeps 🌱 nudge icon and omits hanamaru stamp
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_session', { source: 'curriculum', mode: 'reading' });
+      const total = app.getState().sessionProgress.totalItems;
+      for (let i = 0; i < total; i += 1) {
+        app.dispatchCommand('skip_item', {});
+      }
+    })()`);
+    await sleep(60);
+    const skippedCheck = await inspectHanamaru();
+    assert.equal(skippedCheck.tier, 'skipped_all');
+    assert.equal(skippedCheck.hasNudgeIcon, true);
+    assert.equal(skippedCheck.hasStamp, false);
+
+    // prefers-reduced-motion: reduce shows complete static hanamaru with animationName='none'
+    await browser.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_session', { source: 'curriculum', mode: 'reading' });
+      const total = app.getState().sessionProgress.totalItems;
+      for (let i = 0; i < total; i += 1) {
+        const expected = app.getState().card.readingExercise.expectedReading;
+        app.dispatchCommand('submit_reading', { answer: expected });
+        if (!app.getState().sessionProgress.finished) {
+          app.dispatchCommand('next_item', {});
+        }
+      }
+    })()`);
+    await sleep(80);
+    const reduced = await inspectHanamaru();
+    assert.equal(reduced.tier, 'hanamaru');
+    assert.equal(reduced.hasStamp, true);
+    assert.equal(reduced.svgAnimationName, 'none');
+    assert.equal(reduced.spiralAnimationName, 'none');
+    assert.equal(reduced.petalsAnimationName, 'none');
+    assert.equal(reduced.labelAnimationName, 'none');
+    assert.equal(reduced.washOpacity, '1');
+    assert.equal(reduced.labelOpacity, '1');
+    assert.equal(reduced.spiralStrokeDashoffset, '0px');
+    assert.equal(reduced.petalsStrokeDashoffset, '0px');
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

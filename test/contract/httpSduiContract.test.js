@@ -1783,3 +1783,58 @@ test('FB-004: HTTP /api/command exposes readingFailedAttempts, reduces coins inc
     await srv.close();
   }
 });
+
+test('FB-010: uibuilder.v1 SDUI contract exposes completionStamp for hanamaru/effort completions and null for active or skipped_all sessions', async () => {
+  const srv = await startTempServer();
+  try {
+    const postCommand = async (state, command, payload = {}) => {
+      const res = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state, command, payload }),
+      });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+
+    const initialRes = await fetch(`${srv.baseUrl}/api/state?grade=1&mode=reading`);
+    assert.equal(initialRes.status, 200);
+    const initial = await initialRes.json();
+    assert.equal(initial.sessionProgress.completionStamp, null);
+
+    // Finish via clean reading answers -> hanamaru completionStamp
+    let current = initial;
+    for (let i = 0; i < 12; i += 1) {
+      const expected = current.card.readingExercise.expectedReading;
+      current = await postCommand(current.clientState, 'submit_reading', { answer: expected });
+      if (!current.sessionProgress.finished) {
+        current = await postCommand(current.clientState, 'next_item');
+      }
+    }
+    assert.equal(current.sessionProgress.finished, true);
+    assert.equal(current.sessionProgress.completionTier, 'hanamaru');
+    assert.deepEqual(current.sessionProgress.completionStamp, {
+      type: 'hanamaru',
+      labelJa: 'はなまる',
+      labelEn: 'hanamaru',
+      variant: 'hanamaru',
+      tier: 'hanamaru',
+      animateOnEnter: true,
+      replayable: true,
+    });
+
+    // Skip all 12 items -> skipped_all with completionStamp: null
+    let skipped = await postCommand(initial.clientState, 'start_session', {
+      source: 'curriculum',
+      mode: 'reading',
+    });
+    for (let i = 0; i < 12; i += 1) {
+      skipped = await postCommand(skipped.clientState, 'skip_item');
+    }
+    assert.equal(skipped.sessionProgress.finished, true);
+    assert.equal(skipped.sessionProgress.completionTier, 'skipped_all');
+    assert.equal(skipped.sessionProgress.completionStamp, null);
+  } finally {
+    await srv.close();
+  }
+});

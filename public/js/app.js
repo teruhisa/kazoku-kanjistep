@@ -18,6 +18,13 @@ import {
   clearCoinEarnVisuals,
   createCoinEarnAnimator,
 } from './coinEarnAnimator.js';
+import {
+  applyHanamaruAnimation,
+  buildHanamaruCompletionKey,
+  clearHanamaruAnimation,
+  createHanamaruStampAnimator,
+  renderHanamaruStampMarkup,
+} from './hanamaruStamp.js';
 import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
@@ -92,6 +99,12 @@ let mobileOrderBarOpen = false;
 const coinEarnAnimator = createCoinEarnAnimator({
   onExpire: () => {
     clearCoinEarnVisuals(rootEl);
+  },
+});
+
+const hanamaruAnimator = createHanamaruStampAnimator({
+  onExpire: () => {
+    clearHanamaruAnimation(rootEl);
   },
 });
 
@@ -1952,9 +1965,21 @@ function renderSessionComplete(payload) {
       ? 'よく がんばったね！ Nice Effort!'
       : 'おつかれさま！Session Complete!';
 
+  const completionHeroHtml = isSkippedAll
+    ? '<div class="complete-nudge-icon" aria-hidden="true">🌱</div>'
+    : renderHanamaruStampMarkup(
+        sp?.completionStamp || {
+          type: 'hanamaru',
+          labelJa: 'はなまる',
+          labelEn: 'hanamaru',
+          variant: payload.companion?.stampKind || 'hanamaru',
+          tier,
+        }
+      );
+
   return `
     <section class="card complete-card tier-${escapeHtml(tier)}" data-testid="session-complete-card" data-completion-tier="${escapeHtml(tier)}">
-      ${isSkippedAll ? '<div class="complete-nudge-icon" aria-hidden="true">🌱</div>' : renderCompanionStampSvg(payload.companion?.stampKind)}
+      ${completionHeroHtml}
       <h2>${headingHtml}</h2>
       ${renderCompanionBuddy(payload.companion, payload.preferences.grade)}
       <p style="color:var(--ink-muted);margin:0;" data-testid="session-complete-summary">
@@ -2311,6 +2336,14 @@ function wireEvents(payload) {
       snapshotCurrentPadStrokes();
       snapshotReadingDraft();
       dispatchCommand('set_companion_mode', { companionMode: nextMode });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="replay-hanamaru"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const snap = hanamaruAnimator.replay();
+      applyHanamaruAnimation(rootEl, snap);
+      void audioPlayer.playChime('pet');
     });
   });
 
@@ -3084,6 +3117,9 @@ function render(
   const coinEarnSnapshot = coinEarnAnimator.observe(payload?.rewards?.coins, {
     reset: resetCoinAnimation,
   });
+  const hanamaruSnapshot = hanamaruAnimator.observe(buildHanamaruCompletionKey(payload), {
+    reset: resetCoinAnimation,
+  });
 
   const clearDrafts = forceClearDrafts || shouldClearLocalCardDrafts(prevPayload, payload);
   if (clearDrafts) {
@@ -3193,6 +3229,7 @@ function render(
   syncLearningBankModalState();
   syncFeedbackTriggerBadge();
   applyCoinEarnAnimation(rootEl, coinEarnSnapshot);
+  applyHanamaruAnimation(rootEl, hanamaruSnapshot);
   mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
   wireEvents(payload);
   applyPostRenderFocus(payload, focusTarget);
@@ -3203,6 +3240,7 @@ window.__KANJI_APP__ = {
   getState: () => currentPayload,
   getAutoAdvance: () => autoAdvanceController.getSnapshot(),
   getCoinEarnAnimation: () => coinEarnAnimator.getSnapshot(),
+  getHanamaruAnimation: () => hanamaruAnimator.getSnapshot(),
   getPads: () => activePads,
   getAnimators: () => activeAnimators,
   getAudioPlayer: () => audioPlayer,
