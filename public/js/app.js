@@ -11,6 +11,7 @@ import { KanjiCanvasPad } from './canvasPad.js';
 import { KanjiStrokeAnimator } from './strokeAnimator.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
 import { buildCardSessionKey, shouldClearLocalCardDrafts } from './cardDraftSync.js';
+import { buildAutoAdvanceKey, createAutoAdvanceController } from './autoAdvanceTimer.js';
 import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
@@ -67,6 +68,43 @@ let padSessionKey = null; // session-scoped card key to preserve strokes only on
 let cachedBoxStrokes = []; // preserved raw stroke arrays across in-item re-renders
 let readingDraftKey = null; // session-scoped card key to preserve typed reading only on same active attempt
 let cachedReadingDraft = '';
+let isRendering = false;
+let lastAutoAdvanceAnnouncementKey = null;
+let lastAutoAdvanceAnnouncementStatus = null;
+
+function resolveBrowserLocalStorage() {
+  if (ISOLATED_MODE) return null;
+  try {
+    return globalThis.localStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+function isAutoAdvanceBlocked() {
+  return Boolean(
+    bankDrawerOpen ||
+      rewardsHubOpen ||
+      feedbackOverlay?.isOpen() ||
+      document.visibilityState === 'hidden'
+  );
+}
+
+const autoAdvanceController = createAutoAdvanceController({
+  storage: resolveBrowserLocalStorage(),
+  isBlocked: isAutoAdvanceBlocked,
+  onChange: () => {
+    if (!isRendering) {
+      syncAutoAdvanceUiInPlace();
+    }
+  },
+  onAdvance: (firedKey) => {
+    if (isAutoAdvanceBlocked()) return false;
+    const currentKey = buildAutoAdvanceKey(currentPayload);
+    if (!currentKey || currentKey !== firedKey) return false;
+    return dispatchCommand('next_item', {}, { focusTarget: 'reading-input-end' });
+  },
+});
 
 const SESSION_RESET_COMMANDS = new Set([
   'select_grade',
@@ -129,6 +167,7 @@ function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
     inlineErrorMessage = null;
     const forceClearDrafts = SESSION_RESET_COMMANDS.has(command);
     if (forceClearDrafts) {
+      autoAdvanceController.cancel();
       resetWritingCardState();
       clearReadingDraft();
     }
@@ -1002,7 +1041,210 @@ function renderHintPanel(card) {
     </div>`;
 }
 
-function renderFeedbackBanner(attempt, companion = null) {
+function formatAutoAdvanceCopy(snap) {
+  const target = snap?.targetMeta;
+  if (!target) {
+    return {
+      labelJa: '',
+      countdownJa: '',
+      subEn: '',
+      ariaProgressLabel: 'Auto-advance countdown',
+    };
+  }
+  if (snap.status === 'disabled') {
+    return {
+      labelJa: '自動すすみ',
+      countdownJa: 'オフ',
+      subEn: `(${target.disabledLabelEn})`,
+      ariaProgressLabel: 'Auto-advance off',
+    };
+  }
+  if (snap.status === 'paused') {
+    return {
+      labelJa: target.labelJa,
+      countdownJa: `いちじていし (${snap.remainingSeconds}びょう)`,
+      subEn: `(${target.pausedLabelEn} · ${snap.remainingSeconds}s)`,
+      ariaProgressLabel: `${target.pausedLabelEn} with ${snap.remainingSeconds} seconds remaining`,
+    };
+  }
+  if (snap.status === 'fired') {
+    return {
+      labelJa: 'すすんでいます…',
+      countdownJa: '0びょう',
+      subEn: '(Advancing…)',
+      ariaProgressLabel: 'Advancing now',
+    };
+  }
+  return {
+    labelJa: target.labelJa,
+    countdownJa: `${snap.remainingSeconds}びょう`,
+    subEn: `(${target.labelEn} ${snap.remainingSeconds}s)`,
+    ariaProgressLabel: `${target.labelEn} ${snap.remainingSeconds} seconds`,
+  };
+}
+
+function ensureAutoAdvanceAnnouncerEl() {
+  let el = document.querySelector('[data-testid="auto-advance-announcer"]');
+  if (!el) {
+    el = document.createElement('span');
+    el.className = 'sr-only';
+    el.setAttribute('data-testid', 'auto-advance-announcer');
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function getAutoAdvanceAnnouncement(snap) {
+  if (!snap?.visible) {
+    lastAutoAdvanceAnnouncementKey = null;
+    lastAutoAdvanceAnnouncementStatus = null;
+    return '';
+  }
+  if (lastAutoAdvanceAnnouncementKey !== snap.activeKey) {
+    lastAutoAdvanceAnnouncementKey = snap.activeKey;
+    lastAutoAdvanceAnnouncementStatus = snap.status;
+    return '';
+  }
+  if (lastAutoAdvanceAnnouncementStatus === snap.status) {
+    return '';
+  }
+  const prevStatus = lastAutoAdvanceAnnouncementStatus;
+  lastAutoAdvanceAnnouncementStatus = snap.status;
+  if (snap.status === 'paused') {
+    return `Auto-advance paused with ${snap.remainingSeconds} seconds remaining.`;
+  }
+  if (snap.status === 'disabled') {
+    return 'Auto-advance turned off.';
+  }
+  if (snap.status === 'running' && (prevStatus === 'paused' || prevStatus === 'disabled')) {
+    return `Auto-advance resumed. ${snap.targetMeta?.labelEn || 'Next in'} ${snap.remainingSeconds} seconds.`;
+  }
+  return '';
+}
+
+function renderAutoAdvanceBar(snap) {
+  if (!snap || !snap.visible) return '';
+  const copy = formatAutoAdvanceCopy(snap);
+  const isPaused = snap.status === 'paused';
+  const isDisabled = snap.status === 'disabled';
+  const isFired = snap.status === 'fired';
+  const runHidden = isDisabled || isFired;
+  const runLabel = isPaused ? '▶ Resume' : '⏸ Pause';
+  const runAriaLabel = isPaused ? 'Resume auto-advance' : 'Pause auto-advance';
+  const prefLabel = snap.enabled ? 'Auto: ON' : 'Auto: OFF';
+  const prefAriaLabel = snap.enabled
+    ? 'Auto: ON — click to turn auto-advance off.'
+    : 'Auto: OFF — click to turn auto-advance on.';
+  const ratio = Number.isFinite(snap.progressRatio) ? snap.progressRatio : 0;
+
+  return `
+    <div class="auto-advance-bar is-${escapeHtml(snap.status)}"
+      data-testid="auto-advance-bar"
+      data-auto-advance-status="${escapeHtml(snap.status)}">
+      <div class="auto-advance-info" aria-live="off">
+        <div class="auto-advance-copy" aria-live="off">
+          <span class="auto-advance-label" data-testid="auto-advance-label">${escapeHtml(copy.labelJa)}</span>
+          <strong class="auto-advance-countdown" data-testid="auto-advance-countdown">${escapeHtml(copy.countdownJa)}</strong>
+          <span class="auto-advance-sub" data-testid="auto-advance-sub">${escapeHtml(copy.subEn)}</span>
+        </div>
+        <div class="auto-advance-track"
+          role="progressbar"
+          aria-label="${escapeHtml(copy.ariaProgressLabel)}"
+          aria-valuemin="0"
+          aria-valuemax="${snap.durationSeconds}"
+          aria-valuenow="${snap.remainingSeconds}"
+          data-testid="auto-advance-progress"${isDisabled ? ' hidden' : ''}>
+          <div class="auto-advance-fill" data-testid="auto-advance-fill" style="transform:scaleX(${ratio})"></div>
+        </div>
+      </div>
+      <div class="auto-advance-actions" aria-live="off">
+        <button type="button"
+          class="auto-advance-btn auto-advance-run-btn"
+          data-action="auto-advance-toggle-run"
+          data-testid="auto-advance-toggle-run-btn"
+          aria-pressed="${isPaused ? 'true' : 'false'}"
+          aria-label="${runAriaLabel}"${runHidden ? ' hidden' : ''}>
+          ${runLabel}
+        </button>
+        <button type="button"
+          class="auto-advance-btn auto-advance-pref-btn"
+          data-action="auto-advance-toggle-pref"
+          data-testid="auto-advance-pref-btn"
+          aria-pressed="${snap.enabled ? 'true' : 'false'}"
+          aria-label="${prefAriaLabel}">
+          ${prefLabel}
+        </button>
+      </div>
+    </div>`;
+}
+
+function syncAutoAdvanceUiInPlace() {
+  const bar = rootEl.querySelector('[data-testid="auto-advance-bar"]');
+  if (!bar) return;
+  const snap = autoAdvanceController.getSnapshot();
+  const announcerEl = ensureAutoAdvanceAnnouncerEl();
+  if (!snap.visible) {
+    bar.remove();
+    getAutoAdvanceAnnouncement(snap);
+    announcerEl.textContent = '';
+    return;
+  }
+
+  const copy = formatAutoAdvanceCopy(snap);
+  const isPaused = snap.status === 'paused';
+  const isDisabled = snap.status === 'disabled';
+  const isFired = snap.status === 'fired';
+  bar.className = `auto-advance-bar is-${snap.status}`;
+  bar.dataset.autoAdvanceStatus = snap.status;
+
+  const labelEl = bar.querySelector('[data-testid="auto-advance-label"]');
+  if (labelEl) labelEl.textContent = copy.labelJa;
+  const countEl = bar.querySelector('[data-testid="auto-advance-countdown"]');
+  if (countEl) countEl.textContent = copy.countdownJa;
+  const subEl = bar.querySelector('[data-testid="auto-advance-sub"]');
+  if (subEl) subEl.textContent = copy.subEn;
+
+  const trackEl = bar.querySelector('[data-testid="auto-advance-progress"]');
+  if (trackEl) {
+    trackEl.hidden = isDisabled;
+    trackEl.setAttribute('aria-label', copy.ariaProgressLabel);
+    trackEl.setAttribute('aria-valuemax', String(snap.durationSeconds));
+    trackEl.setAttribute('aria-valuenow', String(snap.remainingSeconds));
+  }
+  const fillEl = bar.querySelector('[data-testid="auto-advance-fill"]');
+  if (fillEl) {
+    fillEl.style.transform = `scaleX(${Number.isFinite(snap.progressRatio) ? snap.progressRatio : 0})`;
+  }
+
+  const runBtn = bar.querySelector('[data-testid="auto-advance-toggle-run-btn"]');
+  if (runBtn) {
+    runBtn.hidden = isDisabled || isFired;
+    runBtn.textContent = isPaused ? '▶ Resume' : '⏸ Pause';
+    runBtn.setAttribute('aria-pressed', isPaused ? 'true' : 'false');
+    runBtn.setAttribute('aria-label', isPaused ? 'Resume auto-advance' : 'Pause auto-advance');
+  }
+
+  const prefBtn = bar.querySelector('[data-testid="auto-advance-pref-btn"]');
+  if (prefBtn) {
+    prefBtn.textContent = snap.enabled ? 'Auto: ON' : 'Auto: OFF';
+    prefBtn.setAttribute('aria-pressed', snap.enabled ? 'true' : 'false');
+    prefBtn.setAttribute(
+      'aria-label',
+      snap.enabled
+        ? 'Auto: ON — click to turn auto-advance off.'
+        : 'Auto: OFF — click to turn auto-advance on.'
+    );
+  }
+
+  const announcement = getAutoAdvanceAnnouncement(snap);
+  if (announcement) {
+    announcerEl.textContent = announcement;
+  }
+}
+
+function renderFeedbackBanner(attempt, companion = null, autoAdvanceSnapshot = null) {
   if (!attempt.feedbackJa) return '';
   const isCorrect = attempt.status === 'correct';
   const coinAward = attempt.coinAward;
@@ -1015,14 +1257,18 @@ function renderFeedbackBanner(attempt, companion = null) {
              .join('')}
          </div>`
       : '';
+  const autoAdvanceHtml = isCorrect ? renderAutoAdvanceBar(autoAdvanceSnapshot) : '';
   return `
-    <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback" role="status" aria-live="polite">
-      ${isCorrect ? renderCompanionStampSvg(companion?.stampKind) : ''}
-      <div style="flex:1;min-width:0;">
-        <p class="feedback-ja">${escapeHtml(attempt.feedbackJa)}</p>
-        <p class="feedback-en">${escapeHtml(attempt.feedbackEn)}</p>
-        ${coinHtml}
+    <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback" role="status" aria-live="polite" aria-atomic="false">
+      <div class="feedback-banner-main">
+        ${isCorrect ? renderCompanionStampSvg(companion?.stampKind) : ''}
+        <div style="flex:1;min-width:0;">
+          <p class="feedback-ja">${escapeHtml(attempt.feedbackJa)}</p>
+          <p class="feedback-en">${escapeHtml(attempt.feedbackEn)}</p>
+          ${coinHtml}
+        </div>
       </div>
+      ${autoAdvanceHtml}
     </div>`;
 }
 
@@ -1046,7 +1292,7 @@ function renderMorphemeTiles(card) {
     </div>`;
 }
 
-function renderReadingStage(payload) {
+function renderReadingStage(payload, autoAdvanceSnapshot = null) {
   const card = payload.card;
   const ex = card.readingExercise;
   const attempt = card.attempt;
@@ -1105,7 +1351,7 @@ function renderReadingStage(payload) {
 
         ${renderMorphemeTiles(card)}
         ${renderHintPanel(card)}
-        ${renderFeedbackBanner(attempt, payload.companion)}
+        ${renderFeedbackBanner(attempt, payload.companion, autoAdvanceSnapshot)}
 
         <form class="reading-input-block" data-action="reading-form" autocomplete="off">
           <label class="reading-input-label" for="reading-text-input">
@@ -1182,7 +1428,7 @@ function renderReadingStage(payload) {
     </main>`;
 }
 
-function renderWritingStage(payload, designSlug) {
+function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
   const card = payload.card;
   const ex = card.writingExercise;
   const attempt = card.attempt;
@@ -1243,7 +1489,7 @@ function renderWritingStage(payload, designSlug) {
 
         ${renderMorphemeTiles(card)}
         ${renderHintPanel(card)}
-        ${renderFeedbackBanner(attempt, payload.companion)}
+        ${renderFeedbackBanner(attempt, payload.companion, autoAdvanceSnapshot)}
 
         <div class="action-bar" style="border-top:none;padding-top:4px;">
           <div class="action-group">
@@ -1545,6 +1791,9 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
           counterEl.textContent = `${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
         }
         syncCheckWritingButtonState();
+        if (currentPayload?.card?.attempt?.status === 'correct') {
+          autoAdvanceController.pause('user');
+        }
       },
     });
 
@@ -1631,6 +1880,8 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="switch-design"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.dataset.designSlug === getEffectiveDesignSlug(payload)) return;
+      autoAdvanceController.pause('user');
       snapshotCurrentPadStrokes();
       snapshotReadingDraft();
       dispatchCommand('set_design_candidate', { designCandidate: btn.dataset.designSlug });
@@ -1639,7 +1890,20 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="open-feedback"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      autoAdvanceController.pause('overlay');
       feedbackOverlay?.openPicker();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="auto-advance-toggle-run"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      autoAdvanceController.togglePaused();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="auto-advance-toggle-pref"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      autoAdvanceController.toggleEnabled({ blocked: isAutoAdvanceBlocked() });
     });
   });
 
@@ -1952,6 +2216,9 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="activate-hint"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (currentPayload?.card?.attempt?.status === 'correct') {
+        autoAdvanceController.pause('hint');
+      }
       snapshotCurrentPadStrokes();
       snapshotReadingDraft();
       dispatchCommand('activate_hint', {}, { focusTarget: 'reading-input-end' });
@@ -2029,6 +2296,9 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="undo-box"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (currentPayload?.card?.attempt?.status === 'correct') {
+        autoAdvanceController.pause('user');
+      }
       const idx = Number(btn.dataset.boxIndex);
       activePads[idx]?.undo();
     });
@@ -2036,6 +2306,9 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="clear-box"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (currentPayload?.card?.attempt?.status === 'correct') {
+        autoAdvanceController.pause('user');
+      }
       const idx = Number(btn.dataset.boxIndex);
       activePads[idx]?.clear();
     });
@@ -2096,6 +2369,9 @@ function wireEvents(payload) {
   const traceToggle = rootEl.querySelector('[data-action="toggle-trace"]');
   if (traceToggle) {
     traceToggle.addEventListener('click', () => {
+      if (currentPayload?.card?.attempt?.status === 'correct') {
+        autoAdvanceController.pause('guide');
+      }
       teacherOverlayHidden = !teacherOverlayHidden;
       syncTeacherOverlayInPlace(currentPayload?.card?.writingExercise);
     });
@@ -2250,9 +2526,29 @@ function handleGlobalSelectStart(e) {
   e.preventDefault();
 }
 
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    autoAdvanceController.pause('overlay');
+  }
+}
+
+function handlePageHide() {
+  autoAdvanceController.pause('overlay');
+}
+
+function handlePageShow(e) {
+  if (e?.persisted) {
+    autoAdvanceController.pause('overlay');
+    syncAutoAdvanceUiInPlace();
+  }
+}
+
 window.addEventListener('keydown', handleGlobalKeydown);
 document.addEventListener('focusin', handleGlobalFocusIn);
 document.addEventListener('selectstart', handleGlobalSelectStart);
+document.addEventListener('visibilitychange', handleVisibilityChange);
+window.addEventListener('pagehide', handlePageHide);
+window.addEventListener('pageshow', handlePageShow);
 
 function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) {
   const prevPayload = currentPayload;
@@ -2261,8 +2557,26 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
 
   const clearDrafts = forceClearDrafts || shouldClearLocalCardDrafts(prevPayload, payload);
   if (clearDrafts) {
+    autoAdvanceController.cancel();
     resetWritingCardState();
     clearReadingDraft();
+  }
+
+  let autoAdvanceSnapshot;
+  isRendering = true;
+  try {
+    autoAdvanceSnapshot = autoAdvanceController.sync(payload, {
+      blocked: isAutoAdvanceBlocked(),
+    });
+    const announcement = getAutoAdvanceAnnouncement(autoAdvanceSnapshot);
+    const announcerEl = ensureAutoAdvanceAnnouncerEl();
+    if (!autoAdvanceSnapshot.visible) {
+      announcerEl.textContent = '';
+    } else if (announcement) {
+      announcerEl.textContent = announcement;
+    }
+  } finally {
+    isRendering = false;
   }
 
   const nextCardKey = buildCardSessionKey(payload);
@@ -2314,8 +2628,8 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
     !payload.card || payload.sessionProgress?.finished
       ? renderSessionComplete(payload)
       : payload.preferences.mode === 'writing'
-        ? renderWritingStage(payload, designSlug)
-        : renderReadingStage(payload);
+        ? renderWritingStage(payload, designSlug, autoAdvanceSnapshot)
+        : renderReadingStage(payload, autoAdvanceSnapshot);
 
   rootEl.innerHTML = `
     ${renderInlineErrorBanner()}
@@ -2356,6 +2670,7 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
 // Expose safe hook for automated E2E inspection
 window.__KANJI_APP__ = {
   getState: () => currentPayload,
+  getAutoAdvance: () => autoAdvanceController.getSnapshot(),
   getPads: () => activePads,
   getAnimators: () => activeAnimators,
   getFeedbackOverlay: () => feedbackOverlay,
@@ -2378,6 +2693,11 @@ if (!EMBED_MODE && feedbackRootEl) {
     onBadgeChange: (nextBadge) => {
       feedbackBadgeState = nextBadge;
       syncFeedbackTriggerBadge();
+    },
+    onOpenChange: (isOpen) => {
+      if (isOpen) {
+        autoAdvanceController.pause('overlay');
+      }
     },
   });
 }

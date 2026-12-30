@@ -183,6 +183,7 @@ export function createFeedbackOverlay({
   appRootEl,
   getAppContext,
   onBadgeChange = null,
+  onOpenChange = null,
   apiBase = '',
 }) {
   let mode = 'idle'; // 'idle' | 'selecting' | 'composing' | 'queue'
@@ -212,6 +213,7 @@ export function createFeedbackOverlay({
   let refreshSeq = 0;
   let lastQueueSignature = '';
   let lastToastSignature = '';
+  let lastEmittedOpen = false;
 
   function isReloadReady() {
     if (!publishedToastItem) return false;
@@ -277,6 +279,7 @@ export function createFeedbackOverlay({
   }
 
   function syncModalIsolation() {
+    const isOpen = mode !== 'idle';
     const modalOpen = mode === 'composing' || mode === 'queue';
     document.body.classList.toggle('feedback-modal-open', modalOpen);
     document.body.classList.toggle('feedback-selecting', mode === 'selecting');
@@ -287,6 +290,12 @@ export function createFeedbackOverlay({
       } else {
         appRootEl.removeAttribute('aria-hidden');
         appRootEl.inert = false;
+      }
+    }
+    if (isOpen !== lastEmittedOpen) {
+      lastEmittedOpen = isOpen;
+      if (typeof onOpenChange === 'function') {
+        onOpenChange(isOpen, mode);
       }
     }
   }

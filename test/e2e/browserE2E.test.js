@@ -5995,3 +5995,470 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume, design switch, feedback overlay, auto-advance, persistence & writing)', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-fb001-e2e-'));
+  const fbStore = new FeedbackStore(tmpDir);
+  const fbDispatcher = new FeedbackDispatcher({
+    store: fbStore,
+    workspaceDir: tmpDir,
+    getAppBaseUrl: () => baseUrl,
+    env: {},
+  });
+  const { server } = createAppServer({
+    dataDir: tmpDir,
+    feedbackStore: fbStore,
+    feedbackDispatcher: fbDispatcher,
+    buildId: 'fb001-test-build',
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  try {
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // 1. Incorrect reading must NOT show auto-advance bar
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'ちがう';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+    const wrongHasBar = await browser.evaluate(`Boolean(document.querySelector('[data-testid="auto-advance-bar"]'))`);
+    assert.equal(wrongHasBar, false, 'Incorrect feedback must not show auto-advance bar');
+
+    // 2. Give-Up must NOT show auto-advance bar
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await sleep(60);
+    const giveUpHasBar = await browser.evaluate(`Boolean(document.querySelector('[data-testid="auto-advance-bar"]'))`);
+    assert.equal(giveUpHasBar, false, 'Give-Up feedback must not show auto-advance bar');
+
+    // Reset to fresh g1-01 Reading for clean correct-answer auto-advance journey
+    await browser.evaluate(`(() => {
+      window.localStorage.clear();
+    })()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // 3. Submit correct reading on g1-01 ("がっこう") -> bar renders inside attempt-feedback with >=44px targets & AA contrast
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'がっこう';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="auto-advance-bar"]');
+
+    const initialAudit = await browser.evaluate(`(() => {
+      function parseRgb(str) {
+        const m = str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+      }
+      function lum([r, g, b]) {
+        const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      }
+      function contrast(fg, bg) {
+        const l1 = lum(parseRgb(fg));
+        const l2 = lum(parseRgb(bg));
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      const fb = document.querySelector('[data-testid="attempt-feedback"]');
+      const bar = fb.querySelector('[data-testid="auto-advance-bar"]');
+      const info = bar.querySelector('.auto-advance-info');
+      const copy = bar.querySelector('.auto-advance-copy');
+      const actions = bar.querySelector('.auto-advance-actions');
+      const announcer = document.querySelector('[data-testid="auto-advance-announcer"]');
+      const appRoot = document.getElementById('app');
+      const runBtn = bar.querySelector('[data-testid="auto-advance-toggle-run-btn"]');
+      const prefBtn = bar.querySelector('[data-testid="auto-advance-pref-btn"]');
+      const runRect = runBtn.getBoundingClientRect();
+      const prefRect = prefBtn.getBoundingClientRect();
+      const runCs = getComputedStyle(runBtn);
+      const copyCs = getComputedStyle(copy);
+      const fbCs = getComputedStyle(fb);
+      return {
+        insideFeedback: Boolean(bar),
+        feedbackRole: fb.getAttribute('role'),
+        feedbackAriaLive: fb.getAttribute('aria-live'),
+        feedbackAriaAtomic: fb.getAttribute('aria-atomic'),
+        infoAriaLive: info.getAttribute('aria-live'),
+        copyAriaLive: copy.getAttribute('aria-live'),
+        actionsAriaLive: actions.getAttribute('aria-live'),
+        prefAriaLabel: prefBtn.getAttribute('aria-label') || '',
+        prefText: prefBtn.textContent.trim(),
+        runAriaLabel: runBtn.getAttribute('aria-label') || '',
+        runText: runBtn.textContent.trim(),
+        announcerExists: Boolean(announcer),
+        announcerInsideFeedback: Boolean(announcer && fb.contains(announcer)),
+        announcerInsideAppRoot: Boolean(announcer && appRoot && appRoot.contains(announcer)),
+        status: bar.dataset.autoAdvanceStatus,
+        labelJa: bar.querySelector('[data-testid="auto-advance-label"]')?.textContent?.trim(),
+        countdownJa: bar.querySelector('[data-testid="auto-advance-countdown"]')?.textContent?.trim(),
+        runSize: { w: Math.round(runRect.width), h: Math.round(runRect.height) },
+        prefSize: { w: Math.round(prefRect.width), h: Math.round(prefRect.height) },
+        copyContrast: Math.round(contrast(copyCs.color, fbCs.backgroundColor) * 100) / 100,
+        runContrast: Math.round(contrast(runCs.color, runCs.backgroundColor) * 100) / 100,
+        itemId: window.__KANJI_APP__.getState().card.itemId,
+      };
+    })()`);
+    assert.equal(initialAudit.insideFeedback, true);
+    assert.equal(initialAudit.feedbackRole, 'status');
+    assert.equal(initialAudit.feedbackAriaLive, 'polite');
+    assert.equal(initialAudit.feedbackAriaAtomic, 'false');
+    assert.equal(initialAudit.infoAriaLive, 'off');
+    assert.equal(initialAudit.copyAriaLive, 'off');
+    assert.equal(initialAudit.actionsAriaLive, 'off');
+    assert.ok(initialAudit.prefAriaLabel.includes(initialAudit.prefText), `WCAG 2.5.3 Label in Name mismatch: "${initialAudit.prefText}" not in "${initialAudit.prefAriaLabel}"`);
+    assert.ok(initialAudit.runAriaLabel.includes('Pause'), `WCAG 2.5.3 Label in Name mismatch on runBtn: "${initialAudit.runAriaLabel}"`);
+    assert.equal(initialAudit.announcerExists, true);
+    assert.equal(initialAudit.announcerInsideFeedback, false, 'auto-advance-announcer must NOT be nested inside attempt-feedback');
+    assert.equal(initialAudit.announcerInsideAppRoot, false, 'auto-advance-announcer must live persistently outside #app root');
+    assert.equal(initialAudit.status, 'running');
+    assert.equal(initialAudit.labelJa, 'つぎの文まで');
+    assert.equal(initialAudit.countdownJa, '5びょう');
+    assert.ok(initialAudit.runSize.w >= 44 && initialAudit.runSize.h >= 44, `Pause btn < 44px: ${JSON.stringify(initialAudit.runSize)}`);
+    assert.ok(initialAudit.prefSize.w >= 44 && initialAudit.prefSize.h >= 44, `Pref btn < 44px: ${JSON.stringify(initialAudit.prefSize)}`);
+    assert.ok(initialAudit.copyContrast >= 4.5, `Countdown text contrast < 4.5: ${initialAudit.copyContrast}`);
+    assert.ok(initialAudit.runContrast >= 4.5, `Pause button contrast < 4.5: ${initialAudit.runContrast}`);
+
+    // 4. Switch design candidate (A: kokugo-notebook, C: bento-garden) -> pauses cleanly and keeps WCAG AA contrast
+    for (const key of ['A', 'C']) {
+      await browser.evaluate(`document.querySelector('[data-testid="design-switch-${key}"]').click()`);
+      await sleep(50);
+      const themeAudit = await browser.evaluate(`(() => {
+        function parseRgb(str) {
+          const m = str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+          return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+        }
+        function lum([r, g, b]) {
+          const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        }
+        const fb = document.querySelector('[data-testid="attempt-feedback"]');
+        const bar = document.querySelector('[data-testid="auto-advance-bar"]');
+        const runBtn = bar.querySelector('[data-testid="auto-advance-toggle-run-btn"]');
+        const fbBg = lum(parseRgb(getComputedStyle(fb).backgroundColor));
+        const copyFg = lum(parseRgb(getComputedStyle(bar.querySelector('.auto-advance-copy')).color));
+        const runBg = lum(parseRgb(getComputedStyle(runBtn).backgroundColor));
+        const runFg = lum(parseRgb(getComputedStyle(runBtn).color));
+        return {
+          status: bar.dataset.autoAdvanceStatus,
+          copyContrast: (Math.max(fbBg, copyFg) + 0.05) / (Math.min(fbBg, copyFg) + 0.05),
+          runContrast: (Math.max(runBg, runFg) + 0.05) / (Math.min(runBg, runFg) + 0.05),
+        };
+      })()`);
+      assert.equal(themeAudit.status, 'paused', `Design switch ${key} must pause auto-advance`);
+      assert.ok(themeAudit.copyContrast >= 4.5, `Theme ${key} copy contrast < 4.5: ${themeAudit.copyContrast}`);
+      assert.ok(themeAudit.runContrast >= 4.5, `Theme ${key} button contrast < 4.5: ${themeAudit.runContrast}`);
+      if (key === 'A') {
+        const announcerAfterSwitch = await browser.evaluate(
+          `document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`
+        );
+        assert.match(announcerAfterSwitch, /paused/i, 'Pause announcement must survive design-switch render()');
+      }
+    }
+    await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
+    await sleep(50);
+
+    // 4b. Clicking already-active design candidate B while running must NOT pause auto-advance
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    assert.match(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`),
+      /resumed/i,
+      'Resuming must announce resumed state'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
+    await sleep(40);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'running',
+      'Clicking already-active design pill must not pause auto-advance'
+    );
+
+    // 4c. Manual Pause updates announcer cleanly; post-correct English Hint pauses timer & preserves announcement
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    assert.match(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`),
+      /paused/i
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await sleep(40);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Clicking English Hint on correct reading card must pause auto-advance'
+    );
+    assert.match(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`),
+      /paused/i,
+      'Hint pause announcement must survive render()'
+    );
+
+    // 5. Resume -> verify feedback overlay pauses timer immediately -> close leaves it paused
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'running'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="feedback-trigger-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="feedback-selection-layer"]');
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Opening feedback selection mode must pause auto-advance'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="feedback-cancel-pick-btn"]').click()`);
+    await sleep(60);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Closing feedback selection mode must keep auto-advance paused'
+    );
+
+    // 5c. Learning Bank drawer & Rewards Hub drawer pause auto-advance cleanly
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'running'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Opening Learning Bank drawer must pause auto-advance'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="close-learning-bank-btn"]').click()`);
+    await sleep(40);
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'running'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="rewards-hub-drawer"]');
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Opening Rewards Hub drawer must pause auto-advance'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+    await sleep(40);
+
+    // 5d. pagehide + bfcache pageshow(persisted:true) pauses timer and keeps bar intact
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    const bfcacheAudit = await browser.evaluate(`(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      const bar = document.querySelector('[data-testid="auto-advance-bar"]');
+      return {
+        hasBar: Boolean(bar),
+        status: bar?.dataset?.autoAdvanceStatus || null,
+        hasResumeBtn: Boolean(bar?.querySelector('[data-testid="auto-advance-toggle-run-btn"]')),
+        hasPrefBtn: Boolean(bar?.querySelector('[data-testid="auto-advance-pref-btn"]')),
+      };
+    })()`);
+    assert.equal(bfcacheAudit.hasBar, true, 'bfcache restore must preserve auto-advance bar');
+    assert.equal(bfcacheAudit.status, 'paused', 'pagehide/pageshow must leave timer paused');
+    assert.equal(bfcacheAudit.hasResumeBtn, true);
+    assert.equal(bfcacheAudit.hasPrefBtn, true);
+
+    // 5e. Pressing Enter while focused on Pause/Resume or Auto: ON/OFF must NOT trigger next_item
+    const enterFocusAudit = await browser.evaluate(`(() => {
+      const startItem = window.__KANJI_APP__.getState().card.itemId;
+      const runBtn = document.querySelector('[data-testid="auto-advance-toggle-run-btn"]');
+      runBtn.focus();
+      runBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      const afterRunEnter = window.__KANJI_APP__.getState().card.itemId;
+      const prefBtn = document.querySelector('[data-testid="auto-advance-pref-btn"]');
+      prefBtn.focus();
+      prefBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      const afterPrefEnter = window.__KANJI_APP__.getState().card.itemId;
+      return { startItem, afterRunEnter, afterPrefEnter };
+    })()`);
+    assert.equal(enterFocusAudit.afterRunEnter, enterFocusAudit.startItem);
+    assert.equal(enterFocusAudit.afterPrefEnter, enterFocusAudit.startItem);
+
+    // 5f. Mobile viewport (390x844) layout check: zero horizontal overflow on .auto-advance-bar
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(60);
+    const mobileOverflowAudit = await browser.evaluate(`(() => {
+      const fb = document.querySelector('[data-testid="attempt-feedback"]').getBoundingClientRect();
+      const bar = document.querySelector('[data-testid="auto-advance-bar"]');
+      const barRect = bar.getBoundingClientRect();
+      return {
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        barScrollOverflow: bar.scrollWidth - bar.clientWidth,
+        barExceedsFeedback: barRect.right > fb.right + 1,
+      };
+    })()`);
+    assert.ok(mobileOverflowAudit.docOverflow <= 1, `Mobile doc overflow: ${mobileOverflowAudit.docOverflow}`);
+    assert.ok(mobileOverflowAudit.barScrollOverflow <= 1, `Mobile bar overflow: ${mobileOverflowAudit.barScrollOverflow}`);
+    assert.equal(mobileOverflowAudit.barExceedsFeedback, false, 'Mobile bar must stay inside attempt-feedback');
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(40);
+
+    // 6. Resume and let real countdown auto-advance g1-01 -> g1-02 (next sentence)
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    const secondItemId = await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.stepsOverview[1].itemId`);
+    const startWait = Date.now();
+    let advanced = false;
+    while (Date.now() - startWait < 7500) {
+      const stateInfo = await browser.evaluate(`({
+        itemId: window.__KANJI_APP__.getState().card?.itemId || null,
+        status: window.__KANJI_APP__.getState().card?.attempt?.status || null,
+        hasBar: Boolean(document.querySelector('[data-testid="auto-advance-bar"]')),
+      })`);
+      if (stateInfo.itemId === secondItemId && stateInfo.status === 'pending' && !stateInfo.hasBar) {
+        advanced = true;
+        break;
+      }
+      await sleep(120);
+    }
+    assert.equal(advanced, true, `Auto-advance timer must move from g1-01 to ${secondItemId} cleanly`);
+
+    // 7. Answer second card correctly, then manually click Next -> verify no double-advance after 5.6s
+    const secondReading = await browser.evaluate(`window.__KANJI_APP__.getState().card.readingExercise.expectedReading`);
+    const thirdItemId = await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.stepsOverview[2].itemId`);
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = ${JSON.stringify(secondReading)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="auto-advance-bar"]');
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await sleep(5400);
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`),
+      thirdItemId,
+      'Manual Next click must cancel timer so no double-advance occurs'
+    );
+
+    // 8. Turn Auto-Advance OFF -> persists across reload -> stays disabled on correct answer -> re-enable cleanly
+    const thirdReading = await browser.evaluate(`window.__KANJI_APP__.getState().card.readingExercise.expectedReading`);
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = ${JSON.stringify(thirdReading)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="auto-advance-bar"]');
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-pref-btn"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'disabled'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const reloadedReading = await browser.evaluate(`window.__KANJI_APP__.getState().card.readingExercise.expectedReading`);
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = ${JSON.stringify(reloadedReading)};
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="auto-advance-bar"]');
+    const persistedOff = await browser.evaluate(`({
+      status: document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus,
+      runHidden: document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').hidden,
+    })`);
+    assert.equal(persistedOff.status, 'disabled', 'Auto-advance OFF preference must persist across reload');
+    assert.equal(persistedOff.runHidden, true, 'Pause/Resume button must be hidden when auto-advance is OFF');
+
+    // Re-enable -> switches immediately to running
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-pref-btn"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'running'
+    );
+
+    // 9. Writing Mode: exact KanjiVG strokes -> auto-advance bar says つぎの漢字まで -> Teacher Guide toggle pauses timer
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    const writeAudit = await browser.evaluate(`(async () => {
+      const { parseSvgPathToPoints } = await import('/src/domain/strokeMatcher.js');
+      const boxes = window.__KANJI_APP__.getState().card.writingExercise.boxes;
+      const boxStrokes = boxes.map((b) =>
+        b.strokeData.strokes.map((s) => parseSvgPathToPoints(s.d))
+      );
+      window.__KANJI_APP__.dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
+      const bar = document.querySelector('[data-testid="auto-advance-bar"]');
+      const labelBefore = bar?.querySelector('[data-testid="auto-advance-label"]')?.textContent?.trim() || '';
+      const statusBefore = bar?.dataset?.autoAdvanceStatus || '';
+      const guideBtn = document.querySelector('[data-testid="trace-ghost-toggle"]');
+      guideBtn?.click();
+      const statusAfterGuide = bar?.dataset?.autoAdvanceStatus || '';
+      return { labelBefore, statusBefore, hasGuideBtn: Boolean(guideBtn), statusAfterGuide };
+    })()`);
+    assert.equal(writeAudit.labelBefore, 'つぎの漢字まで');
+    assert.equal(writeAudit.statusBefore, 'running');
+    assert.equal(writeAudit.hasGuideBtn, true);
+    assert.equal(writeAudit.statusAfterGuide, 'paused', 'Toggling Teacher Guide on correct writing card must pause auto-advance');
+
+    // 9b. Post-correct canvas drawing pauses auto-advance cleanly
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'running'
+    );
+    await browser.evaluate(`(() => {
+      const c = document.querySelector('canvas[data-canvas-index="0"]');
+      const r = c.getBoundingClientRect();
+      c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 20, clientY: r.top + 20, pointerId: 42, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 60, clientY: r.top + 20, pointerId: 42, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 60, clientY: r.top + 20, pointerId: 42, pointerType: 'pen', isPrimary: true }));
+    })()`);
+    await sleep(40);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Drawing on canvas after correct writing attempt must pause auto-advance'
+    );
+
+    // 9c. Post-correct Undo and Clear buttons also pause auto-advance cleanly
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-action="undo-box"][data-box-index="0"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Undo on correct writing card must pause auto-advance'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-action="clear-box"][data-box-index="0"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus`),
+      'paused',
+      'Clear on correct writing card must pause auto-advance'
+    );
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
