@@ -4,9 +4,11 @@
  * Zero external dependencies.
  *  - Serves `public/` plus strictly allowlisted read-only `/src/domain/*.js` and `/src/data/*.js`
  *    (blocking `/src/server/*`, `/data/*`, dotfiles, and traversal with 404).
- *  - Persists ONLY `data/design-selection.json` via `FileStateStore` (zero `learner-state.json` I/O).
- *  - Exposes `/api/health`, `/api/design-candidates`, `/api/design-selection`, `/api/kanji-strokes/:char`,
- *    and strictly stateless `/api/state` + `/api/command` endpoints.
+ *  - Persists `data/design-selection.json`, `data/ui-preferences.json`, and optional
+ *    Parent Portal cross-device sync `data/shared-sync.json` via `FileStateStore`
+ *    (zero `learner-state.json` I/O).
+ *  - Exposes `/api/health`, `/api/design-candidates`, `/api/design-selection`, `/api/ui-preferences`,
+ *    `/api/learner-sync`, `/api/kanji-strokes/:char`, and stateless `/api/state` + `/api/command`.
  */
 
 import crypto from 'node:crypto';
@@ -31,6 +33,18 @@ import {
   SCORING_RUBRIC,
   TOP_THREE_CANDIDATES,
 } from '../data/designCandidates.js';
+import {
+  APP_LOGO_CANDIDATES,
+  COIN_ICON_OPTIONS,
+  CORGI_NAME_OPTIONS,
+  PARENT_KANJI_LAYOUT_OPTIONS,
+  TOP_THREE_APP_LOGOS,
+  isValidAppLogoStyle,
+  isValidCatName,
+  isValidCoinIconStyle,
+  isValidCorgiName,
+  isValidParentKanjiLayout,
+} from '../domain/uiPreferences.js';
 import { FileStateStore } from './stateStore.js';
 import { FeedbackStore } from './feedbackStore.js';
 import { FeedbackDispatcher } from './feedbackDispatcher.js';
@@ -356,6 +370,12 @@ function resolveStaticAssetPath(rawPathname) {
   if (decoded === '/prototypes' || decoded === '/prototypes.html') {
     return path.join(PUBLIC_DIR, 'prototypes.html');
   }
+  if (decoded === '/parent' || decoded === '/parent.html') {
+    return path.join(PUBLIC_DIR, 'parent.html');
+  }
+  if (decoded === '/design-review' || decoded === '/design-review.html') {
+    return path.join(PUBLIC_DIR, 'design-review.html');
+  }
 
   // Strictly block /data/* and anything under /src/* except allowlisted /src/(domain|data)/*.js
   if (decoded === '/data' || decoded.startsWith('/data/')) {
@@ -580,6 +600,109 @@ export function createAppServer({
           selection: saved,
           activeDesign: valid,
           sdui: buildSduiPayload(previewState),
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/ui-preferences') {
+        return sendJson(res, 200, {
+          ok: true,
+          preferences: store.getUiPreferences(),
+          coinIconOptions: COIN_ICON_OPTIONS,
+          parentKanjiLayoutOptions: PARENT_KANJI_LAYOUT_OPTIONS,
+          appLogoCandidates: APP_LOGO_CANDIDATES,
+          topThreeAppLogos: TOP_THREE_APP_LOGOS,
+          corgiNameOptions: CORGI_NAME_OPTIONS,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/ui-preferences') {
+        assertLocalJsonFeedbackRequest(req);
+        const body = await readJsonBody(req);
+        if (!isPlainObject(body)) {
+          return sendJson(res, 400, { ok: false, error: 'Request body must be a JSON object' });
+        }
+        const patch = {};
+        if (body.coinIconStyle !== undefined) {
+          if (!isValidCoinIconStyle(body.coinIconStyle)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid coinIconStyle' });
+          }
+          patch.coinIconStyle = body.coinIconStyle;
+        }
+        if (body.parentKanjiLayout !== undefined) {
+          if (!isValidParentKanjiLayout(body.parentKanjiLayout)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid parentKanjiLayout' });
+          }
+          patch.parentKanjiLayout = body.parentKanjiLayout;
+        }
+        if (body.appLogoStyle !== undefined) {
+          if (!isValidAppLogoStyle(body.appLogoStyle)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid appLogoStyle' });
+          }
+          patch.appLogoStyle = body.appLogoStyle;
+        }
+        if (body.corgiName !== undefined) {
+          if (!isValidCorgiName(body.corgiName)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid corgiName' });
+          }
+          patch.corgiName = body.corgiName;
+        }
+        if (body.catName !== undefined) {
+          if (!isValidCatName(body.catName)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid catName' });
+          }
+          patch.catName = body.catName;
+        }
+        const saved = store.saveUiPreferences(patch);
+        return sendJson(res, 200, {
+          ok: true,
+          preferences: saved,
+        });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/learner-sync') {
+        const synced = store.getSharedSync();
+        if (!synced) {
+          return sendJson(res, 200, { ok: true, hasData: false, revision: 0, updatedAt: null, state: null });
+        }
+        const hydrated = hydrateLearnerState(synced.state, {
+          defaultDesignCandidate: getDefaultDesignSlug(),
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          hasData: true,
+          revision: synced.revision,
+          updatedAt: synced.updatedAt,
+          state: hydrated,
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/learner-sync') {
+        assertLocalJsonFeedbackRequest(req);
+        const body = await readJsonBody(req);
+        if (!isPlainObject(body) || !isPlainObject(body.state)) {
+          return sendJson(res, 400, { ok: false, error: 'state object is required' });
+        }
+        const baseRevision =
+          Number.isInteger(body.baseRevision) && body.baseRevision >= 0 ? body.baseRevision : null;
+        const hydrated = hydrateLearnerState(body.state, {
+          defaultDesignCandidate: getDefaultDesignSlug(),
+        });
+        const saved = store.saveSharedSync(hydrated, { baseRevision });
+        if (saved.conflict) {
+          return sendJson(res, 409, {
+            ok: false,
+            conflict: true,
+            error: 'Stale learner sync revision',
+            revision: saved.revision,
+            updatedAt: saved.updatedAt,
+            state: saved.state,
+          });
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          revision: saved.revision,
+          updatedAt: saved.updatedAt,
+          state: saved.state,
         });
       }
 

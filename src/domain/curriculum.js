@@ -87,6 +87,11 @@ export function getAllGradeSummaries() {
   return VALID_GRADES.map((g) => getGradeSummary(g));
 }
 
+export function getMextKanjiForGrade(grade) {
+  const g = clampElementaryGrade(grade);
+  return [...(mextData.byGrade[String(g)] || [])];
+}
+
 export function getItemsForGrade(grade) {
   const g = clampElementaryGrade(grade);
   return CURRICULUM_ITEMS.filter((item) => item.grade === g);

@@ -23,6 +23,7 @@ import {
 } from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
 import { buildCompanionPayload, resolveCompletionTier } from './companionPresenter.js';
+import { buildKanjiCoverage } from './kanjiCoverage.js';
 import { stripFuriganaAnnotations, toPureKanaReading } from './uiFurigana.js';
 import {
   AVAILABLE_SESSION_ORDERS,
@@ -63,7 +64,7 @@ function buildCompletionStamp(session, completionTier, companion) {
 
 export function buildSduiPayload(
   state,
-  { todayDateKey = toLocalDateKey(), calendarYear = null, calendarMonth = null } = {}
+  { todayDateKey = toLocalDateKey(), calendarYear = null, calendarMonth = null, includeKanjiCoverage = false } = {}
 ) {
   const gradeMeta = getGradeSummary(state.grade);
   const allGrades = getAllGradeSummaries().map((g) => {
@@ -578,6 +579,7 @@ export function buildSduiPayload(
       currentMonth,
       studyHistory,
     },
+    ...(includeKanjiCoverage ? { kanjiCoverage: buildKanjiCoverage(state) } : {}),
     learningBank: {
       currentGrade: {
         activeCount: bankSummaryGrade.activeCount,

@@ -121,6 +121,7 @@ export function createInitialAppState({
   designCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG,
   learningBank = createEmptyLearningBank(),
   masteredIds = {},
+  studiedSteps = {},
   handPreference = 'right',
   pencilOnly = false,
   companionMode = 'none',
@@ -166,6 +167,7 @@ export function createInitialAppState({
     companionMode: sanitizeCompanionMode(companionMode),
     learningBank,
     masteredIds, // map of `${mode}:${itemId}` -> true
+    studiedSteps: studiedSteps && typeof studiedSteps === 'object' ? { ...studiedSteps } : {},
     rewards,
     studyHistory,
     lastSessionFlagged,
@@ -596,6 +598,13 @@ function syncMasteredIdsForBankEntry(masteredIds, bank, mode, itemId, isCleanCor
   }
 
   return current;
+}
+
+function markStepStudied(studiedSteps, mode, itemId) {
+  const safeMode = mode === 'writing' ? 'writing' : 'reading';
+  const key = `${safeMode}:${itemId}`;
+  if (studiedSteps && studiedSteps[key] === true) return studiedSteps;
+  return { ...(studiedSteps || {}), [key]: true };
 }
 
 function logFirstHintForAttempt(state, item, stepMode, nowIso) {
@@ -1037,6 +1046,7 @@ export function submitReadingAnswer(
       ...state,
       learningBank: nextBank,
       masteredIds: nextMastered,
+      studiedSteps: markStepStudied(state.studiedSteps, 'reading', item.id),
       rewards: nextRewards,
       studyHistory: nextHistory,
       session: {
@@ -1084,6 +1094,7 @@ export function submitReadingAnswer(
     ...state,
     learningBank: nextBank,
     masteredIds: nextMastered,
+    studiedSteps: markStepStudied(state.studiedSteps, 'reading', item.id),
     studyHistory: nextHistory,
     session: {
       ...state.session,
@@ -1256,6 +1267,7 @@ export function submitWritingAttempt(
       ...state,
       learningBank: nextBank,
       masteredIds: nextMastered,
+      studiedSteps: markStepStudied(state.studiedSteps, 'writing', item.id),
       rewards: nextRewards,
       studyHistory: nextHistory,
       session: {
@@ -1336,6 +1348,7 @@ export function submitWritingAttempt(
     ...state,
     learningBank: nextBank,
     masteredIds: nextMastered,
+    studiedSteps: markStepStudied(state.studiedSteps, 'writing', item.id),
     studyHistory: nextHistory,
     session: {
       ...state.session,
@@ -1407,6 +1420,7 @@ export function giveUpCurrentItem(
     ...state,
     learningBank: nextBank,
     masteredIds: nextMastered,
+    studiedSteps: markStepStudied(state.studiedSteps, step.mode, item.id),
     studyHistory: nextHistory,
     session: {
       ...state.session,
@@ -1579,6 +1593,7 @@ export function skipCurrentItem(
     ...state,
     learningBank: nextBank,
     masteredIds: nextMastered,
+    studiedSteps: markStepStudied(state.studiedSteps, step.mode, item.id),
   };
 
   if (finished) {

@@ -114,7 +114,7 @@ test('Companion SVG generators render distinct chubby cat, red-and-white corgi, 
     const corgiSvg = renderRedWhiteCorgiSvg(mood);
     assert.ok(corgiSvg.includes('companion-svg-corgi'));
     assert.ok(corgiSvg.includes(`mood-${mood}`));
-    assert.ok(corgiSvg.includes('#D96B27'), 'Corgi SVG must include red-fawn coat color');
+    assert.ok(corgiSvg.includes('#EB8B3E'), 'Corgi SVG must include warm red-fawn coat color');
     assert.ok(corgiSvg.includes('#FFFFFF'), 'Corgi SVG must include snowy-white markings');
     assert.ok(corgiSvg.includes('あかしろコーギー'));
     assert.equal(renderCompanionMascotSvg('corgi', mood), corgiSvg);

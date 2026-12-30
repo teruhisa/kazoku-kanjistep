@@ -197,7 +197,7 @@ test('renderHanamaruSvg and renderHanamaruStampMarkup produce authentic, accessi
   const corgiSvg = renderHanamaruSvg({ variant: 'corgi_paw', tier: 'hanamaru' });
   assert.ok(corgiSvg.includes('variant-corgi_paw'));
   assert.ok(corgiSvg.includes('#B44314'));
-  assert.ok(corgiSvg.includes('#D96B27'));
+  assert.ok(corgiSvg.includes('#EB8B3E'));
 
   const markup = renderHanamaruStampMarkup({
     type: 'hanamaru',

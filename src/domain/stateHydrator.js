@@ -147,6 +147,34 @@ function sanitizeMasteredIds(rawMastered, learningBank = null) {
   return sanitized;
 }
 
+function sanitizeStudiedSteps(rawStudied, { masteredIds = {}, learningBank = {}, dailyProgress = null } = {}) {
+  const out = {};
+  const addKey = (key) => {
+    if (typeof key !== 'string') return;
+    const sepIdx = key.indexOf(':');
+    if (sepIdx === -1) return;
+    const mode = key.slice(0, sepIdx);
+    const itemId = key.slice(sepIdx + 1);
+    if ((mode !== 'reading' && mode !== 'writing') || !getItemById(itemId)) return;
+    out[`${mode}:${itemId}`] = true;
+  };
+  if (isPlainObject(rawStudied)) {
+    for (const [key, val] of Object.entries(rawStudied)) {
+      if (val === true) addKey(key);
+    }
+  }
+  for (const key of Object.keys(masteredIds || {})) addKey(key);
+  for (const entry of Object.values(learningBank || {})) {
+    if (entry?.itemId && (entry.mode === 'reading' || entry.mode === 'writing')) {
+      addKey(`${entry.mode}:${entry.itemId}`);
+    }
+  }
+  if (Array.isArray(dailyProgress?.practicedStepKeys)) {
+    for (const key of dailyProgress.practicedStepKeys) addKey(key);
+  }
+  return out;
+}
+
 function sanitizeFlaggedSteps(rawList) {
   if (!Array.isArray(rawList)) return [];
   const seen = new Set();
@@ -482,6 +510,11 @@ export function hydrateLearnerState(
   const lastSessionFlagged = sanitizeLastSessionFlagged(rawState.lastSessionFlagged);
   const savedSessions = sanitizeSavedSessions(rawState.savedSessions);
   const dailyProgress = sanitizeDailyProgress(rawState.dailyProgress, { todayDateKey });
+  const studiedSteps = sanitizeStudiedSteps(rawState.studiedSteps, {
+    masteredIds,
+    learningBank,
+    dailyProgress,
+  });
 
   const hasExplicitActiveView =
     rawState.activeView === 'home' || rawState.activeView === 'study';
@@ -522,6 +555,7 @@ export function hydrateLearnerState(
     companionMode,
     learningBank,
     masteredIds,
+    studiedSteps,
     rewards,
     studyHistory,
     lastSessionFlagged,

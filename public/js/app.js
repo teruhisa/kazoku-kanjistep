@@ -26,7 +26,11 @@ import {
   renderHanamaruStampMarkup,
 } from './hanamaruStamp.js';
 import { createFeedbackOverlay } from './feedbackOverlay.js';
-import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
+import { renderCompanionMascotSvg, renderCompanionMiniIconSvg, renderCompanionStampSvg } from './companionMascot.js';
+import { renderCoinIconMarkup } from './coinIcon.js';
+import { renderAppLogoSvg } from './appLogo.js';
+import { createLearnerSyncClient } from './learnerSyncClient.js';
+import { sanitizeUiPreferences } from '../../src/domain/uiPreferences.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
 import {
   buildTalkToParentsCardContent,
@@ -88,6 +92,141 @@ let calendarYear = null;
 let calendarMonth = null;
 let inlineErrorMessage = null;
 let teacherOverlayHidden = false;
+let autoAdvanceRafId = null;
+const UI_PREFS_STORAGE_KEY = 'jyouyou_kanji_learner.uiPrefs.v1';
+
+function readCachedUiPrefs() {
+  try {
+    const raw = window.localStorage?.getItem(UI_PREFS_STORAGE_KEY);
+    if (raw) return sanitizeUiPreferences(JSON.parse(raw));
+  } catch {
+    // ignore storage errors
+  }
+  return sanitizeUiPreferences(null);
+}
+
+let uiPrefs = readCachedUiPrefs();
+
+function renderCoin(size = 18, className = '') {
+  return renderCoinIconMarkup(uiPrefs.coinIconStyle, { size, className });
+}
+
+async function refreshUiPreferencesFromServer() {
+  if (ISOLATED_MODE) return;
+  try {
+    const res = await fetch('/api/ui-preferences', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data?.preferences) return;
+    const nextPrefs = sanitizeUiPreferences(data.preferences);
+    const changed =
+      nextPrefs.coinIconStyle !== uiPrefs.coinIconStyle ||
+      nextPrefs.appLogoStyle !== uiPrefs.appLogoStyle ||
+      nextPrefs.parentKanjiLayout !== uiPrefs.parentKanjiLayout ||
+      nextPrefs.corgiName !== uiPrefs.corgiName ||
+      nextPrefs.catName !== uiPrefs.catName;
+    uiPrefs = nextPrefs;
+    try {
+      window.localStorage?.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
+    } catch {
+      // ignore
+    }
+    if (changed && currentPayload) {
+      snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
+      render(currentPayload);
+    }
+  } catch {
+    // offline fallback
+  }
+}
+
+function adoptRemoteSyncedState(remoteState) {
+  if (!stateStore || !remoteState) return;
+  const adopted = stateStore.setState(remoteState);
+  const nextPayload = buildSduiPayload(adopted);
+  const clearDrafts = shouldClearLocalCardDrafts(currentPayload, nextPayload);
+  if (clearDrafts) {
+    audioPlayer.stop();
+    disarmGiveUp();
+    clearTouchRejectedNotice();
+    activeStrokeCharIdx = 0;
+    tracePracticeMessage = null;
+    resetWritingCardState();
+    clearReadingDraft();
+  } else if (currentPayload) {
+    snapshotCurrentPadStrokes();
+    snapshotReadingDraft();
+  }
+  render(nextPayload, { forceClearDrafts: clearDrafts });
+}
+
+const learnerSyncClient = createLearnerSyncClient({
+  storage: resolveBrowserLocalStorage(),
+  getLocalState: () => stateStore?.getState() || null,
+  hasLocalSavedState: () => Boolean(stateStore?.hasSavedState?.()),
+  onRemoteState: (remoteState) => adoptRemoteSyncedState(remoteState),
+  onConflictState: (remoteState) => adoptRemoteSyncedState(remoteState),
+});
+
+function pullLearnerSyncFromServer({ allowInitialAdopt = false } = {}) {
+  if (ISOLATED_MODE || !stateStore) return Promise.resolve();
+  return allowInitialAdopt
+    ? learnerSyncClient.ensureInitialPull({ allowInitialSeed: true })
+    : learnerSyncClient.pull({ allowInitialSeed: false });
+}
+
+function pushLearnerSyncInBackground(nextState) {
+  if (ISOLATED_MODE || !nextState) return;
+  learnerSyncClient.push(nextState);
+}
+
+function stopAutoAdvanceRaf() {
+  if (autoAdvanceRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(autoAdvanceRafId);
+  }
+  autoAdvanceRafId = null;
+}
+
+function applyAutoAdvanceRingVisual(bar, ratio, remainingSeconds) {
+  if (!bar) return;
+  const clamped = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0;
+  const arcEl = bar.querySelector('[data-testid="auto-advance-fill"]');
+  if (arcEl) {
+    arcEl.style.strokeDashoffset = String(Number(((1 - clamped) * 100).toFixed(2)));
+  }
+  const markerEl = bar.querySelector('[data-testid="auto-advance-marker"]');
+  if (markerEl) {
+    const angleDeg = Number(((1 - clamped) * 360).toFixed(2));
+    markerEl.style.transform = `rotate(${angleDeg}deg)`;
+  }
+  const digitEl = bar.querySelector('[data-testid="auto-advance-ring-digit"]');
+  if (digitEl && Number.isFinite(remainingSeconds)) {
+    digitEl.textContent = String(Math.max(0, remainingSeconds));
+  }
+}
+
+function startAutoAdvanceRaf() {
+  stopAutoAdvanceRaf();
+  if (typeof requestAnimationFrame !== 'function') return;
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reducedMotion) return;
+  const tick = () => {
+    const bar = rootEl?.querySelector('[data-testid="auto-advance-bar"]');
+    const snap = autoAdvanceController.getSnapshot();
+    if (!bar || snap.status !== 'running') {
+      autoAdvanceRafId = null;
+      return;
+    }
+    const smoothRatio = autoAdvanceController.getSmoothProgressRatio();
+    applyAutoAdvanceRingVisual(bar, smoothRatio, snap.remainingSeconds);
+    autoAdvanceRafId = requestAnimationFrame(tick);
+  };
+  autoAdvanceRafId = requestAnimationFrame(tick);
+}
 let activePads = []; // KanjiCanvasPad[]
 let activeAnimators = []; // KanjiStrokeAnimator[]
 let strokeSequenceTimerId = null;
@@ -317,6 +456,7 @@ function dispatchCommand(
     const prevFinished = Boolean(currentPayload?.sessionProgress?.finished);
     const nextState = applyCommand(stateStore.getState(), command, payload);
     const storedState = stateStore.setState(nextState);
+    pushLearnerSyncInBackground(storedState);
     inlineErrorMessage = null;
     const forceClearDrafts = SESSION_RESET_COMMANDS.has(command);
     if (forceClearDrafts) {
@@ -787,6 +927,7 @@ function playAnimatorsInOrder(animators) {
 }
 
 function teardownInteractiveWidgets() {
+  stopAutoAdvanceRaf();
   cancelStrokeSequence(activeAnimators, { stopAnimators: false });
   if (petCheerTimerId !== null) {
     clearTimeout(petCheerTimerId);
@@ -1022,17 +1163,13 @@ function renderTopbar(payload, designSlug) {
   const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
   const totalBank = payload.learningBank.allGrades.activeCount;
   const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
-  const progressShort = !EMBED_MODE && payload.activeView === 'home' ? '' : formatSessionCardPosition(payload);
+  const isHomeView = !EMBED_MODE && payload.activeView === 'home';
+  const progressShort = isHomeView ? '' : formatSessionCardPosition(payload);
+  const coinIconHtml = renderCoin(18, 'coin-wallet-icon');
+  const logoHtml = renderAppLogoSvg(uiPrefs.appLogoStyle, { size: 36, className: 'topbar-app-logo' });
 
-  return `
-    <header class="topbar kid-topbar ${BUILDER_MODE ? 'is-builder' : ''}" data-testid="app-topbar">
-      <div class="brand-group">
-        <div class="brand-mark">漢</div>
-        <div class="brand-copy">
-          <h1 class="brand-title">${renderUiJa('{小学生|しょうがくせい}かんじ{学習|がくしゅう}', payload.preferences.grade)}</h1>
-          ${BUILDER_MODE ? '<p class="brand-sub">文部科学省 2020年度版（小学1〜6年生・ビルダーモード）</p>' : ''}
-        </div>
-        <button type="button"
+  const gradeBadgeHtml = BUILDER_MODE
+    ? `<button type="button"
           class="mobile-grade-trigger"
           data-action="open-rewards-hub"
           data-hub-tab="grade"
@@ -1043,32 +1180,80 @@ function renderTopbar(payload, designSlug) {
           <span aria-hidden="true">🔒</span>
           <span>${escapeHtml(activeGradeObj.shortJa)}</span>
           ${progressShort ? `<span class="mobile-grade-progress">${escapeHtml(progressShort)}</span>` : ''}
-        </button>
+        </button>`
+    : `<span class="kid-grade-badge" data-testid="mobile-grade-trigger" aria-label="${escapeHtml(activeGradeObj.shortJa)}${progressShort ? ` ${progressShort}` : ''}">
+          <span>${escapeHtml(activeGradeObj.shortJa)}</span>
+          ${progressShort ? `<span class="mobile-grade-progress">${escapeHtml(progressShort)}</span>` : ''}
+        </span>`;
+
+  const coinPillHtml = BUILDER_MODE
+    ? `<button type="button"
+          class="coin-wallet-btn"
+          data-action="open-rewards-hub"
+          data-hub-tab="rewards"
+          data-testid="rewards-hub-toggle"
+          aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
+          aria-label="コイン ${coins}まい・おとなのごほうび交換を ひらく"
+          title="おとなのごほうびショップを ひらく（コインを ごほうびと 交換）">
+          ${coinIconHtml}
+          <strong class="coin-wallet-count" data-testid="topbar-coin-count">${coins}</strong>
+        </button>`
+    : `<button type="button"
+          class="coin-wallet-btn"
+          data-action="open-student-rewards"
+          data-testid="rewards-hub-toggle"
+          aria-expanded="${studentRewardsOpen ? 'true' : 'false'}"
+          aria-label="コイン ${coins}まい・ごほうびを みる"
+          title="ごほうびを みる">
+          ${coinIconHtml}
+          <strong class="coin-wallet-count" data-testid="topbar-coin-count">${coins}</strong>
+        </button>`;
+
+  const streakPillHtml = BUILDER_MODE
+    ? `<button type="button"
+          class="streak-cal-btn"
+          data-action="open-rewards-hub"
+          data-hub-tab="calendar"
+          data-testid="streak-calendar-toggle"
+          aria-expanded="${rewardsHubOpen && rewardsHubTab === 'calendar' ? 'true' : 'false'}"
+          title="学習カレンダーを ひらく">
+          <span aria-hidden="true">🔥</span>
+          <strong data-testid="topbar-streak-count">${streakDays}日</strong>
+        </button>`
+    : `<span class="streak-cal-btn is-static" data-testid="streak-calendar-toggle" aria-label="れんぞく ${streakDays}日">
+          <span aria-hidden="true">🔥</span>
+          <strong data-testid="topbar-streak-count">${streakDays}日</strong>
+        </span>`;
+
+  const topbarHomeBtn =
+    !isHomeView && !EMBED_MODE && !BUILDER_MODE
+      ? `<button type="button"
+           class="home-nav-btn topbar-home-btn"
+           data-action="go-home"
+           data-testid="home-nav-btn"
+           aria-label="ホームへ もどる"
+           title="ホーム画面へ もどる（とちゅうの きろくは のこるよ）">
+           <span aria-hidden="true">🏠</span>
+           <span class="home-nav-label">ホーム</span>
+         </button>`
+      : '';
+
+  return `
+    <header class="topbar kid-topbar ${BUILDER_MODE ? 'is-builder' : ''}" data-testid="app-topbar">
+      <div class="brand-group">
+        ${topbarHomeBtn}
+        <div class="brand-mark brand-mark-svg" data-testid="app-brand-logo">${logoHtml}</div>
+        <div class="brand-copy">
+          <h1 class="brand-title">${renderUiJa('{小学生|しょうがくせい}かんじ{学習|がくしゅう}', payload.preferences.grade)}</h1>
+          ${BUILDER_MODE ? '<p class="brand-sub">文部科学省 2020年度版（小学1〜6年生・ビルダーモード）</p>' : ''}
+        </div>
+        ${gradeBadgeHtml}
       </div>
 
       <div class="topbar-kid-actions">
         <div class="gamify-pills" role="group" aria-label="コインと れんぞく学習">
-          <button type="button"
-            class="coin-wallet-btn"
-            data-action="open-rewards-hub"
-            data-hub-tab="rewards"
-            data-testid="rewards-hub-toggle"
-            aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
-            aria-label="コイン ${coins}まい・おとなのごほうび交換を ひらく"
-            title="おとなのごほうびショップを ひらく（コインを ごほうびと 交換）">
-            <span class="coin-wallet-icon" aria-hidden="true">🪙</span>
-            <strong class="coin-wallet-count" data-testid="topbar-coin-count">${coins}</strong>
-          </button>
-          <button type="button"
-            class="streak-cal-btn"
-            data-action="open-rewards-hub"
-            data-hub-tab="calendar"
-            data-testid="streak-calendar-toggle"
-            aria-expanded="${rewardsHubOpen && rewardsHubTab === 'calendar' ? 'true' : 'false'}"
-            title="学習カレンダーを ひらく">
-            <span aria-hidden="true">🔥</span>
-            <strong data-testid="topbar-streak-count">${streakDays}日</strong>
-          </button>
+          ${coinPillHtml}
+          ${streakPillHtml}
         </div>
         <button type="button"
           class="bank-trigger-btn ${totalBank === 0 ? 'empty' : ''}"
@@ -1178,7 +1363,6 @@ function renderCurriculumBar(payload) {
             ✏️ ${renderUiJa('{書|か}き', payload.preferences.grade)}
           </button>
         </div>
-        ${renderCompanionSwitcher(payload)}
       </div>
       ${
         EMBED_MODE || !payload.sessionProgress
@@ -1225,18 +1409,20 @@ function renderCompanionSwitcher(payload) {
   return `
     <div class="companion-switcher" role="group" aria-label="いっしょに べんきょうする なかま（ねこ・コーギー）" data-testid="companion-switcher">
       ${modes
-        .map(
-          (m) => `
+        .map((m) => {
+          const customIcon = renderCompanionMiniIconSvg(m.id);
+          const iconMarkup = customIcon || `<span aria-hidden="true">${escapeHtml(m.icon)}</span>`;
+          return `
         <button type="button"
           class="companion-btn companion-btn-${escapeHtml(m.id)} ${m.id === activeMode ? 'active' : ''}"
           data-action="set-companion"
           data-companion="${escapeHtml(m.id)}"
           data-testid="companion-btn-${escapeHtml(m.id)}"
           aria-pressed="${m.id === activeMode ? 'true' : 'false'}">
-          <span aria-hidden="true">${escapeHtml(m.icon)}</span>
+          ${iconMarkup}
           <span>${escapeHtml(m.labelJa)}</span>
-        </button>`
-        )
+        </button>`;
+        })
         .join('')}
     </div>`;
 }
@@ -1245,24 +1431,31 @@ function renderCompanionBuddy(companion, effectiveGrade = 1, { isHome = false } 
   if (EMBED_MODE || !companion || !companion.active) return '';
   const mode = companion.mode;
   const mood = isHome ? companion.homeMood || companion.mood || 'study' : companion.mood || 'study';
+  const displayName =
+    mode === 'corgi' && uiPrefs.corgiName
+      ? uiPrefs.corgiName
+      : mode === 'cat' && uiPrefs.catName
+        ? uiPrefs.catName
+        : companion.nameJa;
   const speechText = isHome
     ? companion.homeSpeechJaAnnotated || companion.homeSpeechJa || companion.speechJaAnnotated || companion.speechJa
     : companion.speechJaAnnotated || companion.speechJa;
   const sparkle = mode === 'cat' ? '💕' : '✨';
+  const isStrolling = !isHome && (mood === 'study' || mood === 'hint');
   return `
-    <div class="companion-buddy companion-buddy-${escapeHtml(mode)} mood-${escapeHtml(mood)}" data-testid="companion-buddy" data-companion-mode="${escapeHtml(mode)}" data-companion-mood="${escapeHtml(mood)}">
+    <div class="companion-buddy companion-buddy-${escapeHtml(mode)} mood-${escapeHtml(mood)} ${isStrolling ? 'is-strolling' : ''}" data-testid="companion-buddy" data-companion-mode="${escapeHtml(mode)}" data-companion-mood="${escapeHtml(mood)}" data-strolling="${isStrolling ? 'true' : 'false'}">
       <button type="button"
         class="companion-avatar-btn"
         data-action="pet-companion"
         data-testid="companion-pet-btn"
-        aria-label="${escapeHtml(companion.nameJa)}を なでる"
+        aria-label="${escapeHtml(displayName)}を なでる"
         title="なでてみて♪">
-        ${renderCompanionMascotSvg(mode, mood)}
+        <span class="companion-mover" data-testid="companion-mover">${renderCompanionMascotSvg(mode, mood)}</span>
         <span class="companion-sparkle" aria-hidden="true">${sparkle}</span>
       </button>
       <div class="companion-bubble" data-testid="companion-speech">
         <div class="companion-bubble-head">
-          <span class="companion-name-pill">${escapeHtml(companion.nameJa)}</span>
+          <span class="companion-name-pill">${escapeHtml(displayName)}</span>
           <span class="companion-pet-hint">なでてみて♪</span>
         </div>
         <p class="companion-speech-ja" data-testid="companion-speech-ja">${renderUiJa(speechText, effectiveGrade)}</p>
@@ -1513,25 +1706,42 @@ function renderAutoAdvanceBar(snap, effectiveGrade = 1) {
   const prefAriaLabel = snap.enabled
     ? 'じどう：オン（おすと オフ）'
     : 'じどう：オフ（おすと オン）';
-  const ratio = Number.isFinite(snap.progressRatio) ? snap.progressRatio : 0;
+  const ratio = Number.isFinite(snap.smoothProgressRatio)
+    ? snap.smoothProgressRatio
+    : Number.isFinite(snap.progressRatio)
+      ? snap.progressRatio
+      : 0;
+  const clamped = Math.max(0, Math.min(1, ratio));
+  const dashOffset = Number(((1 - clamped) * 100).toFixed(2));
+  const markerAngleDeg = Number(((1 - clamped) * 360).toFixed(2));
 
   return `
     <div class="auto-advance-bar is-${escapeHtml(snap.status)}"
       data-testid="auto-advance-bar"
       data-auto-advance-status="${escapeHtml(snap.status)}">
       <div class="auto-advance-info" aria-live="off">
-        <div class="auto-advance-copy" aria-live="off">
-          <span class="auto-advance-label" data-testid="auto-advance-label">${renderUiJa(copy.labelJaAnnotated || copy.labelJa, effectiveGrade)}</span>
-          <strong class="auto-advance-countdown" data-testid="auto-advance-countdown">${escapeHtml(copy.countdownJa)}</strong>
-        </div>
-        <div class="auto-advance-track"
+        <div class="auto-advance-dial"
           role="progressbar"
           aria-label="${escapeHtml(copy.ariaProgressLabel)}"
           aria-valuemin="0"
           aria-valuemax="${snap.durationSeconds}"
           aria-valuenow="${snap.remainingSeconds}"
           data-testid="auto-advance-progress"${isDisabled ? ' hidden' : ''}>
-          <div class="auto-advance-fill" data-testid="auto-advance-fill" style="transform:scaleX(${ratio})"></div>
+          <svg class="auto-advance-ring-svg" viewBox="0 0 44 44" width="42" height="42" aria-hidden="true" focusable="false">
+            <circle cx="22" cy="22" r="17" class="auto-advance-ring-track" />
+            <circle cx="22" cy="22" r="17" pathLength="100" stroke-dasharray="100"
+              class="auto-advance-ring-arc"
+              data-testid="auto-advance-fill"
+              style="stroke-dashoffset:${dashOffset}" />
+            <g class="auto-advance-marker-arm" data-testid="auto-advance-marker" style="transform:rotate(${markerAngleDeg}deg)">
+              <circle cx="22" cy="5" r="3.4" class="auto-advance-marker-dot" />
+            </g>
+          </svg>
+          <span class="auto-advance-ring-digit" data-testid="auto-advance-ring-digit" aria-hidden="true">${Math.max(0, snap.remainingSeconds)}</span>
+        </div>
+        <div class="auto-advance-copy" aria-live="off">
+          <span class="auto-advance-label" data-testid="auto-advance-label">${renderUiJa(copy.labelJaAnnotated || copy.labelJa, effectiveGrade)}</span>
+          <strong class="auto-advance-countdown" data-testid="auto-advance-countdown">${escapeHtml(copy.countdownJa)}</strong>
         </div>
       </div>
       <div class="auto-advance-actions" aria-live="off">
@@ -1557,10 +1767,14 @@ function renderAutoAdvanceBar(snap, effectiveGrade = 1) {
 
 function syncAutoAdvanceUiInPlace() {
   const bar = rootEl.querySelector('[data-testid="auto-advance-bar"]');
-  if (!bar) return;
+  if (!bar) {
+    stopAutoAdvanceRaf();
+    return;
+  }
   const snap = autoAdvanceController.getSnapshot();
   const announcerEl = ensureAutoAdvanceAnnouncerEl();
   if (!snap.visible) {
+    stopAutoAdvanceRaf();
     bar.remove();
     getAutoAdvanceAnnouncement(snap);
     announcerEl.textContent = '';
@@ -1587,9 +1801,18 @@ function syncAutoAdvanceUiInPlace() {
     trackEl.setAttribute('aria-valuemax', String(snap.durationSeconds));
     trackEl.setAttribute('aria-valuenow', String(snap.remainingSeconds));
   }
-  const fillEl = bar.querySelector('[data-testid="auto-advance-fill"]');
-  if (fillEl) {
-    fillEl.style.transform = `scaleX(${Number.isFinite(snap.progressRatio) ? snap.progressRatio : 0})`;
+  const smoothRatio =
+    snap.status === 'running'
+      ? autoAdvanceController.getSmoothProgressRatio()
+      : Number.isFinite(snap.smoothProgressRatio)
+        ? snap.smoothProgressRatio
+        : snap.progressRatio;
+  applyAutoAdvanceRingVisual(bar, smoothRatio, snap.remainingSeconds);
+
+  if (snap.status === 'running') {
+    startAutoAdvanceRaf();
+  } else {
+    stopAutoAdvanceRaf();
   }
 
   const runBtn = bar.querySelector('[data-testid="auto-advance-toggle-run-btn"]');
@@ -1625,7 +1848,7 @@ function renderFeedbackBanner(attempt, companion = null, autoAdvanceSnapshot = n
   const coinHtml =
     coinAward && coinAward.delta > 0
       ? `<div class="coin-award-row" data-testid="coin-award-badge">
-           <span class="coin-delta-pill">🪙 +${coinAward.delta} コイン!</span>
+           <span class="coin-delta-pill">${renderCoin(16)} +${coinAward.delta} コイン!</span>
            ${(coinAward.breakdown || [])
              .map((b) => `<span class="coin-breakdown-chip">${escapeHtml(b.labelJa)} +${b.amount}</span>`)
              .join('')}
@@ -2179,15 +2402,19 @@ function renderHomeScreen(payload) {
             class="btn btn-success home-secondary-cta"
             data-action="open-student-rewards"
             data-testid="home-open-rewards-btn">
-            🎁 ごほうびを みる（${quick.coins} 🪙）
+            🎁 ごほうびを みる（${quick.coins} ${renderCoin(15)}）
           </button>
-          <button type="button"
-            class="btn home-secondary-cta"
-            data-action="open-rewards-hub"
-            data-hub-tab="calendar"
-            data-testid="home-open-calendar-btn">
-            📅 カレンダーを みる
-          </button>
+          ${
+            BUILDER_MODE
+              ? `<button type="button"
+                   class="btn home-secondary-cta"
+                   data-action="open-rewards-hub"
+                   data-hub-tab="calendar"
+                   data-testid="home-open-calendar-btn">
+                   📅 カレンダーを みる
+                 </button>`
+              : ''
+          }
         </div>
       </div>`;
   } else if (hasInProgress && inProgress) {
@@ -2248,11 +2475,14 @@ function renderHomeScreen(payload) {
     <main class="home-screen" data-testid="home-screen" tabindex="-1">
       <section class="card home-hero-card">
         <div class="home-hero-head">
-          <div class="home-hero-copy">
-            <h2 class="home-title">${renderUiJa('きょうの かんじ れんしゅう', grade)}</h2>
-            <p class="home-mode-note" data-testid="home-mode-note">
-              ${renderUiJa(home.modeNoteJaAnnotated || '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）', grade)}
-            </p>
+          <div class="home-hero-brand">
+            <div class="home-hero-logo" data-testid="home-app-logo">${renderAppLogoSvg(uiPrefs.appLogoStyle, { size: 52 })}</div>
+            <div class="home-hero-copy">
+              <h2 class="home-title">${renderUiJa('きょうの かんじ れんしゅう', grade)}</h2>
+              <p class="home-mode-note" data-testid="home-mode-note">
+                ${renderUiJa(home.modeNoteJaAnnotated || '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）', grade)}
+              </p>
+            </div>
           </div>
           ${renderCompanionSwitcher(payload)}
         </div>
@@ -2287,15 +2517,19 @@ function renderHomeScreen(payload) {
           <div class="home-grade-chips" aria-label="小学1〜6年生 いちらん">
             ${gradeChipsHtml}
           </div>
-          <button type="button"
-            class="btn home-card-action-btn"
-            data-action="open-rewards-hub"
-            data-hub-tab="grade"
-            data-testid="home-change-grade-btn"
-            aria-label="おとな — おとなページを ひらいて 学年を かえる">
-            <span aria-hidden="true">🔒</span>
-            <span>おとな（学年を かえる）</span>
-          </button>
+          ${
+            BUILDER_MODE
+              ? `<button type="button"
+                   class="btn home-card-action-btn"
+                   data-action="open-rewards-hub"
+                   data-hub-tab="grade"
+                   data-testid="home-change-grade-btn"
+                   aria-label="おとな — おとなページを ひらいて 学年を かえる">
+                   <span aria-hidden="true">🔒</span>
+                   <span>おとな（学年を かえる）</span>
+                 </button>`
+              : ''
+          }
         </div>
 
         <div class="card home-summary-card" data-testid="home-stats-card">
@@ -2303,20 +2537,28 @@ function renderHomeScreen(payload) {
             <h3 class="home-card-title">✨ きょうの きろく</h3>
           </div>
           <div class="home-kpi-row">
-            <button type="button"
-              class="home-kpi-btn"
-              data-action="open-rewards-hub"
-              data-hub-tab="calendar"
-              data-testid="home-stat-streak">
-              <span aria-hidden="true">🔥</span>
-              <strong>${quick.currentStreak}日</strong>
-              <small>れんぞく</small>
-            </button>
+            ${
+              BUILDER_MODE
+                ? `<button type="button"
+                     class="home-kpi-btn"
+                     data-action="open-rewards-hub"
+                     data-hub-tab="calendar"
+                     data-testid="home-stat-streak">
+                     <span aria-hidden="true">🔥</span>
+                     <strong>${quick.currentStreak}日</strong>
+                     <small>れんぞく</small>
+                   </button>`
+                : `<div class="home-kpi-btn is-static" data-testid="home-stat-streak">
+                     <span aria-hidden="true">🔥</span>
+                     <strong>${quick.currentStreak}日</strong>
+                     <small>れんぞく</small>
+                   </div>`
+            }
             <button type="button"
               class="home-kpi-btn"
               data-action="open-student-rewards"
               data-testid="home-stat-coins">
-              <span aria-hidden="true">🪙</span>
+              ${renderCoin(20)}
               <strong>${quick.coins}</strong>
               <small>コイン</small>
             </button>
@@ -2422,7 +2664,7 @@ function renderSessionComplete(payload) {
     reviewDecisionHtml = `
       <div class="complete-decision-card is-review" data-testid="complete-decision-review">
         <div class="complete-decision-copy">
-          <span class="complete-decision-badge">🪙 +${minEffortCoinReward}〜${cleanCoinReward} コインが もらえるよ！</span>
+          <span class="complete-decision-badge">${renderCoin(16)} +${minEffortCoinReward}〜${cleanCoinReward} コインが もらえるよ！</span>
           <h3 class="complete-decision-title">まちがえたところを ふくしゅう</h3>
           <p class="complete-decision-desc">さっきの ${prevReview.count}もんに もう1かい チャレンジ！</p>
         </div>
@@ -2437,7 +2679,7 @@ function renderSessionComplete(payload) {
     reviewDecisionHtml = `
       <div class="complete-decision-card is-review" data-testid="complete-decision-review">
         <div class="complete-decision-copy">
-          <span class="complete-decision-badge">🪙 +${minEffortCoinReward}〜${cleanCoinReward} コインが もらえるよ！</span>
+          <span class="complete-decision-badge">${renderCoin(16)} +${minEffortCoinReward}〜${cleanCoinReward} コインが もらえるよ！</span>
           <h3 class="complete-decision-title">まちがえたところを ふくしゅう</h3>
           <p class="complete-decision-desc">れんしゅうリストを クリアして コインを ゲットしよう！</p>
         </div>
@@ -2466,7 +2708,7 @@ function renderSessionComplete(payload) {
     ? `
       <div class="complete-decision-card is-reward" data-testid="complete-decision-reward">
         <div class="complete-decision-copy">
-          <span class="complete-decision-badge is-coin">🪙 いま ${totalCoins} コイン</span>
+          <span class="complete-decision-badge is-coin">${renderCoin(16)} いま ${totalCoins} コイン</span>
           <h3 class="complete-decision-title">ごほうびを えらぶ</h3>
           <p class="complete-decision-desc">おうちの ひとと いっしょに みて おはなししよう！</p>
         </div>
@@ -2476,7 +2718,7 @@ function renderSessionComplete(payload) {
           data-testid="open-rewards-from-complete"
           aria-haspopup="dialog"
           aria-expanded="${studentRewardsOpen ? 'true' : 'false'}">
-          🎁 ごほうびを えらぶ (${totalCoins} 🪙)
+          🎁 ごほうびを えらぶ (${totalCoins} ${renderCoin(15)})
         </button>
       </div>`
     : '';
@@ -2533,7 +2775,7 @@ function renderSessionComplete(payload) {
         <div class="complete-stats" data-testid="complete-stats">
           <div class="complete-stats-inline">
             <span class="complete-stat-chip" data-testid="session-complete-coins">
-              🪙 +${sp.coinsEarnedThisSession || 0} もらったコイン${sp.completionBonusCoins > 0 ? `（ボーナス +${sp.completionBonusCoins}）` : ''}
+              ${renderCoin(16)} +${sp.coinsEarnedThisSession || 0} もらったコイン${sp.completionBonusCoins > 0 ? `（ボーナス +${sp.completionBonusCoins}）` : ''}
             </span>
             <span class="complete-stat-chip" data-testid="session-complete-streak">
               🔥 ${streakDays}日 ${renderUiJa('れんぞく{学習|がくしゅう}', payload.preferences.grade)}
@@ -3048,7 +3290,8 @@ function wireEvents(payload) {
       const { className, innerHtml } = buildTalkToParentsCardContent(
         currentPayload,
         selectedReward,
-        coins
+        coins,
+        { parentPortalSeparated: !BUILDER_MODE, coinIconStyle: uiPrefs.coinIconStyle }
       );
       guidanceEl.className = className;
       guidanceEl.innerHTML = innerHtml;
@@ -3796,6 +4039,8 @@ function handleVisibilityChange() {
 
 function handleWindowFocus() {
   refreshIfCalendarDayRolledOver();
+  void refreshUiPreferencesFromServer();
+  void pullLearnerSyncFromServer();
 }
 
 function handlePageHide() {
@@ -3919,10 +4164,12 @@ function render(
   const enteringDrawer = drawerJustOpened;
   drawerJustOpened = false;
 
+  const showBuilderStudyBars = BUILDER_MODE || EMBED_MODE;
+
   rootEl.innerHTML = `
     ${renderInlineErrorBanner()}
     ${renderTopbar(payload, designSlug)}
-    ${isHomeView ? '' : renderCurriculumBar(payload)}
+    ${!isHomeView && showBuilderStudyBars ? renderCurriculumBar(payload) : ''}
     ${renderLearningBankDrawer(payload, { entering: enteringDrawer && bankDrawerOpen })}
     ${renderRewardsHubDrawer(payload, {
       open: rewardsHubOpen,
@@ -3940,10 +4187,12 @@ function render(
       open: studentRewardsOpen,
       entering: enteringDrawer && studentRewardsOpen,
       selectedRewardId: selectedStudentRewardId,
+      coinIconStyle: uiPrefs.coinIconStyle,
+      parentPortalSeparated: !BUILDER_MODE,
     })}
     ${isHomeView ? '' : renderGardenRibbon(payload)}
     ${isHomeView ? '' : renderSessionStrip(payload)}
-    ${isHomeView ? '' : renderSessionOrderBar(payload)}
+    ${!isHomeView && showBuilderStudyBars ? renderSessionOrderBar(payload) : ''}
     ${mainStageHtml}
     ${
       EMBED_MODE || !BUILDER_MODE
@@ -3958,6 +4207,11 @@ function render(
   syncFeedbackTriggerBadge();
   applyCoinEarnAnimation(rootEl, coinEarnSnapshot);
   applyHanamaruAnimation(rootEl, hanamaruSnapshot);
+  if (autoAdvanceSnapshot?.status === 'running') {
+    startAutoAdvanceRaf();
+  } else {
+    stopAutoAdvanceRaf();
+  }
   if (!isHomeView) {
     mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
   }
@@ -4009,6 +4263,18 @@ initStateStore()
     stateStore = store;
     render(buildSduiPayload(stateStore.getState()));
     if (!ISOLATED_MODE) {
+      void refreshUiPreferencesFromServer();
+      void pullLearnerSyncFromServer({ allowInitialAdopt: true });
+      window.addEventListener('storage', (e) => {
+        if (e.key === UI_PREFS_STORAGE_KEY) {
+          uiPrefs = readCachedUiPrefs();
+          if (currentPayload) {
+            snapshotCurrentPadStrokes();
+            snapshotReadingDraft();
+            render(currentPayload);
+          }
+        }
+      });
       stateStore.subscribeCrossTab((nextState, meta) => {
         const nextPayload = buildSduiPayload(nextState);
         const clearDrafts =

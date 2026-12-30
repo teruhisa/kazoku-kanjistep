@@ -9,6 +9,7 @@
  */
 
 import { renderGradeAwareUiJaHtml } from '../../src/domain/uiFurigana.js';
+import { renderCoinIconMarkup } from './coinIcon.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -65,9 +66,18 @@ function buildReviewCtaMarkup(payload) {
  * Pure content descriptor for the talk-to-parents guidance region so both
  * full drawer renders and in-place live-region updates share one source of truth.
  */
-export function buildTalkToParentsCardContent(payload, selectedReward, coins) {
+export function buildTalkToParentsCardContent(
+  payload,
+  selectedReward,
+  coins,
+  { parentPortalSeparated = false, coinIconStyle = 'classic' } = {}
+) {
   const safeCoins = Number.isFinite(coins) ? coins : 0;
+  const inlineCoin = renderCoinIconMarkup(coinIconStyle, { size: 15 });
   if (!selectedReward) {
+    const promptNote = parentPortalSeparated
+      ? '※ コインを つかうのは、おうちの ひとが おとな専用ページから おこなうよ。'
+      : `※ コインを つかうのは、おうちの ひとが 上の「${inlineCoin}コイン」ボタン（おとなかくにん）から おこなうよ。`;
     return {
       className: 'talk-to-parents-card',
       innerHtml: `
@@ -76,7 +86,7 @@ export function buildTalkToParentsCardContent(payload, selectedReward, coins) {
           きょうの がんばりを いっしょに ふりかえってから、ほしい ごほうびを えらんでね。おうちの ひとが いいよと いってくれたら、ごほうびが もらえるよ！
         </p>
         <p class="talk-to-parents-note">
-          ※ コインを つかうのは、おうちの ひとが 上の「<span aria-hidden="true">🪙</span>コイン」ボタン（おとなかくにん）から おこなうよ。
+          ${promptNote}
         </p>`,
     };
   }
@@ -85,12 +95,15 @@ export function buildTalkToParentsCardContent(payload, selectedReward, coins) {
   const missing = Math.max(0, selectedReward.cost - safeCoins);
 
   if (canAfford) {
+    const readyBody = parentPortalSeparated
+      ? `おうちの ひとに おはなしして、きょうの かんじを いっしょに みてもらおう。いいよと いってもらえたら、おうちの ひとが おとな専用ページで コイン（${escapeHtml(String(selectedReward.cost))}）を つかうよ！`
+      : `おうちの ひとに おはなしして、きょうの かんじを いっしょに みてもらおう。いいよと いってもらえたら、おうちの ひとが 上の「${inlineCoin}コイン」ボタン（おとなかくにん）で コイン（${escapeHtml(String(selectedReward.cost))}）を つかうよ！`;
     return {
       className: 'talk-to-parents-card is-ready',
       innerHtml: `
         <strong class="talk-to-parents-title">✨ 「${escapeHtml(selectedReward.icon)} ${escapeHtml(selectedReward.titleJa)}」を えらんだよ！</strong>
         <p class="talk-to-parents-body">
-          おうちの ひとに おはなしして、きょうの かんじを いっしょに みてもらおう。いいよと いってもらえたら、おうちの ひとが 上の「<span aria-hidden="true">🪙</span>コイン」ボタン（おとなかくにん）で コイン（${escapeHtml(String(selectedReward.cost))}）を つかうよ！
+          ${readyBody}
         </p>`,
     };
   }
@@ -106,8 +119,18 @@ export function buildTalkToParentsCardContent(payload, selectedReward, coins) {
   };
 }
 
-function renderTalkToParentsCard(payload, selectedReward, coins) {
-  const { className, innerHtml } = buildTalkToParentsCardContent(payload, selectedReward, coins);
+function renderTalkToParentsCard(
+  payload,
+  selectedReward,
+  coins,
+  { parentPortalSeparated = false, coinIconStyle = 'classic' } = {}
+) {
+  const { className, innerHtml } = buildTalkToParentsCardContent(
+    payload,
+    selectedReward,
+    coins,
+    { parentPortalSeparated, coinIconStyle }
+  );
   return `
     <div class="${escapeHtml(className)}"
       data-testid="talk-to-parents-guidance"
@@ -152,10 +175,18 @@ function renderSessionReviewSummary(payload) {
 
 export function renderStudentRewardsDrawer(
   payload,
-  { open = false, entering = false, selectedRewardId = null } = {}
+  {
+    open = false,
+    entering = false,
+    selectedRewardId = null,
+    coinIconStyle = 'classic',
+    parentPortalSeparated = false,
+  } = {}
 ) {
   if (!open || !payload) return '';
   const enterCls = entering ? ' is-entering' : '';
+  const coinIcon = renderCoinIconMarkup(coinIconStyle, { size: 17 });
+  const coinIconSmall = renderCoinIconMarkup(coinIconStyle, { size: 15 });
 
   const rewards = payload.rewards || {};
   const coins = rewards.coins || 0;
@@ -195,7 +226,7 @@ export function renderStudentRewardsDrawer(
                   <span class="reward-icon" aria-hidden="true">${escapeHtml(item.icon)}</span>
                   <div class="student-reward-option-copy">
                     <span class="reward-title-ja">${escapeHtml(item.titleJa)}</span>
-                    <span class="reward-cost-pill"><span aria-hidden="true">🪙</span> ${escapeHtml(String(item.cost))} コイン</span>
+                    <span class="reward-cost-pill">${coinIconSmall} ${escapeHtml(String(item.cost))} コイン</span>
                   </div>
                 </div>
                 <span class="student-reward-status ${statusClass}">${escapeHtml(statusText)}</span>
@@ -223,11 +254,14 @@ export function renderStudentRewardsDrawer(
           </div>
           <div class="student-wallet-strip" data-testid="student-rewards-wallet">
             <span>いまの コイン</span>
-            <strong data-testid="student-wallet-coin-balance"><span aria-hidden="true">🪙</span> ${escapeHtml(String(coins))}</strong>
+            <strong data-testid="student-wallet-coin-balance">${coinIcon} ${escapeHtml(String(coins))}</strong>
           </div>
         </div>
         <div class="rewards-hub-body">
-          ${renderTalkToParentsCard(payload, selectedReward, coins)}
+          ${renderTalkToParentsCard(payload, selectedReward, coins, {
+            parentPortalSeparated,
+            coinIconStyle,
+          })}
           <div class="student-rewards-catalog"
             role="group"
             aria-label="ごほうびの いちらん"

@@ -117,10 +117,17 @@ export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/m
     osc.stop(now + duration + 0.02);
   }
 
-  function playChime(kind = 'correct', { force = false } = {}) {
-    if (!soundEnabled && !force) return Promise.resolve();
+  async function playChime(kind = 'correct', { force = false } = {}) {
+    if (!soundEnabled && !force) return;
     const ctx = ensureAudioContext();
-    if (!ctx) return Promise.resolve();
+    if (!ctx) return;
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      try {
+        await ctx.resume();
+      } catch {
+        // ignore resume errors
+      }
+    }
 
     try {
       if (kind === 'correct') {
@@ -139,11 +146,20 @@ export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/m
         scheduleTone(ctx, { freq: 1046.5, startOffset: 0.32, duration: 0.42, gain: 0.14, type: 'sine' });
         return new Promise((r) => setTimeout(r, 520));
       }
-      if (kind === 'mask') {
-        // Crisp bell chime masking target kanji in Reading Mode
-        scheduleTone(ctx, { freq: 880, startOffset: 0.0, duration: 0.16, gain: 0.12, type: 'sine' });
-        scheduleTone(ctx, { freq: 1174.66, startOffset: 0.09, duration: 0.2, gain: 0.1, type: 'sine' });
-        return new Promise((r) => setTimeout(r, 320));
+      if (kind === 'mask' || kind === 'mask_leading') {
+        // Clear, unmistakable bell chime masking target kanji in Reading Mode.
+        // Leading-position kanji (`mask_leading`, no prefix speech) get a brief audio-wake
+        // lead-in and a longer, brighter sustained tone so the chime is never clipped on iPad.
+        const isLeading = kind === 'mask_leading';
+        const lead = isLeading ? 0.06 : 0.01;
+        if (isLeading) {
+          scheduleTone(ctx, { freq: 783.99, startOffset: lead, duration: 0.2, gain: 0.14, type: 'sine' });
+          scheduleTone(ctx, { freq: 1046.5, startOffset: lead + 0.14, duration: 0.34, gain: 0.14, type: 'sine' });
+          return new Promise((r) => setTimeout(r, 640));
+        }
+        scheduleTone(ctx, { freq: 880, startOffset: lead, duration: 0.2, gain: 0.13, type: 'sine' });
+        scheduleTone(ctx, { freq: 1174.66, startOffset: lead + 0.11, duration: 0.26, gain: 0.12, type: 'sine' });
+        return new Promise((r) => setTimeout(r, 420));
       }
       if (kind === 'pet') {
         scheduleTone(ctx, { freq: 698.46, startOffset: 0.0, duration: 0.09, gain: 0.09, type: 'sine' });
@@ -283,6 +299,8 @@ export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/m
   async function speakCardAudio(audioSpec, { force = false } = {}) {
     if (!audioSpec) return;
     if (!soundEnabled && !force) return;
+    // Unlock Web Audio synchronously inside the user gesture before any async fetch
+    ensureAudioContext();
     stop();
     const token = playSeqToken;
     isSpeaking = true;
@@ -295,11 +313,12 @@ export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/m
       if (audioSpec.masked) {
         const preKey = `${audioSpec.itemId}-reading-pre`;
         const postKey = `${audioSpec.itemId}-reading-post`;
-        if (audioSpec.readingPrefixKana) {
+        const hasPrefix = Boolean(String(audioSpec.readingPrefixKana || '').trim());
+        if (hasPrefix) {
           await playClipOrSpeak(preKey, audioSpec.clipUrls?.prefix, audioSpec.readingPrefixKana, token, manifest);
         }
         if (token !== playSeqToken) return;
-        await playChime('mask', { force: true });
+        await playChime(hasPrefix ? 'mask' : 'mask_leading', { force: true });
         if (token !== playSeqToken) return;
         if (audioSpec.readingSuffixKana) {
           await playClipOrSpeak(postKey, audioSpec.clipUrls?.suffix, audioSpec.readingSuffixKana, token, manifest);

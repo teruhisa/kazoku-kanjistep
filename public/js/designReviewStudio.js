@@ -1,0 +1,452 @@
+/**
+ * Single-responsibility client studio: Interactive Candidate Picker (`/design-review`).
+ *
+ * Lets the user visually compare and apply with 1 click (zero chat typing required):
+ *  1. Upgraded Cute Corgi Icon + 3 Cute Corgi Name Candidates (`こむぎ`, `もこ`, `ぽんた`)
+ *  2. 6 Custom Coin SVG Icon Variations
+ *  3. 10 App Logo Concepts narrowed to Top 3 Finalists
+ *  4. 3 Parent Mode Kanji Mastery & Weak-Kanji Page Layout Candidates (`案A`, `案B`, `案C`)
+ */
+
+import { buildKanjiCoverage } from '../../src/domain/kanjiCoverage.js';
+import { createInitialAppState } from '../../src/domain/sessionEngine.js';
+import {
+  APP_LOGO_CANDIDATES,
+  COIN_ICON_OPTIONS,
+  CORGI_NAME_OPTIONS,
+  PARENT_KANJI_LAYOUT_OPTIONS,
+  TOP_THREE_APP_LOGOS,
+  sanitizeUiPreferences,
+} from '../../src/domain/uiPreferences.js';
+import { renderAppLogoSvg } from './appLogo.js';
+import { renderCoinIconSvg } from './coinIcon.js';
+import {
+  renderCompanionMiniIconSvg,
+  renderCompanionStampSvg,
+  renderRedWhiteCorgiSvg,
+} from './companionMascot.js';
+import { renderParentKanjiCoverageView } from './parentKanjiView.js';
+
+const rootEl = document.getElementById('design-review-root');
+
+let prefs = sanitizeUiPreferences(null);
+let toastText = '';
+let previewLayoutGrade = 1;
+let previewLayoutFilter = 'all';
+let previewSelectedChar = null;
+let saveSeq = 0;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Realistic Grade 1 sample state so all 3 Parent Kanji layouts look alive immediately
+function buildSampleKanjiCoverage() {
+  const base = createInitialAppState({ grade: 1 });
+  const sampleState = {
+    ...base,
+    masteredIds: {
+      'reading:g1-01': true,
+      'writing:g1-01': true,
+      'reading:g1-02': true,
+      'writing:g1-04': true,
+      'reading:g1-05': true,
+    },
+    studiedSteps: {
+      'reading:g1-01': true,
+      'writing:g1-01': true,
+      'reading:g1-02': true,
+      'writing:g1-02': true,
+      'reading:g1-03': true,
+      'writing:g1-03': true,
+      'writing:g1-04': true,
+      'reading:g1-05': true,
+      'writing:g1-06': true,
+    },
+    learningBank: {
+      'writing:g1-02': {
+        key: 'writing:g1-02',
+        itemId: 'g1-02',
+        mode: 'writing',
+        grade: 1,
+        status: 'active',
+        box: 1,
+        cleanStreak: 0,
+        wrongCount: 2,
+        hintCount: 1,
+        giveUpCount: 0,
+        skipCount: 0,
+      },
+      'reading:g1-03': {
+        key: 'reading:g1-03',
+        itemId: 'g1-03',
+        mode: 'reading',
+        grade: 1,
+        status: 'active',
+        box: 1,
+        cleanStreak: 0,
+        wrongCount: 1,
+        hintCount: 1,
+        giveUpCount: 1,
+        skipCount: 0,
+      },
+      'writing:g1-06': {
+        key: 'writing:g1-06',
+        itemId: 'g1-06',
+        mode: 'writing',
+        grade: 1,
+        status: 'active',
+        box: 1,
+        cleanStreak: 1,
+        wrongCount: 1,
+        hintCount: 0,
+        giveUpCount: 0,
+        skipCount: 1,
+      },
+    },
+  };
+  return buildKanjiCoverage(sampleState);
+}
+
+const SAMPLE_COVERAGE = buildSampleKanjiCoverage();
+
+async function loadPreferences() {
+  try {
+    const res = await fetch('/api/ui-preferences', { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.preferences) {
+        prefs = sanitizeUiPreferences(data.preferences);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function applyPatch(patch, message) {
+  const mySeq = ++saveSeq;
+  prefs = sanitizeUiPreferences({ ...prefs, ...patch });
+  try {
+    localStorage.setItem('jyouyou_kanji_learner.uiPrefs.v1', JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+  toastText = message;
+  render();
+  try {
+    const res = await fetch('/api/ui-preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (res.ok && mySeq === saveSeq) {
+      const data = await res.json();
+      if (data?.preferences) {
+        prefs = sanitizeUiPreferences(data.preferences);
+        try {
+          localStorage.setItem('jyouyou_kanji_learner.uiPrefs.v1', JSON.stringify(prefs));
+        } catch {
+          // ignore
+        }
+        render();
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function render() {
+  const otherLogos = APP_LOGO_CANDIDATES.filter((c) => !c.finalist);
+
+  rootEl.innerHTML = `
+    ${
+      toastText
+        ? `<div class="st-toast-bar" role="status" data-testid="studio-toast">
+             <span>✅ ${escapeHtml(toastText)}</span>
+             <div style="display:flex;gap:8px;">
+               <a class="mini-btn" href="/" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">学習画面で確認</a>
+               <a class="mini-btn" href="/parent" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">おとなポータルで確認</a>
+             </div>
+           </div>`
+        : ''
+    }
+
+    <header class="st-hero">
+      <div style="display:flex;align-items:center;gap:12px;">
+        ${renderAppLogoSvg(prefs.appLogoStyle, { size: 48 })}
+        <div>
+          <h1>🎨 デザイン・アイコン選択スタジオ</h1>
+          <p>タップするだけでアプリ本体（Mac・iPad両方）に即反映されます（チャット入力不要）</p>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <a class="btn" href="/parent" style="text-decoration:none;">🔒 おとなポータル</a>
+        <a class="btn btn-primary" href="/" style="text-decoration:none;">👦 こども学習画面へ</a>
+      </div>
+    </header>
+
+    <!-- 1. Upgraded Cute Corgi Icon + 3 Cute Corgi Name Candidates -->
+    <section class="st-section" id="corgi-section">
+      <div class="st-section-head">
+        <h2>🐶 1. 新しい愛らしいコーギーアイコン＆名前候補（3案）</h2>
+        <span>ミニアイコン・マスコット4表情・はなまるスタンプを刷新済み</span>
+      </div>
+
+      <div class="st-corgi-row">
+        <div class="st-corgi-mood">
+          <div style="display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#FFF3E6;border:1.5px solid #EB8B3E;">
+            ${renderCompanionMiniIconSvg('corgi')}
+            <span>コーギー</span>
+          </div>
+          <span>ボタン用ミニアイコン</span>
+        </div>
+        <div class="st-corgi-mood">${renderRedWhiteCorgiSvg('study')}<span>待機・おさんぽ</span></div>
+        <div class="st-corgi-mood">${renderRedWhiteCorgiSvg('hint')}<span>ヒント</span></div>
+        <div class="st-corgi-mood">${renderRedWhiteCorgiSvg('encourage')}<span>おうえん</span></div>
+        <div class="st-corgi-mood">${renderRedWhiteCorgiSvg('celebrate')}<span>大せいかい！</span></div>
+        <div class="st-corgi-mood">${renderCompanionStampSvg('corgi_paw')}<span>はなまるスタンプ</span></div>
+      </div>
+
+      <div class="st-grid-3">
+        ${CORGI_NAME_OPTIONS.map((opt) => {
+          const selected = prefs.corgiName === opt.id;
+          return `
+            <div class="st-choice-card ${selected ? 'is-selected' : ''}" data-testid="corgi-name-card-${escapeHtml(opt.id)}">
+              <div class="st-badge-row">
+                <strong style="font-size:18px;">🐾 ${escapeHtml(opt.nameJa)}</strong>
+                ${
+                  selected
+                    ? '<span class="st-pill is-active">適用中</span>'
+                    : opt.recommended
+                      ? '<span class="st-pill is-rec">おすすめ</span>'
+                      : `<span class="st-pill">${escapeHtml(opt.vibeJa)}</span>`
+                }
+              </div>
+              <p style="margin:0;font-size:13px;color:#475569;line-height:1.5;">${escapeHtml(opt.meaningJa)}</p>
+              <button type="button"
+                class="btn ${selected ? 'btn-success' : 'btn-primary'}"
+                data-action="apply-corgi-name"
+                data-value="${escapeHtml(opt.id)}"
+                data-testid="apply-corgi-name-${escapeHtml(opt.id)}">
+                ${selected ? '✅ この名前に設定済み' : `「${escapeHtml(opt.nameJa)}」に決定！`}
+              </button>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>
+
+    <!-- 2. 6 Coin Icon Variations -->
+    <section class="st-section" id="coin-section">
+      <div class="st-section-head">
+        <h2>✨ 2. コインアイコン 6バリエーション</h2>
+        <span>実際のヘッダー・獲得バッジでの見え方を比べて1クリックで適用</span>
+      </div>
+
+      <div class="st-grid-6">
+        ${COIN_ICON_OPTIONS.map((opt) => {
+          const selected = prefs.coinIconStyle === opt.id;
+          return `
+            <div class="st-choice-card ${selected ? 'is-selected' : ''}" data-testid="coin-card-${escapeHtml(opt.id)}">
+              <div class="st-badge-row">
+                <strong>${escapeHtml(opt.nameJa)}</strong>
+                ${
+                  selected
+                    ? '<span class="st-pill is-active">適用中</span>'
+                    : opt.recommended
+                      ? '<span class="st-pill is-rec">おすすめ</span>'
+                      : `<span class="st-pill">${escapeHtml(opt.vibeJa)}</span>`
+                }
+              </div>
+              <div class="st-preview-stage">
+                ${renderCoinIconSvg(opt.id, { size: 54 })}
+                <div style="display:flex;flex-direction:column;gap:6px;">
+                  <div class="st-context-chips">
+                    <span class="st-mock-pill">${renderCoinIconSvg(opt.id, { size: 18 })} 120</span>
+                    <span class="st-mock-delta">${renderCoinIconSvg(opt.id, { size: 15 })} +10 コイン!</span>
+                  </div>
+                </div>
+              </div>
+              <p style="margin:0;font-size:12.5px;color:#475569;line-height:1.45;">${escapeHtml(opt.taglineJa)}</p>
+              <button type="button"
+                class="btn ${selected ? 'btn-success' : 'btn-primary'}"
+                data-action="apply-coin"
+                data-value="${escapeHtml(opt.id)}"
+                data-testid="apply-coin-${escapeHtml(opt.id)}">
+                ${selected ? '✅ このコインを適用中' : 'このコインに決定！'}
+              </button>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>
+
+    <!-- 3. App Logo 10 Concepts -> Top 3 Finalists -->
+    <section class="st-section" id="logo-section">
+      <div class="st-section-head">
+        <h2>🏷️ 3. アプリロゴデザイン（10案考案 → 厳選トップ3）</h2>
+        <span>ホーム画面がプロフェッショナルに引き締まる3つのファイナリスト</span>
+      </div>
+
+      <div class="st-grid-3">
+        ${TOP_THREE_APP_LOGOS.map((logo) => {
+          const selected = prefs.appLogoStyle === logo.id;
+          return `
+            <div class="st-choice-card ${selected ? 'is-selected' : ''}" data-testid="logo-card-${escapeHtml(logo.id)}">
+              <div class="st-badge-row">
+                <strong>🏆 ${logo.rank}位・${escapeHtml(logo.nameJa)}</strong>
+                ${
+                  selected
+                    ? '<span class="st-pill is-active">適用中</span>'
+                    : `<span class="st-pill is-rec">${logo.score}点</span>`
+                }
+              </div>
+              <div class="st-preview-stage" style="justify-content:flex-start;padding:12px 14px;">
+                ${renderAppLogoSvg(logo.id, { size: 58 })}
+                <div style="text-align:left;">
+                  <div style="font-size:15px;font-weight:900;color:#0F172A;">小学生かんじ学習</div>
+                  <div style="font-size:11.5px;color:#64748B;">ホーム画面ヘッダー見本</div>
+                </div>
+              </div>
+              <p style="margin:0;font-size:12.5px;color:#334155;line-height:1.45;">${escapeHtml(logo.subtitleJa)}</p>
+              <p style="margin:0;font-size:11.5px;color:#1D4ED8;font-weight:700;">💡 ${escapeHtml(logo.prosJa)}</p>
+              <button type="button"
+                class="btn ${selected ? 'btn-success' : 'btn-primary'}"
+                data-action="apply-logo"
+                data-value="${escapeHtml(logo.id)}"
+                data-testid="apply-logo-${escapeHtml(logo.id)}">
+                ${selected ? '✅ このロゴを適用中' : 'このロゴに決定！'}
+              </button>
+            </div>`;
+        }).join('')}
+      </div>
+
+      <details style="margin-top:14px;">
+        <summary style="cursor:pointer;font-weight:800;font-size:13.5px;color:#334155;">
+          🔍 検討した残り7案（4〜10位）もすべて見る（全10案）
+        </summary>
+        <div class="st-logo-10-grid">
+          ${otherLogos
+            .map((logo) => {
+              const selected = prefs.appLogoStyle === logo.id;
+              return `
+                <div class="st-mini-logo-card ${selected ? 'is-selected' : ''}">
+                  ${renderAppLogoSvg(logo.id, { size: 48 })}
+                  <strong style="font-size:12.5px;">${logo.rank}位 ${escapeHtml(logo.nameJa)} (${logo.score}点)</strong>
+                  <span style="font-size:11px;color:#64748B;">${escapeHtml(logo.prosJa)}</span>
+                  <button type="button" class="mini-btn" data-action="apply-logo" data-value="${escapeHtml(logo.id)}">
+                    ${selected ? '適用中' : 'これを試す'}
+                  </button>
+                </div>`;
+            })
+            .join('')}
+        </div>
+      </details>
+    </section>
+
+    <!-- 4. 3 Parent Kanji Mastery Page Layout Candidates -->
+    <section class="st-section" id="kanji-layouts">
+      <div class="st-section-head">
+        <h2>📚 4. おとな専用「漢字リスト・にがて画面」3つのデザイン候補</h2>
+        <span>実際の小1必修80字（サンプル進捗入り）で操作感を比較して選択できます</span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        ${PARENT_KANJI_LAYOUT_OPTIONS.map((opt) => {
+          const selected = prefs.parentKanjiLayout === opt.id;
+          return `
+            <div class="st-choice-card ${selected ? 'is-selected' : ''}" data-testid="layout-card-${escapeHtml(opt.id)}">
+              <div class="st-badge-row" style="flex-wrap:wrap;">
+                <div>
+                  <strong style="font-size:16px;">${escapeHtml(opt.labelCode)}：${escapeHtml(opt.nameJa)}</strong>
+                  <span style="display:block;font-size:12.5px;color:#475569;margin-top:2px;">${escapeHtml(opt.subtitleJa)}</span>
+                  <span style="display:block;font-size:12px;color:#1D4ED8;font-weight:700;margin-top:2px;">✨ ${escapeHtml(opt.strengthJa)}</span>
+                </div>
+                <button type="button"
+                  class="btn ${selected ? 'btn-success' : 'btn-primary'}"
+                  data-action="apply-layout"
+                  data-value="${escapeHtml(opt.id)}"
+                  data-testid="apply-layout-${escapeHtml(opt.id)}">
+                  ${selected ? '✅ おとなポータルで適用中' : `${escapeHtml(opt.labelCode)}に決定！`}
+                </button>
+              </div>
+              <div class="st-layout-preview-box">
+                ${renderParentKanjiCoverageView(SAMPLE_COVERAGE, {
+                  activeGrade: previewLayoutGrade,
+                  filter: previewLayoutFilter,
+                  layout: opt.id,
+                  selectedChar: previewSelectedChar,
+                  showLayoutSwitcher: false,
+                })}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>
+  `;
+
+  rootEl.querySelectorAll('[data-action="apply-coin"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.value;
+      const opt = COIN_ICON_OPTIONS.find((o) => o.id === id);
+      void applyPatch({ coinIconStyle: id }, `コインアイコンを「${opt?.nameJa || id}」に変更しました！`);
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="apply-logo"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.value;
+      const opt = APP_LOGO_CANDIDATES.find((o) => o.id === id);
+      void applyPatch({ appLogoStyle: id }, `アプリロゴを「${opt?.nameJa || id}」に変更しました！`);
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="apply-layout"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.value;
+      const opt = PARENT_KANJI_LAYOUT_OPTIONS.find((o) => o.id === id);
+      void applyPatch({ parentKanjiLayout: id }, `漢字リスト画面を「${opt?.labelCode}：${opt?.nameJa}」に変更しました！`);
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="apply-corgi-name"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.value;
+      void applyPatch({ corgiName: id }, `コーギーの名前を「${id}」に変更しました！`);
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pk-select-grade"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      previewLayoutGrade = Number(btn.dataset.grade) || 1;
+      previewSelectedChar = null;
+      render();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pk-filter"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      previewLayoutFilter = btn.dataset.filter || 'all';
+      render();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pk-inspect-char"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ch = btn.dataset.char || null;
+      previewSelectedChar = previewSelectedChar === ch ? null : ch;
+      render();
+    });
+  });
+}
+
+async function boot() {
+  await loadPreferences();
+  render();
+}
+
+void boot();

@@ -1,0 +1,254 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createAppServer } from '../../src/server/createAppServer.js';
+
+const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function launchChromeCdp() {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-r7-chrome-'));
+  const chrome = spawn(
+    CHROME_PATH,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-sandbox',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${userDataDir}`,
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  let wsEndpoint = null;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timed out waiting for Chrome DevTools')), 12000);
+    const onData = (chunk) => {
+      const m = chunk.toString('utf8').match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        clearTimeout(timer);
+        wsEndpoint = m[1];
+        resolve();
+      }
+    };
+    chrome.stderr.on('data', onData);
+    chrome.stdout.on('data', onData);
+    chrome.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited early (${code})`));
+    });
+  });
+
+  const baseHttp = wsEndpoint.replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
+  const targets = await (await fetch(`${baseHttp}/json/list`)).json();
+  const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let seq = 1;
+  const pending = new Map();
+  const consoleErrors = [];
+  const pageErrors = [];
+
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message || 'CDP error'));
+      else resolve(msg.result);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      pageErrors.push(msg.params?.exceptionDetails?.text || 'Uncaught exception');
+    } else if (msg.method === 'Runtime.consoleAPICalled' && msg.params?.type === 'error') {
+      consoleErrors.push((msg.params.args || []).map((a) => a.value || a.description || '').join(' '));
+    }
+  });
+
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = seq++;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  await send('Page.enable');
+  await send('Runtime.enable');
+
+  const evaluate = async (expression) => {
+    const res = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || 'Eval exception');
+    return res.result?.value;
+  };
+
+  const waitForSelector = async (sel, timeoutMs = 8000) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      if (await evaluate(`Boolean(document.querySelector(${JSON.stringify(sel)}))`)) return;
+      await sleep(50);
+    }
+    throw new Error(`Timed out waiting for selector: ${sel}`);
+  };
+
+  const close = async () => {
+    try { ws.close(); } catch {}
+    try { chrome.kill('SIGTERM'); } catch {}
+    await sleep(200);
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+  };
+
+  return { send, evaluate, waitForSelector, close, consoleErrors, pageErrors };
+}
+
+test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero parent settings), strolling mascot, smooth circular timer, /parent portal, and /design-review live apply', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-r7-e2e-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+
+    // 1. Kid Home Screen: has custom app logo, mini Corgi SVG button, NO parent-hub grade change button
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="home-screen"]');
+    const homeCheck = await browser.evaluate(`(() => ({
+      hasBrandLogoSvg: Boolean(document.querySelector('[data-testid="app-brand-logo"] svg')),
+      hasHomeLogoSvg: Boolean(document.querySelector('[data-testid="home-app-logo"] svg')),
+      hasMiniCorgiSvg: Boolean(document.querySelector('[data-testid="companion-btn-corgi"] .companion-mini-icon-corgi')),
+      hasParentChangeGradeBtn: Boolean(document.querySelector('[data-testid="home-change-grade-btn"]')),
+      hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
+    }))()`);
+    assert.equal(homeCheck.hasBrandLogoSvg, true);
+    assert.equal(homeCheck.hasHomeLogoSvg, true);
+    assert.equal(homeCheck.hasMiniCorgiSvg, true);
+    assert.equal(homeCheck.hasParentChangeGradeBtn, false, 'Kid Home Screen must have zero parent settings buttons');
+    assert.equal(homeCheck.hasCompanionSwitcher, true);
+
+    // Select Corgi on Home Screen -> click Start Session
+    await browser.evaluate(`document.querySelector('[data-testid="companion-btn-corgi"]').click()`);
+    await browser.waitForSelector('[data-testid="companion-buddy"]');
+    await browser.evaluate(`document.querySelector('[data-testid="home-start-session-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // 2. Active Study Screen: ZERO 2nd bar (.curriculum-bar), ZERO 3rd bar (.session-order-bar), ZERO companion switcher, has topbar Home button, strolling Corgi!
+    const studyCheck = await browser.evaluate(`(() => ({
+      hasCurriculumBar: Boolean(document.querySelector('.curriculum-bar')),
+      hasOrderBar: Boolean(document.querySelector('.session-order-bar')),
+      hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
+      hasTopbarHomeBtn: Boolean(document.querySelector('[data-testid="app-topbar"] [data-testid="home-nav-btn"]')),
+      isStrolling: document.querySelector('[data-testid="companion-buddy"]')?.classList.contains('is-strolling'),
+      hasMover: Boolean(document.querySelector('[data-testid="companion-mover"]')),
+      overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    }))()`);
+    assert.equal(studyCheck.hasCurriculumBar, false, 'Study screen must hide 2nd row curriculum bar');
+    assert.equal(studyCheck.hasOrderBar, false, 'Study screen must hide set-swap / overlap / prev-review row');
+    assert.equal(studyCheck.hasCompanionSwitcher, false, 'Companion switcher must be Home-only');
+    assert.equal(studyCheck.hasTopbarHomeBtn, true, 'Compact Home button must live in topbar');
+    assert.equal(studyCheck.isStrolling, true, 'Mascot must animate strolling while waiting in study session');
+    assert.equal(studyCheck.hasMover, true);
+    assert.equal(studyCheck.overflowX, false);
+
+    // 3. Smooth Circular 2s Auto-Advance Timer (ring + moving marker animating continuously via rAF)
+    await browser.evaluate(`(() => {
+      const exp = window.__KANJI_APP__.getState().card.readingExercise.expectedReading;
+      window.__KANJI_APP__.dispatchCommand('submit_reading', { answer: exp });
+    })()`);
+    await browser.waitForSelector('[data-testid="auto-advance-marker"]');
+    const angleT0 = await browser.evaluate(`document.querySelector('[data-testid="auto-advance-marker"]')?.style?.transform || ''`);
+    await sleep(320);
+    const angleT1 = await browser.evaluate(`document.querySelector('[data-testid="auto-advance-marker"]')?.style?.transform || ''`);
+    assert.notEqual(angleT0, angleT1, `Circular timer marker must animate continuously smoothly (${angleT0} -> ${angleT1})`);
+
+    // Give up on card 2 (alternating writing card) so we have a real weak kanji for /parent!
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      if (app.getState().card?.attempt?.canAdvance) app.dispatchCommand('next_item', {});
+      app.dispatchCommand('give_up', {});
+    })()`);
+    await sleep(120);
+
+    // 4. Design Review Studio (/design-review): pick coin, logo, corgi name, layout -> live apply!
+    await browser.send('Page.navigate', { url: `${baseUrl}/design-review` });
+    await browser.waitForSelector('[data-testid="apply-coin-star-gold"]');
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="apply-coin-star-gold"]').click();
+      document.querySelector('[data-testid="apply-logo-grid-pencil-emblem"]').click();
+      document.querySelector('[data-testid="apply-corgi-name-こむぎ"]').click();
+      document.querySelector('[data-testid="apply-layout-kanji-atlas-grid"]').click();
+    })()`);
+    await sleep(250);
+
+    // Verify applied live on Kid App (/)
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="app-brand-logo"]');
+    await sleep(150);
+    const appliedCheck = await browser.evaluate(`(() => ({
+      hasStarCoinSvg: Boolean(document.querySelector('.coin-svg-star-gold')),
+      hasPencilLogoSvg: Boolean(document.querySelector('.app-logo-grid-pencil-emblem')),
+      corgiNameText: document.querySelector('.companion-name-pill')?.textContent?.trim() || '',
+    }))()`);
+    assert.equal(appliedCheck.hasStarCoinSvg, true, 'Chosen Star Gold coin SVG must apply live in kid app');
+    assert.equal(appliedCheck.hasPencilLogoSvg, true, 'Chosen Grid Pencil logo SVG must apply live in kid app');
+    assert.equal(appliedCheck.corgiNameText, 'こむぎ', 'Chosen Corgi name must apply live in kid app');
+
+    // 5. Dedicated Parent Portal (/parent): Progress Overview + 1,026 MEXT Kanji List + Calendar Tab + Reward Delete + Settings
+    await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
+    await browser.waitForSelector('[data-testid="pp-progress-overview"]');
+    await browser.evaluate(`document.querySelector('[data-testid="pp-tab-kanji"]').click()`);
+    await browser.waitForSelector('[data-testid="parent-kanji-coverage"]');
+    const parentKanjiCheck = await browser.evaluate(`(() => ({
+      hasAtlasLayout: Boolean(document.querySelector('[data-testid="pk-layout-kanji-atlas-grid"]')),
+      tileCountG1: document.querySelectorAll('[data-testid="pk-kanji-grid"] button').length,
+      hasWeakFilterCount: document.querySelector('[data-testid="pk-filter-weak"]')?.textContent || '',
+    }))()`);
+    assert.equal(parentKanjiCheck.hasAtlasLayout, true, 'Selected Layout B must render in /parent');
+    assert.equal(parentKanjiCheck.tileCountG1, 80, 'Grade 1 must list all 80 MEXT kanji');
+    assert.match(parentKanjiCheck.hasWeakFilterCount, /にがて \([1-9]/, 'Missed kanji from kid session must show up as weak in /parent');
+
+    // Verify Calendar tab renders with zero crash and month navigation works
+    await browser.evaluate(`document.querySelector('[data-testid="pp-tab-calendar"]').click()`);
+    await browser.waitForSelector('[data-testid="pp-calendar-grid"]');
+    const calCells = await browser.evaluate(`document.querySelectorAll('[data-testid="pp-calendar-grid"] .cal-cell').length`);
+    assert.ok(calCells >= 28, 'Parent Portal calendar tab must render calendar grid cells');
+    await browser.evaluate(`document.querySelector('[data-testid="pp-cal-prev-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="pp-calendar-grid"]');
+
+    // Verify Rewards tab delete button uses remove_parent_reward cleanly (zero Unknown command error)
+    await browser.evaluate(`document.querySelector('[data-testid="pp-tab-rewards"]').click()`);
+    await browser.waitForSelector('[data-testid="pp-rewards-panel"]');
+    const rewardsBefore = await browser.evaluate(`document.querySelectorAll('[data-action="pp-delete-reward"]').length`);
+    assert.ok(rewardsBefore > 0);
+    await browser.evaluate(`document.querySelector('[data-action="pp-delete-reward"]').click()`);
+    await sleep(100);
+    const rewardsAfter = await browser.evaluate(`document.querySelectorAll('[data-action="pp-delete-reward"]').length`);
+    assert.equal(rewardsAfter, rewardsBefore - 1, 'Parent Portal reward deletion must remove reward cleanly');
+    const hasRewardErr = await browser.evaluate(`Boolean(document.querySelector('.pp-error'))`);
+    assert.equal(hasRewardErr, false, 'Parent Portal reward deletion must produce zero errors');
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -167,6 +167,7 @@ export function createAutoAdvanceController({
   storageKey = AUTO_ADVANCE_STORAGE_KEY,
   setIntervalFn = (fn, ms) => globalThis.setInterval(fn, ms),
   clearIntervalFn = (id) => globalThis.clearInterval(id),
+  nowFn = () => Date.now(),
   isBlocked = () => false,
   onChange = null,
   onAdvance = null,
@@ -183,6 +184,8 @@ export function createAutoAdvanceController({
   let remainingSeconds = safeDuration;
   let pauseReason = null; // null | 'user' | 'overlay' | 'hint' | 'guide' | 'blocked'
   let intervalId = null;
+  let segmentStartedAt = null;
+  let pausedCarryMs = 0;
   let disposed = false;
   let lastEmittedKey = '';
 
@@ -191,6 +194,20 @@ export function createAutoAdvanceController({
       clearIntervalFn(intervalId);
       intervalId = null;
     }
+  }
+
+  function getSmoothProgressRatio(now = nowFn()) {
+    const totalMs = safeDuration * 1000;
+    if (totalMs <= 0) return 0;
+    if (status === 'fired') return 0;
+    if (status === 'idle' || status === 'disabled') return 1;
+    let carryMs = pausedCarryMs;
+    if (status === 'running' && segmentStartedAt !== null) {
+      const elapsed = Math.max(0, Number(now) - segmentStartedAt);
+      carryMs = Math.min(1000, pausedCarryMs + elapsed);
+    }
+    const exactRemainingMs = Math.max(0, remainingSeconds * 1000 - carryMs);
+    return Math.max(0, Math.min(1, exactRemainingMs / totalMs));
   }
 
   function getSnapshot() {
@@ -205,6 +222,7 @@ export function createAutoAdvanceController({
       remainingSeconds,
       durationSeconds: safeDuration,
       progressRatio,
+      smoothProgressRatio: getSmoothProgressRatio(),
       pauseReason,
       visible,
     };
@@ -239,12 +257,15 @@ export function createAutoAdvanceController({
     }
 
     remainingSeconds = Math.max(0, remainingSeconds - 1);
+    pausedCarryMs = 0;
     if (remainingSeconds > 0) {
+      segmentStartedAt = nowFn();
       emit();
       return;
     }
 
     clearTimer();
+    segmentStartedAt = null;
     const firedKey = activeKey;
     status = 'fired';
     pauseReason = null;
@@ -260,6 +281,8 @@ export function createAutoAdvanceController({
         status = 'paused';
         pauseReason = 'blocked';
         remainingSeconds = 1;
+        pausedCarryMs = 0;
+        segmentStartedAt = null;
         emit();
       }
     }
@@ -270,6 +293,8 @@ export function createAutoAdvanceController({
     if (disposed || !activeKey || !isEnabled || remainingSeconds <= 0) return;
     status = 'running';
     pauseReason = null;
+    pausedCarryMs = 0;
+    segmentStartedAt = nowFn();
     intervalId = setIntervalFn(handleTick, 1000);
   }
 
@@ -284,6 +309,8 @@ export function createAutoAdvanceController({
         targetMeta = null;
         status = 'idle';
         remainingSeconds = safeDuration;
+        pausedCarryMs = 0;
+        segmentStartedAt = null;
         pauseReason = null;
         emit();
       }
@@ -297,6 +324,8 @@ export function createAutoAdvanceController({
       activeKey = nextTarget.key;
       targetMeta = nextTarget;
       remainingSeconds = safeDuration;
+      pausedCarryMs = 0;
+      segmentStartedAt = null;
       pauseReason = null;
 
       if (!isEnabled) {
@@ -332,6 +361,10 @@ export function createAutoAdvanceController({
         emit();
       }
       return false;
+    }
+    if (segmentStartedAt !== null) {
+      pausedCarryMs = Math.min(950, pausedCarryMs + Math.max(0, nowFn() - segmentStartedAt));
+      segmentStartedAt = null;
     }
     clearTimer();
     status = 'paused';
@@ -386,6 +419,8 @@ export function createAutoAdvanceController({
     // Re-enabling on the current eligible card resets a fresh full countdown when coming from disabled.
     if (status === 'disabled') {
       remainingSeconds = safeDuration;
+      pausedCarryMs = 0;
+      segmentStartedAt = null;
       if (checkBlocked(blocked)) {
         status = 'paused';
         pauseReason = 'overlay';
@@ -410,6 +445,8 @@ export function createAutoAdvanceController({
     targetMeta = null;
     status = 'idle';
     remainingSeconds = safeDuration;
+    pausedCarryMs = 0;
+    segmentStartedAt = null;
     pauseReason = null;
     emit();
   }
@@ -420,6 +457,8 @@ export function createAutoAdvanceController({
     activeKey = null;
     targetMeta = null;
     status = 'idle';
+    pausedCarryMs = 0;
+    segmentStartedAt = null;
     pauseReason = null;
   }
 
@@ -433,5 +472,6 @@ export function createAutoAdvanceController({
     cancel,
     dispose,
     getSnapshot,
+    getSmoothProgressRatio,
   };
 }

@@ -87,14 +87,20 @@ function renderCenterArtwork(variant) {
     return `
       <circle class="hanamaru-inner-ring" cx="60" cy="60" r="29" pathLength="100" fill="none" stroke="#B44314" stroke-width="2.2" stroke-dasharray="4 3" />
       <g class="hanamaru-center-emblem">
-        <path d="M44 51 L50 37 L57 48 Z" fill="#D96B27" stroke="#6B3410" stroke-width="2" stroke-linejoin="round" />
-        <path d="M76 51 L70 37 L63 48 Z" fill="#D96B27" stroke="#6B3410" stroke-width="2" stroke-linejoin="round" />
-        <ellipse cx="60" cy="63" rx="16.5" ry="13.5" fill="#D96B27" stroke="#6B3410" stroke-width="2" />
-        <path d="M57 49.5 L63 49.5 L65 61 C69.5 62, 71 68, 67.5 72.5 C64 76, 56 76, 52.5 72.5 C49 68, 50.5 62, 55 61 Z" fill="#FFFFFF" />
-        <circle cx="53.5" cy="61" r="2.2" fill="#3B2318" />
-        <circle cx="66.5" cy="61" r="2.2" fill="#3B2318" />
-        <ellipse cx="60" cy="65" rx="2.7" ry="1.9" fill="#3B2318" />
-        <path d="M56.5 68.5 Q60 72 63.5 68.5" stroke="#3B2318" stroke-width="1.9" stroke-linecap="round" fill="none" />
+        <path d="M43 52.5 C39.5 41, 41.8 34, 48.2 35 C53 35.8, 56 42.5, 56.8 49 Z" fill="#EB8B3E" stroke="#5A331F" stroke-width="2" stroke-linejoin="round" />
+        <path d="M45 49.5 C43.2 42.6, 44.5 38.4, 48.2 39 C51 39.5, 53 43.8, 53.6 48 Z" fill="#FFC6CE" />
+        <path d="M77 52.5 C80.5 41, 78.2 34, 71.8 35 C67 35.8, 64 42.5, 63.2 49 Z" fill="#EB8B3E" stroke="#5A331F" stroke-width="2" stroke-linejoin="round" />
+        <path d="M75 49.5 C76.8 42.6, 75.5 38.4, 71.8 39 C69 39.5, 67 43.8, 66.4 48 Z" fill="#FFC6CE" />
+        <ellipse cx="60" cy="63.5" rx="17.5" ry="14" fill="#EB8B3E" stroke="#5A331F" stroke-width="2" />
+        <path d="M56.8 49.8 C58.2 49.3, 61.8 49.3, 63.2 49.8 L64.8 61 C70.5 62.2, 73 67.2, 70 72.2 C67.2 76.4, 63.6 77.5, 60 77.5 C56.4 77.5, 52.8 76.4, 50 72.2 C47 67.2, 49.5 62.2, 55.2 61 Z" fill="#FFFFFF" />
+        <ellipse cx="49.8" cy="66.8" rx="3.2" ry="2" fill="#FF9EB5" opacity="0.72" />
+        <ellipse cx="70.2" cy="66.8" rx="3.2" ry="2" fill="#FF9EB5" opacity="0.72" />
+        <circle cx="53" cy="61" r="2.6" fill="#3B2318" />
+        <circle cx="52" cy="60" r="0.95" fill="#FFFFFF" />
+        <circle cx="67" cy="61" r="2.6" fill="#3B2318" />
+        <circle cx="66" cy="60" r="0.95" fill="#FFFFFF" />
+        <ellipse cx="60" cy="65" rx="2.7" ry="1.95" fill="#3B2318" />
+        <path d="M56.2 68.4 Q58.1 71 60 68.9 Q61.9 71 63.8 68.4" stroke="#3B2318" stroke-width="1.8" stroke-linecap="round" fill="none" />
       </g>`;
   }
 
