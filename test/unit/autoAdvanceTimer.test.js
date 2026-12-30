@@ -196,8 +196,8 @@ test('controller counts down per second, fires onAdvance once, and never double-
   const advances = [];
   const snapshots = [];
 
+  assert.equal(DEFAULT_AUTO_ADVANCE_SECONDS, 2);
   const controller = createAutoAdvanceController({
-    durationSeconds: DEFAULT_AUTO_ADVANCE_SECONDS,
     setIntervalFn: scheduler.setIntervalFn,
     clearIntervalFn: scheduler.clearIntervalFn,
     onChange: (snap) => snapshots.push(snap),
@@ -207,13 +207,15 @@ test('controller counts down per second, fires onAdvance once, and never double-
   const { payload } = makeCorrectReadingPayload();
   const snap0 = controller.sync(payload);
   assert.equal(snap0.status, 'running');
-  assert.equal(snap0.remainingSeconds, 5);
+  assert.equal(snap0.durationSeconds, 2);
+  assert.equal(snap0.remainingSeconds, 2);
   assert.equal(snap0.progressRatio, 1);
   assert.equal(scheduler.activeCount(), 1);
 
-  scheduler.tick(2);
-  assert.equal(controller.getSnapshot().remainingSeconds, 3);
-  assert.equal(controller.getSnapshot().progressRatio, 0.6);
+  scheduler.tick(1);
+  assert.equal(controller.getSnapshot().remainingSeconds, 1);
+  assert.equal(controller.getSnapshot().progressRatio, 0.5);
+  assert.equal(advances.length, 0);
 
   // Duplicate sync on the exact same correct card (e.g. companion change / re-render) is idempotent
   const reRendered = {
@@ -222,16 +224,14 @@ test('controller counts down per second, fires onAdvance once, and never double-
   };
   const snapDup = controller.sync(reRendered);
   assert.equal(snapDup.status, 'running');
-  assert.equal(snapDup.remainingSeconds, 3);
+  assert.equal(snapDup.remainingSeconds, 1);
+  assert.equal(snapDup.progressRatio, 0.5);
   assert.equal(scheduler.activeCount(), 1);
-
-  scheduler.tick(2);
-  assert.equal(controller.getSnapshot().remainingSeconds, 1);
-  assert.equal(advances.length, 0);
 
   scheduler.tick(1);
   assert.equal(controller.getSnapshot().status, 'fired');
   assert.equal(controller.getSnapshot().remainingSeconds, 0);
+  assert.equal(controller.getSnapshot().progressRatio, 0);
   assert.equal(scheduler.activeCount(), 0);
   assert.equal(advances.length, 1);
   assert.equal(advances[0], buildAutoAdvanceKey(payload));
@@ -241,7 +241,7 @@ test('controller counts down per second, fires onAdvance once, and never double-
   controller.sync(payload);
   assert.equal(advances.length, 1);
   assert.equal(scheduler.activeCount(), 0);
-  assert.ok(snapshots.length >= 6);
+  assert.ok(snapshots.length >= 3);
 });
 
 test('controller pause, resume, togglePaused, and isBlocked race guard behave cleanly', () => {
@@ -409,7 +409,7 @@ test('controller cancels cleanly on item/mode/status change, cancel(), and dispo
 });
 
 test('controller recovers from failed/blocked onAdvance, disables cleanly while paused, normalizes invalid durations, and preserves activeKey on overlay pause', () => {
-  // Invalid durations normalize to DEFAULT_AUTO_ADVANCE_SECONDS (5)
+  // Invalid durations normalize to DEFAULT_AUTO_ADVANCE_SECONDS (2)
   for (const badDuration of [0, -3, NaN, Infinity, 'abc']) {
     const s = createFakeScheduler();
     const c = createAutoAdvanceController({

@@ -16,7 +16,7 @@
 
 import { buildCardSessionKey } from './cardDraftSync.js';
 
-export const DEFAULT_AUTO_ADVANCE_SECONDS = 5;
+export const DEFAULT_AUTO_ADVANCE_SECONDS = 2;
 export const AUTO_ADVANCE_STORAGE_KEY = 'jyouyou_kanji_learner.autoAdvance.v1';
 
 /**

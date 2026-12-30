@@ -6297,6 +6297,10 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
         status: bar.dataset.autoAdvanceStatus,
         labelJa: bar.querySelector('[data-testid="auto-advance-label"]')?.textContent?.trim(),
         countdownJa: bar.querySelector('[data-testid="auto-advance-countdown"]')?.textContent?.trim(),
+        progressMax: bar.querySelector('[data-testid="auto-advance-progress"]')?.getAttribute('aria-valuemax'),
+        progressNow: bar.querySelector('[data-testid="auto-advance-progress"]')?.getAttribute('aria-valuenow'),
+        fillTransform: bar.querySelector('[data-testid="auto-advance-fill"]')?.style?.transform,
+        durationSeconds: window.__KANJI_APP__.getAutoAdvance().durationSeconds,
         runSize: { w: Math.round(runRect.width), h: Math.round(runRect.height) },
         prefSize: { w: Math.round(prefRect.width), h: Math.round(prefRect.height) },
         copyContrast: Math.round(contrast(copyCs.color, fbCs.backgroundColor) * 100) / 100,
@@ -6318,7 +6322,11 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     assert.equal(initialAudit.announcerInsideAppRoot, false, 'auto-advance-announcer must live persistently outside #app root');
     assert.equal(initialAudit.status, 'running');
     assert.equal(initialAudit.labelJa, 'つぎの文まで');
-    assert.equal(initialAudit.countdownJa, '5びょう');
+    assert.equal(initialAudit.countdownJa, '2びょう');
+    assert.equal(initialAudit.progressMax, '2');
+    assert.equal(initialAudit.progressNow, '2');
+    assert.equal(initialAudit.fillTransform, 'scaleX(1)');
+    assert.equal(initialAudit.durationSeconds, 2);
     assert.ok(initialAudit.runSize.w >= 44 && initialAudit.runSize.h >= 44, `Pause btn < 44px: ${JSON.stringify(initialAudit.runSize)}`);
     assert.ok(initialAudit.prefSize.w >= 44 && initialAudit.prefSize.h >= 44, `Pref btn < 44px: ${JSON.stringify(initialAudit.prefSize)}`);
     assert.ok(initialAudit.copyContrast >= 4.5, `Countdown text contrast < 4.5: ${initialAudit.copyContrast}`);
@@ -6346,11 +6354,13 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
         const runFg = lum(parseRgb(getComputedStyle(runBtn).color));
         return {
           status: bar.dataset.autoAdvanceStatus,
+          countdownJa: bar.querySelector('[data-testid="auto-advance-countdown"]')?.textContent?.trim(),
           copyContrast: (Math.max(fbBg, copyFg) + 0.05) / (Math.min(fbBg, copyFg) + 0.05),
           runContrast: (Math.max(runBg, runFg) + 0.05) / (Math.min(runBg, runFg) + 0.05),
         };
       })()`);
       assert.equal(themeAudit.status, 'paused', `Design switch ${key} must pause auto-advance`);
+      assert.equal(themeAudit.countdownJa, 'いちじていし（2びょう）', `Theme ${key} paused countdown must show 2びょう`);
       assert.ok(themeAudit.copyContrast >= 4.5, `Theme ${key} copy contrast < 4.5: ${themeAudit.copyContrast}`);
       assert.ok(themeAudit.runContrast >= 4.5, `Theme ${key} button contrast < 4.5: ${themeAudit.runContrast}`);
       if (key === 'A') {
@@ -6512,12 +6522,12 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     });
     await sleep(40);
 
-    // 6. Resume and let real countdown auto-advance g1-01 -> g1-02 (next sentence)
+    // 6. Resume and let real 2s countdown auto-advance g1-01 -> g1-02 (next sentence)
     await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
     const secondItemId = await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.stepsOverview[1].itemId`);
     const startWait = Date.now();
     let advanced = false;
-    while (Date.now() - startWait < 7500) {
+    while (Date.now() - startWait < 4000) {
       const stateInfo = await browser.evaluate(`({
         itemId: window.__KANJI_APP__.getState().card?.itemId || null,
         status: window.__KANJI_APP__.getState().card?.attempt?.status || null,
@@ -6529,9 +6539,10 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
       }
       await sleep(120);
     }
-    assert.equal(advanced, true, `Auto-advance timer must move from g1-01 to ${secondItemId} cleanly`);
+    const elapsedAdvanceMs = Date.now() - startWait;
+    assert.equal(advanced, true, `Auto-advance timer must move from g1-01 to ${secondItemId} within 4s (actual ${elapsedAdvanceMs}ms)`);
 
-    // 7. Answer second card correctly, then manually click Next -> verify no double-advance after 5.6s
+    // 7. Answer second card correctly, then manually click Next -> verify no double-advance after 2.8s
     const secondReading = await browser.evaluate(`window.__KANJI_APP__.getState().card.readingExercise.expectedReading`);
     const thirdItemId = await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.stepsOverview[2].itemId`);
     await browser.evaluate(`(() => {
@@ -6542,7 +6553,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     })()`);
     await browser.waitForSelector('[data-testid="auto-advance-bar"]');
     await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
-    await sleep(5400);
+    await sleep(2800);
     assert.equal(
       await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`),
       thirdItemId,
