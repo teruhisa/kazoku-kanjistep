@@ -559,8 +559,8 @@ export function buildReadingIncorrectFeedback({
   if (hasEnglishHint && hasChoiceHint) {
     return {
       feedbackJa: nearMiss
-        ? `${nearPrefixJa}もういちど考えるか、「Give Up」でよみかたを見てみよう。`
-        : 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+        ? `${nearPrefixJa}もういちど考えるか、「こたえをみる」でよみかたを見てみよう。`
+        : 'おしい！もういちど考えるか、「こたえをみる」でよみかたを見てみよう。',
       feedbackEn: `${nearPrefixEn}Not quite! Try again, or tap Give Up to see the reading.`,
     };
   }
@@ -601,7 +601,7 @@ export function buildReadingIncorrectFeedbackAnnotated({
     : 'おしい！';
 
   if (hasEnglishHint && hasChoiceHint) {
-    return `${nearPrefix}もういちど{考|かんが}えるか、「Give Up」でよみかたを{見|み}てみよう。`;
+    return `${nearPrefix}もういちど{考|かんが}えるか、「こたえをみる」でよみかたを{見|み}てみよう。`;
   }
   if (hasChoiceHint) {
     return `${nearPrefix}もういちど{考|かんが}えるか、{英語|えいご}ヒントを{見|み}てみよう。`;
@@ -621,10 +621,17 @@ const READING_INCORRECT_FEEDBACK_JA = new Set([
   buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: true, nearMiss: true }).feedbackJa,
   buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: false, nearMiss: true }).feedbackJa,
   buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: true, nearMiss: true }).feedbackJa,
+  // Legacy strings preserved so previously persisted states auto-normalize cleanly
+  'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+  'すごくおしい！のばす音（う・お）や小さい「っ」をたしかめてみよう。もういちど考えるか、「Give Up」でよみかたを見てみよう。',
 ]);
 
 export function isReadingIncorrectFeedback(feedbackJa) {
   return typeof feedbackJa === 'string' && READING_INCORRECT_FEEDBACK_JA.has(feedbackJa);
+}
+
+export function isReadingNearMissFeedback(feedbackJa) {
+  return typeof feedbackJa === 'string' && feedbackJa.startsWith('すごくおしい！');
 }
 
 /**
@@ -641,15 +648,24 @@ export function activateHint(state, nowIso = new Date().toISOString()) {
 
   const alreadyResolved = isAttemptResolved(attempt);
   const hintLog = logFirstHintForAttempt(state, item, step.mode, nowIso);
+  const nearMiss = isReadingNearMissFeedback(attempt.feedbackJa);
   const nextFeedback =
     step.mode === 'reading' &&
     !alreadyResolved &&
     attempt.status === 'incorrect' &&
     isReadingIncorrectFeedback(attempt.feedbackJa)
-      ? buildReadingIncorrectFeedback({
-          hintVisible: true,
-          choiceHintVisible: attempt.choiceHintVisible,
-        })
+      ? {
+          ...buildReadingIncorrectFeedback({
+            hintVisible: true,
+            choiceHintVisible: attempt.choiceHintVisible,
+            nearMiss,
+          }),
+          feedbackJaAnnotated: buildReadingIncorrectFeedbackAnnotated({
+            hintVisible: true,
+            choiceHintVisible: attempt.choiceHintVisible,
+            nearMiss,
+          }),
+        }
       : null;
 
   return {
@@ -687,12 +703,21 @@ export function activateChoiceHint(state, nowIso = new Date().toISOString()) {
   }
 
   const hintLog = logFirstHintForAttempt(state, item, 'reading', nowIso);
+  const nearMiss = isReadingNearMissFeedback(attempt.feedbackJa);
   const nextFeedback =
     attempt.status === 'incorrect' && isReadingIncorrectFeedback(attempt.feedbackJa)
-      ? buildReadingIncorrectFeedback({
-          hintVisible: attempt.hintVisible,
-          choiceHintVisible: true,
-        })
+      ? {
+          ...buildReadingIncorrectFeedback({
+            hintVisible: attempt.hintVisible,
+            choiceHintVisible: true,
+            nearMiss,
+          }),
+          feedbackJaAnnotated: buildReadingIncorrectFeedbackAnnotated({
+            hintVisible: attempt.hintVisible,
+            choiceHintVisible: true,
+            nearMiss,
+          }),
+        }
       : null;
 
   return {
@@ -1043,6 +1068,7 @@ export function submitWritingAttempt(
         attempt: {
           ...attempt,
           feedbackJa: 'すべてのマスに書いてからチェックしよう！',
+          feedbackJaAnnotated: 'すべてのマスに{書|か}いてからチェックしよう！',
           feedbackEn: 'Draw in every character box before checking.',
         },
       },

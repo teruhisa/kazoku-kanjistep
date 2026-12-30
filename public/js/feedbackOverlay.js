@@ -13,14 +13,104 @@ const BUILD_BUMP_MAX_WAIT_MS = 45_000;
 const DRAG_THRESHOLD_PX = 10;
 
 export const FEEDBACK_STAGE_META = Object.freeze({
-  queued: { label: 'Queued', step: 0, tone: 'neutral' },
-  dispatching: { label: 'Launching Worker', step: 1, tone: 'active' },
-  implementing: { label: 'Subagent Coding', step: 1, tone: 'active' },
-  egm_review: { label: 'EGM Review', step: 2, tone: 'active' },
-  verifying: { label: 'Running Tests', step: 3, tone: 'active' },
-  published: { label: 'Published', step: 4, tone: 'success' },
-  failed: { label: 'Failed', step: -1, tone: 'error' },
+  queued: { label: '待機中', step: 0, tone: 'neutral' },
+  dispatching: { label: '起動中', step: 1, tone: 'active' },
+  implementing: { label: '実装中', step: 1, tone: 'active' },
+  egm_review: { label: 'レビュー中', step: 2, tone: 'active' },
+  verifying: { label: 'テスト中', step: 3, tone: 'active' },
+  published: { label: '公開済み', step: 4, tone: 'success' },
+  failed: { label: '失敗', step: -1, tone: 'error' },
 });
+
+const DESIGN_CANDIDATE_LABELS_JA = Object.freeze({
+  'kokugo-notebook': '国語ノート・スタジオ',
+  'pencil-workbench': 'デュアル・ペンシル工房',
+  'bento-garden': 'べんとう学習デッキ',
+});
+
+export function localizeFeedbackErrorJa(errOrMsg) {
+  const raw =
+    errOrMsg instanceof Error
+      ? errOrMsg.message
+      : typeof errOrMsg === 'string'
+        ? errOrMsg
+        : '';
+  const msg = String(raw || '').trim();
+  const fallback = 'つうしんエラーが はっせいしました。もういちど ためしてください。';
+  if (!msg) return fallback;
+
+  if (/Worker feedback endpoints are restricted to localhost/i.test(msg)) {
+    return 'ワーカー用の操作はローカル環境からのみ利用できます。';
+  }
+  if (/Cross-site requests to feedback endpoints are forbidden/i.test(msg)) {
+    return '外部サイトからのリクエストは許可されていません。';
+  }
+  if (/Untrusted Origin header/i.test(msg)) {
+    return '信頼できないアクセス元からのリクエストは拒否されました。';
+  }
+  if (/Content-Type must be application\/json/i.test(msg)) {
+    return '送信データの形式（JSON）が正しくありません。';
+  }
+  if (/Missing or invalid X-Feedback-Token/i.test(msg)) {
+    return '認証トークンが無効です。ページを再読み込みしてもう一度お試しください。';
+  }
+  if (/Unauthorized publish-reload request/i.test(msg)) {
+    return '再起動リクエストの権限がありません。';
+  }
+  if (/Unauthorized feedback status update/i.test(msg)) {
+    return 'ステータス更新の権限がありません。';
+  }
+  if (/Request body too large/i.test(msg)) {
+    return '送信データが大きすぎます。内容を短くしてもう一度お試しください。';
+  }
+  if (/Invalid JSON payload|Unexpected token|JSON/i.test(msg)) {
+    return '送信データの形式が正しくありません。';
+  }
+  if (/Invalid request URL/i.test(msg)) {
+    return 'リクエストのURLが正しくありません。';
+  }
+  if (/Invalid feedback ID encoding/i.test(msg)) {
+    return 'フィードバックIDの形式が正しくありません。';
+  }
+  if (/Feedback payload must be a JSON object/i.test(msg)) {
+    return 'フィードバック内容の形式が正しくありません。';
+  }
+  if (/Feedback description is required/i.test(msg)) {
+    return '改善したい内容を入力してください。';
+  }
+  if (/Feedback title must be a string/i.test(msg)) {
+    return 'タイトルの形式が正しくありません。';
+  }
+  if (/Feedback item .+ not found/i.test(msg)) {
+    return '対象のフィードバックが見つかりませんでした。';
+  }
+  if (/is already published/i.test(msg)) {
+    return 'このフィードバックはすでに公開済みです。';
+  }
+  if (/is already actively running/i.test(msg)) {
+    return 'このフィードバックは現在処理中です。';
+  }
+  if (/Method Not Allowed/i.test(msg)) {
+    return 'この操作は許可されていません。';
+  }
+  const httpMatch = msg.match(/^HTTP\s+(\d{3})$/i);
+  if (httpMatch) {
+    const code = Number(httpMatch[1]);
+    if (code === 401 || code === 403) {
+      return `アクセスが許可されませんでした（${code}）。ページを再読み込みしてお試しください。`;
+    }
+    if (code === 404) return '対象のデータが見つかりませんでした（404）。';
+    if (code === 409) return '現在の状態ではこの操作を実行できません（409）。';
+    if (code === 413) return '送信データが大きすぎます（413）。';
+    if (code >= 500) return `サーバーエラーが発生しました（${code}）。少し待ってからもう一度お試しください。`;
+    return `リクエストを処理できませんでした（${code}）。`;
+  }
+  if (/Failed to fetch|NetworkError|Load failed|AbortError|fetch failed/i.test(msg)) {
+    return 'ネットワークエラーが発生しました。接続を確認してもう一度お試しください。';
+  }
+  if (/[\u3040-\u30ff\u4e00-\u9faf]/.test(msg)) return msg;
+  return fallback;
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -129,15 +219,15 @@ export function collectElementsInRegion(rect, containerEl, { ignoreRoot = null, 
 }
 
 export function formatRegionSummary(region) {
-  if (!region) return 'Selected region';
+  if (!region) return '選択した範囲';
   const dims = `${Math.round(region.width)}×${Math.round(region.height)}px`;
   if (region.label) return `${region.label} (${dims})`;
   if (region.selector) return `${region.selector} (${dims})`;
   const count = Array.isArray(region.elements) ? region.elements.length : 0;
   if (count > 0) {
-    return `Region · ${count} element${count === 1 ? '' : 's'} (${dims})`;
+    return `範囲・${count}個の要素 (${dims})`;
   }
-  return `Region (${dims})`;
+  return `範囲 (${dims})`;
 }
 
 function getFocusableElements(container) {
@@ -155,13 +245,13 @@ function getFocusableElements(container) {
 function renderPipelineStepper(status) {
   const meta = FEEDBACK_STAGE_META[status] || FEEDBACK_STAGE_META.queued;
   const steps = [
-    { key: 1, label: 'Subagent' },
-    { key: 2, label: 'EGM Review' },
-    { key: 3, label: 'Tests' },
-    { key: 4, label: 'Published' },
+    { key: 1, label: '実装' },
+    { key: 2, label: 'レビュー' },
+    { key: 3, label: 'テスト' },
+    { key: 4, label: '公開' },
   ];
   return `
-    <div class="fb-stepper" aria-label="Pipeline progress">
+    <div class="fb-stepper" aria-label="処理の進みぐあい">
       ${steps
         .map((st) => {
           let cls = 'fb-step';
@@ -425,7 +515,7 @@ export function createFeedbackOverlay({
     } catch (err) {
       if (seq !== refreshSeq) return;
       if (!silent && mode === 'queue') {
-        queueError = `Could not refresh feedback status: ${err?.message || 'network error'}`;
+        queueError = `フィードバックの更新に失敗しました：${localizeFeedbackErrorJa(err)}`;
         render({ preserveQueueState: true });
       }
       schedulePollIfNeeded();
@@ -497,8 +587,8 @@ export function createFeedbackOverlay({
       selectionMode === 'click' && primaryInfo
         ? primaryInfo.testId || primaryInfo.selector
         : elements.length > 0
-          ? `${elements.length} element${elements.length === 1 ? '' : 's'} in region`
-          : 'Custom region';
+          ? `範囲内の要素 ${elements.length}個`
+          : 'カスタム範囲';
 
     selectedRegion = {
       x: rawRect.x,
@@ -557,7 +647,7 @@ export function createFeedbackOverlay({
     if (submitting || !selectedRegion) return;
     const desc = composerDescription.trim();
     if (!desc) {
-      composerError = 'Please describe the improvement or feature you want.';
+      composerError = '改善したい内容や要望を入力してください。';
       render({ focusComposer: true });
       return;
     }
@@ -577,7 +667,12 @@ export function createFeedbackOverlay({
           pathname: window.location.pathname,
         },
       });
-      const data = await res.json();
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
       if (!res.ok || !data?.ok) {
         throw new Error(data?.error || `HTTP ${res.status}`);
       }
@@ -610,7 +705,7 @@ export function createFeedbackOverlay({
       schedulePollIfNeeded();
     } catch (err) {
       submitting = false;
-      composerError = `Could not submit feedback: ${err?.message || 'unexpected error'}`;
+      composerError = `送信できませんでした：${localizeFeedbackErrorJa(err)}`;
       render({ focusComposer: true });
     }
   }
@@ -618,7 +713,12 @@ export function createFeedbackOverlay({
   async function retryItem(id) {
     try {
       const res = await postFeedbackJson(`/api/feedback/${encodeURIComponent(id)}/retry`, {});
-      const data = await res.json();
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
       if (!res.ok || !data?.ok) {
         throw new Error(data?.error || `HTTP ${res.status}`);
       }
@@ -631,7 +731,7 @@ export function createFeedbackOverlay({
       render({ preserveQueueState: true });
       schedulePollIfNeeded();
     } catch (err) {
-      queueError = `Could not retry ${id}: ${err?.message || 'network error'}`;
+      queueError = `${id} の再試行に失敗しました：${localizeFeedbackErrorJa(err)}`;
       render({ preserveQueueState: true });
     }
   }
@@ -639,9 +739,14 @@ export function createFeedbackOverlay({
   async function cancelItem(id) {
     try {
       const res = await postFeedbackJson(`/api/feedback/${encodeURIComponent(id)}/cancel`, {
-        reason: 'Cancelled from Feedback Queue to unblock active slot',
+        reason: 'フィードバック一覧からキャンセルしました',
       });
-      const data = await res.json();
+      let data = null;
+      try {
+        data = await res.json();
+      } catch {
+        data = null;
+      }
       if (!res.ok || !data?.ok) {
         throw new Error(data?.error || `HTTP ${res.status}`);
       }
@@ -654,7 +759,7 @@ export function createFeedbackOverlay({
       render({ preserveQueueState: true });
       void refresh({ silent: true });
     } catch (err) {
-      queueError = `Could not cancel ${id}: ${err?.message || 'network error'}`;
+      queueError = `${id} のキャンセルに失敗しました：${localizeFeedbackErrorJa(err)}`;
       render({ preserveQueueState: true });
     }
   }
@@ -667,13 +772,13 @@ export function createFeedbackOverlay({
     return `
       <aside class="fb-publish-toast" data-testid="feedback-publish-toast" role="status" aria-live="polite">
         <div class="fb-toast-copy">
-          <strong>✨ ${escapeHtml(publishedToastItem.id)} Published${escapeHtml(sha)}</strong>
+          <strong>✨ ${escapeHtml(publishedToastItem.id)} を公開しました${escapeHtml(sha)}</strong>
           <span>${
             isReloaded
-              ? 'New build is live after EGM verification.'
+              ? '検証後に新しいビルドが反映されました。'
               : ready
-                ? 'Committed after EGM PASS · Reload to load the latest build.'
-                : 'Committed after EGM PASS · Restarting server…'
+                ? '検証完了・再読み込みして最新の内容を反映できます。'
+                : '検証完了・サーバーを再起動しています…'
           }</span>
         </div>
         <div class="fb-toast-actions">
@@ -685,9 +790,9 @@ export function createFeedbackOverlay({
             ${ready ? '' : 'disabled'}
             aria-disabled="${ready ? 'false' : 'true'}"
           >
-            ${ready ? '🔄 Reload App' : '⏳ Restarting…'}
+            ${ready ? '🔄 再読み込み' : '⏳ 再起動中…'}
           </button>
-          <button type="button" class="btn fb-toast-btn" data-fb-action="dismiss-toast" data-testid="feedback-dismiss-toast-btn" aria-label="Dismiss publish notice">
+          <button type="button" class="btn fb-toast-btn" data-fb-action="dismiss-toast" data-testid="feedback-dismiss-toast-btn" aria-label="通知をとじる">
             ✕
           </button>
         </div>
@@ -697,20 +802,20 @@ export function createFeedbackOverlay({
   function renderSelectingHtml() {
     const activeCount = items.filter((it) => ACTIVE_STATUSES.has(it.status)).length;
     const queueLabel =
-      activeCount > 0 ? `📋 Queue (${activeCount} active)` : `📋 Queue (${items.length})`;
+      activeCount > 0 ? `📋 一覧（処理中 ${activeCount}）` : `📋 一覧（${items.length}）`;
     return `
-      <div class="fb-selection-layer" data-testid="feedback-selection-layer" role="region" aria-label="Select UI region for feedback">
+      <div class="fb-selection-layer" data-testid="feedback-selection-layer" role="region" aria-label="改善する範囲を選択">
         <div class="fb-picker-bar" data-testid="feedback-picker-bar">
           <div class="fb-picker-copy">
-            <strong>🎯 Select a Region for Improvement</strong>
-            <span>Click any element or drag a box · Press Esc to cancel</span>
+            <strong>🎯 改善したい場所を選んでください</strong>
+            <span>要素をクリック、またはドラッグで範囲選択 · Escキーでキャンセル</span>
           </div>
           <div class="fb-picker-actions">
             <button type="button" class="btn" data-fb-action="open-queue" data-testid="feedback-open-queue-btn">
               ${escapeHtml(queueLabel)}
             </button>
             <button type="button" class="btn" data-fb-action="cancel-pick" data-testid="feedback-cancel-pick-btn">
-              ✕ Cancel
+              ✕ やめる
             </button>
           </div>
         </div>
@@ -725,9 +830,11 @@ export function createFeedbackOverlay({
     const region = selectedRegion;
     const ctx = typeof getAppContext === 'function' ? getAppContext() : {};
     const ctxParts = [
-      ctx.grade ? `Grade ${ctx.grade}` : null,
-      ctx.mode ? (ctx.mode === 'writing' ? 'Writing' : 'Reading') : null,
-      ctx.designCandidate || null,
+      ctx.grade ? `${ctx.grade}年生` : null,
+      ctx.mode ? (ctx.mode === 'writing' ? '書き' : '読み') : null,
+      ctx.designCandidate
+        ? DESIGN_CANDIDATE_LABELS_JA[ctx.designCandidate] || ctx.designCandidate
+        : null,
       ctx.vocab || null,
     ].filter(Boolean);
     const canSubmit = !submitting && composerDescription.trim().length > 0;
@@ -745,11 +852,11 @@ export function createFeedbackOverlay({
         <section class="fb-composer-modal" data-testid="feedback-composer-modal" role="dialog" aria-modal="true" aria-labelledby="fb-composer-title" tabindex="-1">
           <div class="fb-modal-head">
             <div>
-              <h2 id="fb-composer-title">💬 Request Improvement</h2>
-              <p class="fb-modal-sub">Auto-implemented in a subagent → verified via Elephant-Goldfish → committed &amp; published.</p>
+              <h2 id="fb-composer-title">💬 改善リクエスト</h2>
+              <p class="fb-modal-sub">自動で実装 → レビュー検証 → テスト → 公開します。</p>
             </div>
-            <button type="button" class="btn" data-fb-action="close-modal" data-testid="feedback-composer-close-btn" aria-label="Close feedback dialog">
-              ✕ Close
+            <button type="button" class="btn" data-fb-action="close-modal" data-testid="feedback-composer-close-btn" aria-label="ダイアログをとじる">
+              ✕ とじる
             </button>
           </div>
 
@@ -765,18 +872,18 @@ export function createFeedbackOverlay({
           }
 
           <form class="fb-composer-form" data-fb-action="composer-form">
-            <label class="fb-field-label" for="fb-title-input">Short title (optional)</label>
+            <label class="fb-field-label" for="fb-title-input">タイトル（任意）</label>
             <input
               id="fb-title-input"
               type="text"
               class="fb-input"
               data-testid="feedback-title-input"
               maxlength="120"
-              placeholder="e.g., Make English hint text larger on iPad"
+              placeholder="例：文字をもう少し大きくしてほしい"
               value="${escapeHtml(composerTitle)}"
             />
 
-            <label class="fb-field-label" for="fb-desc-input">What would you like improved in this region?</label>
+            <label class="fb-field-label" for="fb-desc-input">この場所をどのように改善したいですか？</label>
             <textarea
               id="fb-desc-input"
               class="fb-textarea"
@@ -784,16 +891,16 @@ export function createFeedbackOverlay({
               rows="4"
               maxlength="4000"
               required
-              placeholder="Describe the behavior, visual change, or feature request for this selected area..."
+              placeholder="動きや見た目、追加したい機能などを書いてください…"
             >${escapeHtml(composerDescription)}</textarea>
 
             <div class="fb-modal-footer">
               <button type="button" class="btn" data-fb-action="reselect-region" data-testid="feedback-reselect-btn">
-                ↺ Re-select Region
+                ↺ 範囲を選びなおす
               </button>
               <div class="fb-modal-footer-right">
                 <button type="button" class="btn" data-fb-action="close-modal" data-testid="feedback-cancel-btn">
-                  Cancel
+                  やめる
                 </button>
                 <button
                   type="submit"
@@ -802,7 +909,7 @@ export function createFeedbackOverlay({
                   ${canSubmit ? '' : 'disabled'}
                   aria-disabled="${canSubmit ? 'false' : 'true'}"
                 >
-                  ${submitting ? 'Submitting…' : '🚀 Submit & Auto-Implement'}
+                  ${submitting ? '送信中…' : '🚀 送信して自動実装'}
                 </button>
               </div>
             </div>
@@ -821,8 +928,8 @@ export function createFeedbackOverlay({
     const cardsHtml =
       items.length === 0
         ? `<div class="fb-empty-state" data-testid="feedback-empty-state">
-             <p>No improvement requests yet.</p>
-             <p class="fb-empty-sub">Click <strong>+ Select Region</strong> to highlight any area of the app and request an improvement.</p>
+             <p>まだ改善リクエストはありません。</p>
+             <p class="fb-empty-sub"><strong>＋ 範囲を選択</strong>を押して、改善したい場所を選んでください。</p>
            </div>`
         : items
             .map((it) => {
@@ -830,6 +937,7 @@ export function createFeedbackOverlay({
               const canRetry = it.status === 'failed' || (it.status === 'queued' && it.dispatchWarning);
               const canCancel = CANCELLABLE_ACTIVE_STATUSES.has(it.status);
               const egmClass = it.egmVerdict === 'PASS' ? 'pass' : it.egmVerdict === 'FAIL' ? 'fail' : '';
+              const egmVerdictLabel = it.egmVerdict === 'PASS' ? '合格' : it.egmVerdict === 'FAIL' ? '不合格' : it.egmVerdict;
               return `
                 <article class="fb-item-card" data-testid="feedback-item-${escapeHtml(it.id)}">
                   <div class="fb-item-head">
@@ -845,11 +953,11 @@ export function createFeedbackOverlay({
                   <p class="fb-item-desc">${escapeHtml(it.description)}</p>
                   <div class="fb-item-meta">
                     <span>📍 ${escapeHtml(formatRegionSummary(it.region))}</span>
-                    ${egmClass ? `<span class="fb-egm-pill egm-${egmClass}">EGM: ${escapeHtml(it.egmVerdict)}</span>` : ''}
-                    ${it.commitSha ? `<span class="fb-commit-pill">commit ${escapeHtml(it.commitSha)}</span>` : ''}
+                    ${egmClass ? `<span class="fb-egm-pill egm-${egmClass}">レビュー: ${escapeHtml(egmVerdictLabel)}</span>` : ''}
+                    ${it.commitSha ? `<span class="fb-commit-pill">コミット ${escapeHtml(it.commitSha)}</span>` : ''}
                   </div>
-                  ${it.summary ? `<p class="fb-item-summary"><strong>Summary:</strong> ${escapeHtml(it.summary)}</p>` : ''}
-                  ${it.egmSummary ? `<p class="fb-item-egm-note"><strong>EGM Verification:</strong> ${escapeHtml(it.egmSummary)}</p>` : ''}
+                  ${it.summary ? `<p class="fb-item-summary"><strong>まとめ：</strong>${escapeHtml(it.summary)}</p>` : ''}
+                  ${it.egmSummary ? `<p class="fb-item-egm-note"><strong>レビュー結果：</strong>${escapeHtml(it.egmSummary)}</p>` : ''}
                   ${
                     it.error
                       ? `<div class="fb-alert-error" role="alert">${escapeHtml(it.error)}</div>`
@@ -866,14 +974,14 @@ export function createFeedbackOverlay({
                            ${
                              canRetry
                                ? `<button type="button" class="btn" data-fb-action="retry-item" data-fb-id="${escapeHtml(it.id)}" data-testid="feedback-retry-${escapeHtml(it.id)}">
-                                    ↻ Retry Auto-Implement
+                                    ↻ 自動実装をやりなおす
                                   </button>`
                                : ''
                            }
                            ${
                              canCancel
                                ? `<button type="button" class="btn" data-fb-action="cancel-item" data-fb-id="${escapeHtml(it.id)}" data-testid="feedback-cancel-${escapeHtml(it.id)}">
-                                    ✕ Cancel &amp; Unblock
+                                    ✕ キャンセルして解除
                                   </button>`
                                : ''
                            }
@@ -889,20 +997,20 @@ export function createFeedbackOverlay({
         <aside class="fb-drawer" data-testid="feedback-drawer" role="dialog" aria-modal="true" aria-labelledby="fb-drawer-title" tabindex="-1">
           <div class="fb-drawer-head">
             <div>
-              <h2 id="fb-drawer-title">💬 Feedback &amp; Auto-Publish</h2>
-              <p class="fb-modal-sub">Subagent → Elephant-Goldfish Review → Tests → Commit &amp; Live Reload</p>
+              <h2 id="fb-drawer-title">💬 フィードバックと自動公開</h2>
+              <p class="fb-modal-sub">実装 → レビュー検証 → テスト → 自動反映</p>
             </div>
             <button type="button" class="btn" data-fb-action="close-modal" data-testid="feedback-drawer-close-btn">
-              ✕ Close
+              ✕ とじる
             </button>
           </div>
 
           <div class="fb-drawer-toolbar">
             <button type="button" class="btn btn-primary" data-fb-action="new-region" data-testid="feedback-new-region-btn">
-              🎯 + Select Region
+              🎯 ＋ 範囲を選択
             </button>
             <span class="fb-dispatcher-pill ${dispatcherConfigured ? 'is-ready' : 'is-warn'}" data-testid="feedback-dispatcher-status">
-              ${dispatcherConfigured ? '● Autonomous Worker Ready' : '○ Worker Env Pending'}
+              ${dispatcherConfigured ? '● 自動ワーカー待機中' : '○ ワーカー設定待ち'}
             </span>
           </div>
 
@@ -910,11 +1018,11 @@ export function createFeedbackOverlay({
             showReloadBanner
               ? `<div class="fb-reload-banner" role="status" aria-live="polite" data-testid="feedback-drawer-reload-banner">
                    <div>
-                     <strong>✨ ${escapeHtml(publishedToastItem.id)} is published!</strong>
+                     <strong>✨ ${escapeHtml(publishedToastItem.id)} が公開されました！</strong>
                      <span>${
                        ready
-                         ? 'Reload the app to load the latest verified update.'
-                         : 'Server is restarting with the verified commit…'
+                         ? '再読み込みして最新の更新を反映できます。'
+                         : 'サーバーを再起動して反映しています…'
                      }</span>
                    </div>
                    <button
@@ -925,7 +1033,7 @@ export function createFeedbackOverlay({
                      ${ready ? '' : 'disabled'}
                      aria-disabled="${ready ? 'false' : 'true'}"
                    >
-                     ${ready ? '🔄 Reload App' : '⏳ Restarting…'}
+                     ${ready ? '🔄 再読み込み' : '⏳ 再起動中…'}
                    </button>
                  </div>`
               : ''

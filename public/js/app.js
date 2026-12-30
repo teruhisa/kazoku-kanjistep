@@ -28,6 +28,7 @@ import {
 import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
+import { localizeErrorMessageJa } from './uiErrorMessages.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
 import { renderGradeAwareUiJaHtml } from '../../src/domain/uiFurigana.js';
@@ -125,8 +126,11 @@ audioPlayer.subscribe(({ soundEnabled, isSpeaking }) => {
   const soundBtn = rootEl?.querySelector('[data-testid="sound-toggle-btn"]');
   if (soundBtn) {
     soundBtn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+    soundBtn.setAttribute('aria-label', soundEnabled ? 'おとを オフにする' : 'おとを オンにする');
     soundBtn.textContent = soundEnabled ? '🔊' : '🔇';
-    soundBtn.title = soundEnabled ? 'Sound & Chimes ON (tap to mute)' : 'Sound & Chimes OFF (tap to unmute)';
+    soundBtn.title = soundEnabled
+      ? 'おと・チャイム：オン（おすと オフ）'
+      : 'おと・チャイム：オフ（おすと オン）';
   }
   const listenBtn = rootEl?.querySelector('[data-testid="listen-sentence-btn"]');
   if (listenBtn) {
@@ -198,10 +202,10 @@ function syncGiveUpButtonInPlace() {
   btn.classList.toggle('is-armed', giveUpArmed);
   if (giveUpArmed) {
     btn.textContent = isWriting
-      ? '⚠️ Tap again · Show Stroke Order'
-      : '⚠️ Tap again · Show Reading';
+      ? '⚠️ もう1かいおす・かきじゅんをみる'
+      : '⚠️ もう1かいおす・よみかたをみる';
   } else {
-    btn.textContent = isWriting ? '🏳️ Give Up (Stroke Order)' : '🏳️ Give Up (Reading)';
+    btn.textContent = isWriting ? '🏳️ こたえをみる（かきじゅん）' : '🏳️ こたえをみる（よみかた）';
   }
 }
 
@@ -313,10 +317,7 @@ function dispatchCommand(
     });
     return true;
   } catch (err) {
-    const errMessage =
-      err instanceof Error && err.message
-        ? err.message
-        : 'Unable to complete that action. Please try again.';
+    const errMessage = localizeErrorMessageJa(err instanceof Error ? err.message : '');
     if (typeof onError === 'function') {
       onError(errMessage);
     } else {
@@ -354,8 +355,8 @@ function renderInlineErrorBanner() {
         class="mini-btn inline-error-close-btn"
         data-action="dismiss-inline-error"
         data-testid="dismiss-inline-error-btn"
-        aria-label="Close error message">
-        ✕ Close
+        aria-label="エラーメッセージを とじる">
+        ✕ とじる
       </button>
     </div>`;
 }
@@ -727,8 +728,8 @@ function isTeacherOverlayCurrentlyVisible(writingExercise) {
   return writingExercise.boxes.some((box) => shouldShowTeacherOverlayForBox(box));
 }
 
-const EMPTY_BOXES_CHECK_HINT = 'Write in every character box to check';
-const EMPTY_READING_CHECK_HINT = 'Type the reading before checking.';
+const EMPTY_BOXES_CHECK_HINT = 'すべてのマスに かいてから チェックしてね';
+const EMPTY_READING_CHECK_HINT = 'よみかたを いれてから チェックしてね';
 
 function syncReadingSubmitButtonState(rawValue) {
   const submitBtn = rootEl.querySelector('[data-testid="reading-submit-btn"]');
@@ -800,7 +801,7 @@ function syncCheckWritingButtonState() {
     const showHint = !locked && !allDrawn && totalBoxes > 0;
     hintEl.hidden = !showHint;
     if (showHint) {
-      hintEl.textContent = `${drawnCount}/${totalBoxes} boxes · Write in every box`;
+      hintEl.textContent = `${drawnCount}/${totalBoxes}マス・すべてのマスに かいてね`;
     }
   }
 
@@ -831,7 +832,7 @@ function syncTeacherOverlayInPlace(writingExercise) {
   if (traceToggle) {
     traceToggle.classList.toggle('active', teacherOverlayVisible);
     traceToggle.setAttribute('aria-pressed', teacherOverlayVisible ? 'true' : 'false');
-    traceToggle.textContent = `👻 ${teacherOverlayVisible ? 'Hide Teacher Guide' : 'Show Teacher Guide'}`;
+    traceToggle.textContent = `👻 ${teacherOverlayVisible ? 'おてほんを かくす' : 'おてほんを みる'}`;
   }
 }
 
@@ -845,7 +846,7 @@ function syncFeedbackTriggerBadge() {
   } else if (feedbackBadgeState.hasUpdateReady) {
     badgeEl.hidden = false;
     badgeEl.className = 'feedback-badge is-ready';
-    badgeEl.textContent = 'New';
+    badgeEl.textContent = '新';
   } else {
     badgeEl.hidden = true;
     badgeEl.textContent = '';
@@ -865,12 +866,12 @@ function renderTopbar(payload, designSlug) {
         <div class="brand-group">
           <div class="brand-mark" style="width:32px;height:32px;font-size:16px;">漢</div>
           <div>
-            <h1 class="brand-title" style="font-size:14px;">${escapeHtml(payload.designCandidate.name)}</h1>
-            <p class="brand-sub">${escapeHtml(payload.designCandidate.japaneseName)} · Live Interactive Prototype</p>
+            <h1 class="brand-title" style="font-size:14px;">${escapeHtml(payload.designCandidate.japaneseName)}</h1>
+            <p class="brand-sub">インタラクティブ みほん</p>
           </div>
         </div>
         <div class="topbar-controls">
-          <span class="furigana-rule-pill">MEXT G1–G6 · 1,026 Kanji</span>
+          <span class="furigana-rule-pill">小学1〜6年生・1,026字</span>
         </div>
       </header>`;
   }
@@ -884,7 +885,7 @@ function renderTopbar(payload, designSlug) {
         data-design-slug="${escapeHtml(d.slug)}"
         data-testid="design-switch-${escapeHtml(d.finalistKey)}"
         aria-pressed="${d.slug === designSlug ? 'true' : 'false'}">
-        ${escapeHtml(d.finalistKey)}: ${escapeHtml(d.slug === 'kokugo-notebook' ? 'Notebook' : d.slug === 'pencil-workbench' ? 'Pencil Split' : 'Bento')}
+        ${escapeHtml(d.finalistKey)}: ${escapeHtml(d.slug === 'kokugo-notebook' ? 'ノート' : d.slug === 'pencil-workbench' ? '2がめん' : 'べんとう')}
       </button>`
     )
     .join('');
@@ -893,19 +894,19 @@ function renderTopbar(payload, designSlug) {
   const builderControls = BUILDER_MODE
     ? `
       <div class="topbar-controls builder-controls" data-testid="builder-controls">
-        <div class="design-switcher" role="group" aria-label="Switch Top 3 Product Designs">
+        <div class="design-switcher" role="group" aria-label="デザインを えらぶ">
           ${designButtons}
         </div>
         <a class="studio-link" href="/prototypes" data-testid="open-prototypes-link">
-          ✦ 10→3 Design Studio
+          ✦ デザインスタジオ
         </a>
         <button type="button"
           class="studio-link feedback-trigger-btn"
           data-action="open-feedback"
           data-testid="feedback-trigger-btn"
           aria-haspopup="dialog"
-          title="Select a UI region to request an automatic improvement">
-          💬 Feedback
+          title="がめんの ぶぶんを えらんで かいぜんを リクエスト">
+          💬 フィードバック
           <span class="feedback-badge" data-testid="feedback-badge" hidden></span>
         </button>
       </div>`
@@ -923,7 +924,7 @@ function renderTopbar(payload, designSlug) {
         <div class="brand-mark">漢</div>
         <div class="brand-copy">
           <h1 class="brand-title">${renderUiJa('{小学生|しょうがくせい}かんじ{学習|がくしゅう}', payload.preferences.grade)}</h1>
-          ${BUILDER_MODE ? '<p class="brand-sub">MEXT 2020 Curriculum (Grades 1–6 · Builder Mode)</p>' : ''}
+          ${BUILDER_MODE ? '<p class="brand-sub">文部科学省 2020年度版（小学1〜6年生・ビルダーモード）</p>' : ''}
         </div>
         <button type="button"
           class="mobile-grade-trigger"
@@ -931,8 +932,8 @@ function renderTopbar(payload, designSlug) {
           data-hub-tab="grade"
           data-testid="mobile-grade-trigger"
           aria-expanded="${rewardsHubOpen && rewardsHubTab === 'grade' ? 'true' : 'false'}"
-          aria-label="${escapeHtml(activeGradeObj.shortJa)}${progressShort ? ` ${progressShort}` : ''} — Open Parent Hub to change grade (${escapeHtml(activeGradeObj.labelEn)})"
-          title="Parent Hub: change grade (parent check required)">
+          aria-label="${escapeHtml(activeGradeObj.shortJa)}${progressShort ? ` ${progressShort}` : ''} — おとなページを ひらいて 学年を かえる"
+          title="おとなページ：学年を かえる（おとなかくにんが 必要）">
           <span aria-hidden="true">🔒</span>
           <span>${escapeHtml(activeGradeObj.shortJa)}</span>
           ${progressShort ? `<span class="mobile-grade-progress">${escapeHtml(progressShort)}</span>` : ''}
@@ -940,14 +941,14 @@ function renderTopbar(payload, designSlug) {
       </div>
 
       <div class="topbar-kid-actions">
-        <div class="gamify-pills" role="group" aria-label="Coins and Study Streak">
+        <div class="gamify-pills" role="group" aria-label="コインと れんぞく学習">
           <button type="button"
             class="coin-wallet-btn"
             data-action="open-rewards-hub"
             data-hub-tab="rewards"
             data-testid="rewards-hub-toggle"
             aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
-            title="Open Parent Reward Shop (exchange coins for TV time & treats)">
+            title="おとなのごほうびショップを ひらく（コインを ごほうびと 交換）">
             <span class="coin-wallet-icon" aria-hidden="true">🪙</span>
             <strong class="coin-wallet-count" data-testid="topbar-coin-count">${coins}</strong>
           </button>
@@ -957,7 +958,7 @@ function renderTopbar(payload, designSlug) {
             data-hub-tab="calendar"
             data-testid="streak-calendar-toggle"
             aria-expanded="${rewardsHubOpen && rewardsHubTab === 'calendar' ? 'true' : 'false'}"
-            title="Open Parent Learning Streak Calendar">
+            title="学習カレンダーを ひらく">
             <span aria-hidden="true">🔥</span>
             <strong data-testid="topbar-streak-count">${streakDays}日</strong>
           </button>
@@ -977,8 +978,8 @@ function renderTopbar(payload, designSlug) {
           data-action="toggle-sound"
           data-testid="sound-toggle-btn"
           aria-pressed="${soundOn ? 'true' : 'false'}"
-          aria-label="${soundOn ? 'Mute sound and chimes' : 'Unmute sound and chimes'}"
-          title="${soundOn ? 'Sound & Chimes ON (tap to mute)' : 'Sound & Chimes OFF (tap to unmute)'}">
+          aria-label="${soundOn ? 'おとを オフにする' : 'おとを オンにする'}"
+          title="${soundOn ? 'おと・チャイム：オン（おすと オフ）' : 'おと・チャイム：オフ（おすと オン）'}">
           ${soundOn ? '🔊' : '🔇'}
         </button>
       </div>
@@ -990,14 +991,14 @@ function renderCurriculumBar(payload) {
   const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
   const progressShort = formatSessionCardPosition(payload);
   const countText = BUILDER_MODE
-    ? `G${activeGradeObj.grade} (${activeGradeObj.mextKanjiCount})`
+    ? `${activeGradeObj.grade}年 (${activeGradeObj.mextKanjiCount}字)`
     : progressShort;
   const indicatorAriaLabel = BUILDER_MODE
-    ? `Current grade: ${activeGradeObj.shortJa} ${activeGradeObj.labelEn} (${activeGradeObj.mextKanjiCount} MEXT kanji)`
-    : `Current grade: ${activeGradeObj.shortJa} ${activeGradeObj.labelEn}${progressShort ? `, card ${progressShort}` : ''}`;
+    ? `いまの学年：${activeGradeObj.shortJa}（${activeGradeObj.labelJa}・漢字${activeGradeObj.mextKanjiCount}字）`
+    : `いまの学年：${activeGradeObj.shortJa}${progressShort ? `・もんだい ${progressShort}` : ''}`;
 
   return `
-    <section class="curriculum-bar" aria-label="Mode and Buddy Controls">
+    <section class="curriculum-bar" aria-label="モードと なかまの せってい">
       <div class="curriculum-grade-group">
         <div class="current-grade-pill"
           role="status"
@@ -1015,15 +1016,15 @@ function renderCurriculumBar(payload) {
                  data-hub-tab="grade"
                  data-testid="parent-hub-grade-toggle"
                  aria-expanded="${rewardsHubOpen && rewardsHubTab === 'grade' ? 'true' : 'false'}"
-                 aria-label="おとな — Open Parent Hub to change grade"
-                 title="Parent Hub: change grade (parent check required)">
+                 aria-label="おとな — おとなページを ひらいて 学年を かえる"
+                 title="おとなページ：学年を かえる（おとなかくにんが 必要）">
                  <span aria-hidden="true">🔒</span>
                  <span>おとな</span>
                </button>`
         }
       </div>
       <div class="mode-bank-group">
-        <div class="mode-segment" role="tablist" aria-label="Learning Mode">
+        <div class="mode-segment" role="tablist" aria-label="がくしゅうモード">
           <button type="button"
             class="mode-btn ${payload.preferences.mode === 'reading' ? 'active' : ''}"
             role="tab"
@@ -1031,7 +1032,7 @@ function renderCurriculumBar(payload) {
             data-action="set-mode"
             data-mode="reading"
             data-testid="mode-btn-reading">
-            📖 ${renderUiJa('{読|よ}み', payload.preferences.grade)} · Read
+            📖 ${renderUiJa('{読|よ}み', payload.preferences.grade)}
           </button>
           <button type="button"
             class="mode-btn ${payload.preferences.mode === 'writing' ? 'active' : ''}"
@@ -1040,7 +1041,7 @@ function renderCurriculumBar(payload) {
             data-action="set-mode"
             data-mode="writing"
             data-testid="mode-btn-writing">
-            ✏️ ${renderUiJa('{書|か}き', payload.preferences.grade)} · Write
+            ✏️ ${renderUiJa('{書|か}き', payload.preferences.grade)}
           </button>
         </div>
         ${renderCompanionSwitcher(payload)}
@@ -1069,11 +1070,11 @@ function renderGardenRibbon(payload) {
   return `
     <div class="garden-ribbon" data-testid="bento-garden-ribbon">
       <div>
-        <strong>🌸 ${escapeHtml(g.labelEn)} Garden · ${escapeHtml(g.motifJa)} (${escapeHtml(g.motif)})</strong>
-        <span style="color:var(--ink-muted);margin-left:8px;">MEXT ${g.mextKanjiCount} kanji year</span>
+        <strong>🌸 ${escapeHtml(g.labelJa)}の にわ・${escapeHtml(g.motifJa)}</strong>
+        <span style="color:var(--ink-muted);margin-left:8px;">かんじ ${g.mextKanjiCount}字</span>
       </div>
       <div>
-        <strong>${masteredTotal} / ${maxTotal}</strong> clean recalls watered
+        <strong>${masteredTotal} / ${maxTotal}</strong> せいかい
       </div>
     </div>`;
 }
@@ -1083,12 +1084,12 @@ function renderCompanionSwitcher(payload) {
   const companion = payload.companion;
   const activeMode = companion?.mode || 'none';
   const modes = companion?.availableModes || [
-    { id: 'none', labelJa: '通常', labelEn: 'Classic', icon: '📘' },
-    { id: 'cat', labelJa: 'ねこ', labelEn: 'Chubby Cat', icon: '🐱' },
-    { id: 'corgi', labelJa: 'コーギー', labelEn: 'Corgi', icon: '🐶' },
+    { id: 'none', labelJa: 'なし', icon: '📘' },
+    { id: 'cat', labelJa: 'ねこ', icon: '🐱' },
+    { id: 'corgi', labelJa: 'コーギー', icon: '🐶' },
   ];
   return `
-    <div class="companion-switcher" role="group" aria-label="Study Buddy Mode (ねこ・コーギー)" data-testid="companion-switcher">
+    <div class="companion-switcher" role="group" aria-label="いっしょに べんきょうする なかま（ねこ・コーギー）" data-testid="companion-switcher">
       ${modes
         .map(
           (m) => `
@@ -1117,18 +1118,17 @@ function renderCompanionBuddy(companion, effectiveGrade = 1) {
         class="companion-avatar-btn"
         data-action="pet-companion"
         data-testid="companion-pet-btn"
-        aria-label="${escapeHtml(companion.nameJa)}をなでる (Pet ${escapeHtml(companion.nameEn)})"
-        title="なでてみて♪ / Tap to pet">
+        aria-label="${escapeHtml(companion.nameJa)}を なでる"
+        title="なでてみて♪">
         ${renderCompanionMascotSvg(mode, mood)}
         <span class="companion-sparkle" aria-hidden="true">${sparkle}</span>
       </button>
       <div class="companion-bubble" data-testid="companion-speech">
         <div class="companion-bubble-head">
           <span class="companion-name-pill">${escapeHtml(companion.nameJa)}</span>
-          <span class="companion-pet-hint">なでてみて♪ · Tap to pet</span>
+          <span class="companion-pet-hint">なでてみて♪</span>
         </div>
         <p class="companion-speech-ja" data-testid="companion-speech-ja">${renderUiJa(companion.speechJaAnnotated || companion.speechJa, effectiveGrade)}</p>
-        <p class="companion-speech-en" data-testid="companion-speech-en">${escapeHtml(companion.speechEn)}</p>
       </div>
     </div>`;
 }
@@ -1143,13 +1143,13 @@ function renderSessionStrip(payload) {
   const isReinf = sp.source === 'reinforcement';
   const isPrevReview = sp.source === 'previous_review';
 
-  let badgeLabel = `📚 ${escapeHtml(payload.activeGradeMeta.labelJa)} (${escapeHtml(payload.activeGradeMeta.labelEn)})`;
+  let badgeLabel = `📚 ${escapeHtml(payload.activeGradeMeta.labelJa)}`;
   let badgeClass = 'session-badge';
   if (isPrevReview) {
-    badgeLabel = `🔁 ${renderUiJa('{前回|ぜんかい}の れんしゅう', payload.preferences.grade)} (Review)`;
+    badgeLabel = `🔁 ${renderUiJa('{前回|ぜんかい}の れんしゅう', payload.preferences.grade)}`;
     badgeClass = 'session-badge prev-review';
   } else if (isReinf) {
-    badgeLabel = '🔁 れんしゅうリスト · Practice List';
+    badgeLabel = '🔁 れんしゅうリスト';
     badgeClass = 'session-badge reinforcement';
   }
 
@@ -1158,9 +1158,7 @@ function renderSessionStrip(payload) {
       ? `<span class="combo-pill" data-testid="combo-streak-pill">🔥 ${sp.comboStreak}れんぞく</span>`
       : '';
   const transitionBanner = !sp.finished ? sp.sectionTransitionBanner || null : null;
-  const hasTransition = Boolean(
-    transitionBanner && (transitionBanner.messageJa || transitionBanner.messageEn)
-  );
+  const hasTransition = Boolean(transitionBanner && transitionBanner.messageJa);
   const transitionNoticeHtml = hasTransition
     ? renderSessionTransitionNotice(transitionBanner)
     : '';
@@ -1172,13 +1170,13 @@ function renderSessionStrip(payload) {
           <span class="${badgeClass}" data-testid="session-source-badge">
             ${badgeLabel}
           </span>
-          <span>Card <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
+          <span>もんだい <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
           ${comboBadge}
-          ${isReinf || isPrevReview ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">Return to Grade ${payload.preferences.grade}</button>` : ''}
+          ${isReinf || isPrevReview ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">${payload.preferences.grade}年生に もどる</button>` : ''}
         </div>
         <div class="progress-track"
           role="progressbar"
-          aria-label="Session progress"
+          aria-label="もんだいの すすみぐあい"
           aria-valuemin="0"
           aria-valuemax="100"
           aria-valuenow="${pct}">
@@ -1218,15 +1216,15 @@ function renderSessionOrderBar(payload) {
     <div id="session-order-bar"
       class="session-order-bar ${mobileOrderBarOpen ? 'is-mobile-open' : ''}"
       data-testid="session-order-bar">
-      <div class="session-order-group" role="group" aria-label="Chained Reading and Writing Order">
-        <span class="order-bar-label">1セッション連携:</span>
+      <div class="session-order-group" role="group" aria-label="読みと 書きの じゅんばん">
+        <span class="order-bar-label">じゅんばん:</span>
         ${orderButtons}
         <button type="button"
           class="order-pill flip-pill ${splitFlipped ? 'active' : ''}"
           data-action="toggle-split-flip"
           data-testid="flip-split-btn"
           aria-pressed="${splitFlipped ? 'true' : 'false'}"
-          title="Flip Reading and Writing kanji sets (always 0 kanji overlap)">
+          title="読みと 書きの セットを いれかえる（かんじ かさなり 0）">
           🔄 ${splitFlipped ? 'セットB/A' : 'セット入替'}
         </button>
       </div>
@@ -1253,7 +1251,7 @@ function renderSessionOrderBar(payload) {
 }
 
 function renderSessionTransitionNotice(banner) {
-  if (!banner || (!banner.messageJa && !banner.messageEn)) return '';
+  if (!banner || !banner.messageJa) return '';
   return `
     <div class="session-transition-notice"
       data-testid="session-transition-notice"
@@ -1264,8 +1262,7 @@ function renderSessionTransitionNotice(banner) {
       aria-atomic="true">
       <span class="session-transition-icon" aria-hidden="true">🎉</span>
       <span class="session-transition-copy">
-        ${banner.messageJa ? `<strong>${escapeHtml(banner.messageJa)}</strong>` : ''}
-        ${banner.messageEn ? `<span class="session-transition-en">${escapeHtml(banner.messageEn)}</span>` : ''}
+        <strong>${escapeHtml(banner.messageJa)}</strong>
       </span>
     </div>`;
 }
@@ -1275,14 +1272,14 @@ function renderHintPanel(card) {
   return `
     <div class="hint-panel" data-testid="english-hint-panel">
       <div class="hint-panel-header">
-        <span>💡 English Hint Mode</span>
-        <span>Vocab: ${escapeHtml(card.hint.vocabMeaningEn)}</span>
+        <span>💡 えいごヒント</span>
+        <span>いみ：${escapeHtml(card.hint.vocabMeaningEn)}</span>
       </div>
       <p class="hint-sentence-en" data-testid="english-hint-sentence">${escapeHtml(card.hint.sentenceEn)}</p>
-      <p class="hint-vocab-en" data-testid="english-hint-target">Target word: <strong>${escapeHtml(card.mode === 'writing' ? card.targetReading : card.targetSurface)}</strong> = ${escapeHtml(card.hint.vocabMeaningEn)}</p>
+      <p class="hint-vocab-en" data-testid="english-hint-target">もんだいのことば：<strong>${escapeHtml(card.mode === 'writing' ? card.targetReading : card.targetSurface)}</strong> ＝ ${escapeHtml(card.hint.vocabMeaningEn)}</p>
       ${
         card.attempt.recordedInBank
-          ? '<span class="hint-bank-note">★ Saved to Learning Bank so you can practice it again without hints.</span>'
+          ? '<span class="hint-bank-note">★ ヒントをつかったので れんしゅうリストに いれたよ。</span>'
           : ''
       }
     </div>`;
@@ -1294,39 +1291,34 @@ function formatAutoAdvanceCopy(snap) {
     return {
       labelJa: '',
       countdownJa: '',
-      subEn: '',
-      ariaProgressLabel: 'Auto-advance countdown',
+      ariaProgressLabel: 'じどうですすむ カウントダウン',
     };
   }
   if (snap.status === 'disabled') {
     return {
-      labelJa: '自動すすみ',
+      labelJa: 'じどうですすむ',
       countdownJa: 'オフ',
-      subEn: `(${target.disabledLabelEn})`,
-      ariaProgressLabel: 'Auto-advance off',
+      ariaProgressLabel: 'じどうですすむ オフ',
     };
   }
   if (snap.status === 'paused') {
     return {
       labelJa: target.labelJa,
-      countdownJa: `いちじていし (${snap.remainingSeconds}びょう)`,
-      subEn: `(${target.pausedLabelEn} · ${snap.remainingSeconds}s)`,
-      ariaProgressLabel: `${target.pausedLabelEn} with ${snap.remainingSeconds} seconds remaining`,
+      countdownJa: `いちじていし（${snap.remainingSeconds}びょう）`,
+      ariaProgressLabel: `${target.labelJa} いちじていし（のこり${snap.remainingSeconds}びょう）`,
     };
   }
   if (snap.status === 'fired') {
     return {
       labelJa: 'すすんでいます…',
       countdownJa: '0びょう',
-      subEn: '(Advancing…)',
-      ariaProgressLabel: 'Advancing now',
+      ariaProgressLabel: 'つぎへ すすんでいます',
     };
   }
   return {
     labelJa: target.labelJa,
     countdownJa: `${snap.remainingSeconds}びょう`,
-    subEn: `(${target.labelEn} ${snap.remainingSeconds}s)`,
-    ariaProgressLabel: `${target.labelEn} ${snap.remainingSeconds} seconds`,
+    ariaProgressLabel: `${target.labelJa} ${snap.remainingSeconds}びょう`,
   };
 }
 
@@ -1360,13 +1352,13 @@ function getAutoAdvanceAnnouncement(snap) {
   const prevStatus = lastAutoAdvanceAnnouncementStatus;
   lastAutoAdvanceAnnouncementStatus = snap.status;
   if (snap.status === 'paused') {
-    return `Auto-advance paused with ${snap.remainingSeconds} seconds remaining.`;
+    return `じどうですすむのを いちじていししました（のこり${snap.remainingSeconds}びょう）。`;
   }
   if (snap.status === 'disabled') {
-    return 'Auto-advance turned off.';
+    return 'じどうですすむを オフにしました。';
   }
   if (snap.status === 'running' && (prevStatus === 'paused' || prevStatus === 'disabled')) {
-    return `Auto-advance resumed. ${snap.targetMeta?.labelEn || 'Next in'} ${snap.remainingSeconds} seconds.`;
+    return `じどうですすむを さいかいしました。${snap.targetMeta?.labelJa || 'つぎまで'} ${snap.remainingSeconds}びょう。`;
   }
   return '';
 }
@@ -1378,12 +1370,12 @@ function renderAutoAdvanceBar(snap) {
   const isDisabled = snap.status === 'disabled';
   const isFired = snap.status === 'fired';
   const runHidden = isDisabled || isFired;
-  const runLabel = isPaused ? '▶ Resume' : '⏸ Pause';
-  const runAriaLabel = isPaused ? 'Resume auto-advance' : 'Pause auto-advance';
-  const prefLabel = snap.enabled ? 'Auto: ON' : 'Auto: OFF';
+  const runLabel = isPaused ? '▶ さいかい' : '⏸ いちじていし';
+  const runAriaLabel = isPaused ? 'じどうですすむのを さいかい' : 'じどうですすむのを いちじていし';
+  const prefLabel = snap.enabled ? 'じどう：オン' : 'じどう：オフ';
   const prefAriaLabel = snap.enabled
-    ? 'Auto: ON — click to turn auto-advance off.'
-    : 'Auto: OFF — click to turn auto-advance on.';
+    ? 'じどう：オン（おすと オフ）'
+    : 'じどう：オフ（おすと オン）';
   const ratio = Number.isFinite(snap.progressRatio) ? snap.progressRatio : 0;
 
   return `
@@ -1394,7 +1386,6 @@ function renderAutoAdvanceBar(snap) {
         <div class="auto-advance-copy" aria-live="off">
           <span class="auto-advance-label" data-testid="auto-advance-label">${escapeHtml(copy.labelJa)}</span>
           <strong class="auto-advance-countdown" data-testid="auto-advance-countdown">${escapeHtml(copy.countdownJa)}</strong>
-          <span class="auto-advance-sub" data-testid="auto-advance-sub">${escapeHtml(copy.subEn)}</span>
         </div>
         <div class="auto-advance-track"
           role="progressbar"
@@ -1450,8 +1441,6 @@ function syncAutoAdvanceUiInPlace() {
   if (labelEl) labelEl.textContent = copy.labelJa;
   const countEl = bar.querySelector('[data-testid="auto-advance-countdown"]');
   if (countEl) countEl.textContent = copy.countdownJa;
-  const subEl = bar.querySelector('[data-testid="auto-advance-sub"]');
-  if (subEl) subEl.textContent = copy.subEn;
 
   const trackEl = bar.querySelector('[data-testid="auto-advance-progress"]');
   if (trackEl) {
@@ -1468,20 +1457,20 @@ function syncAutoAdvanceUiInPlace() {
   const runBtn = bar.querySelector('[data-testid="auto-advance-toggle-run-btn"]');
   if (runBtn) {
     runBtn.hidden = isDisabled || isFired;
-    runBtn.textContent = isPaused ? '▶ Resume' : '⏸ Pause';
+    runBtn.textContent = isPaused ? '▶ さいかい' : '⏸ いちじていし';
     runBtn.setAttribute('aria-pressed', isPaused ? 'true' : 'false');
-    runBtn.setAttribute('aria-label', isPaused ? 'Resume auto-advance' : 'Pause auto-advance');
+    runBtn.setAttribute('aria-label', isPaused ? 'じどうですすむのを さいかい' : 'じどうですすむのを いちじていし');
   }
 
   const prefBtn = bar.querySelector('[data-testid="auto-advance-pref-btn"]');
   if (prefBtn) {
-    prefBtn.textContent = snap.enabled ? 'Auto: ON' : 'Auto: OFF';
+    prefBtn.textContent = snap.enabled ? 'じどう：オン' : 'じどう：オフ';
     prefBtn.setAttribute('aria-pressed', snap.enabled ? 'true' : 'false');
     prefBtn.setAttribute(
       'aria-label',
       snap.enabled
-        ? 'Auto: ON — click to turn auto-advance off.'
-        : 'Auto: OFF — click to turn auto-advance on.'
+        ? 'じどう：オン（おすと オフ）'
+        : 'じどう：オフ（おすと オン）'
     );
   }
 
@@ -1511,7 +1500,6 @@ function renderFeedbackBanner(attempt, companion = null, autoAdvanceSnapshot = n
         ${isCorrect ? renderCompanionStampSvg(companion?.stampKind) : ''}
         <div style="flex:1;min-width:0;">
           <p class="feedback-ja">${renderUiJa(attempt.feedbackJaAnnotated || attempt.feedbackJa, effectiveGrade)}</p>
-          <p class="feedback-en">${escapeHtml(attempt.feedbackEn)}</p>
           ${coinHtml}
         </div>
       </div>
@@ -1525,13 +1513,13 @@ function renderMorphemeTiles(card) {
     return '';
   }
   const showChars = card.mode === 'reading' || card.attempt.canAdvance;
-  const showMeanings = card.hint.visible || card.attempt.canAdvance;
+  const showMeanings = card.hint.visible;
   const chips = card.kanjiNotes
     .map(
       (n) => `
       <span class="morpheme-chip">
         <span class="morpheme-char">${showChars ? escapeHtml(n.char) : '？'}</span>
-        <span class="morpheme-grade">G${n.grade}</span>
+        <span class="morpheme-grade">小${n.grade}</span>
         ${showMeanings ? `<span class="morpheme-meaning">${escapeHtml(n.meaningEn)}</span>` : ''}
       </span>`
     )
@@ -1539,7 +1527,7 @@ function renderMorphemeTiles(card) {
 
   return `
     <div class="morpheme-row" data-testid="morpheme-tiles">
-      <span class="morpheme-label">Vocab context:</span>
+      <span class="morpheme-label">ことば：</span>
       <div class="morpheme-list">
         ${chips}
       </div>
@@ -1551,8 +1539,8 @@ function renderListenButton(card) {
   const isMasked = Boolean(card.audio.masked);
   const label = isMasked ? '🔊 きく ♪' : '🔊 きく';
   const title = isMasked
-    ? 'Listen to sentence (target kanji masked with chime ♪)'
-    : 'Listen to full Japanese sentence';
+    ? 'ぶんを きく（れんしゅうのかんじは チャイム♪）'
+    : 'ぶんを きく';
   return `
     <button type="button"
       class="listen-btn ${isMasked ? 'is-masked' : ''}"
@@ -1609,9 +1597,9 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
   const eyebrowHtml = BUILDER_MODE || EMBED_MODE
     ? `<div class="card-eyebrow">
          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
-           ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)} (${card.sentence.stats.outOfGradeCount} auto-furigana)
+           ✓ ${escapeHtml(card.sentence.furiganaRuleLabelJa || `${card.sentence.effectiveGrade}年生より上の かんじに ふりがなが つくよ`)}（${card.sentence.stats.outOfGradeCount}こ）
          </span>
-         <span class="furigana-rule-pill">Target: Grade ${card.itemGrade} · Reading</span>
+         <span class="furigana-rule-pill">たいしょう：小学${card.itemGrade}年・読み</span>
        </div>`
     : '';
 
@@ -1634,14 +1622,14 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
 
         <form class="reading-input-block" data-action="reading-form" autocomplete="off">
           <label class="reading-input-label" for="reading-text-input">
-            Type the reading in hiragana or romaji (e.g. sakura → さくら)
+            ひらがな または ローマじで よみかたを いれよう（れい：sakura → さくら）
           </label>
           <div class="reading-input-row">
             <input type="text"
               id="reading-text-input"
               class="reading-input"
               value="${escapeHtml(inputValue)}"
-              placeholder="Hiragana or romaji (ひらがな / romaji)…"
+              placeholder="ひらがな / ローマじ…"
               autocomplete="off"
               autocorrect="off"
               autocapitalize="none"
@@ -1658,14 +1646,14 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
                      class="btn btn-success"
                      data-action="next-item"
                      data-testid="next-item-btn">
-                     Next Sentence →
+                     つぎの ぶんへ →
                    </button>`
                 : `<button type="submit"
                      class="btn btn-primary"
                      data-testid="reading-submit-btn"
                      ${submitDisabled ? 'disabled' : ''}
                      aria-disabled="${submitDisabled ? 'true' : 'false'}"${!hasReadingInput ? ` title="${EMPTY_READING_CHECK_HINT}"` : ''}>
-                     Check
+                     チェック
                    </button>`
             }
           </div>
@@ -1679,8 +1667,8 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
           showChoices
             ? `<div class="choice-hint-section" data-testid="choice-hint-panel">
                  <div class="choice-hint-header">
-                   <span>🎯 4つのヒント · 4-Choice Hint</span>
-                   ${card.hint.visible ? '' : '<span class="choice-hint-bank-note">★ Saved to Practice List</span>'}
+                   <span>🎯 4つのヒント</span>
+                   ${card.hint.visible ? '' : '<span class="choice-hint-bank-note">★ れんしゅうリストに いれたよ</span>'}
                  </div>
                  <div class="reading-choices" data-testid="reading-choices">
                    ${choicesHtml}
@@ -1692,10 +1680,10 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
         <div class="action-bar split-action-bar">
           <div class="action-group">
             <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
-              💡 ${escapeHtml(card.hint.buttonLabel)}
+              💡 ${escapeHtml(card.hint.buttonLabelJa || (card.hint.visible ? 'えいごヒント ひょうじ中' : 'えいごヒント'))}
             </button>
             <button type="button" class="btn btn-hint" data-action="activate-choice-hint" data-testid="choice-hint-btn" aria-pressed="${ex.choiceHintVisible ? 'true' : 'false'}" ${ex.choiceHintVisible || locked ? 'disabled' : ''}>
-              🎯 ${escapeHtml(ex.choiceHintButtonLabel)}
+              🎯 ${escapeHtml(ex.choiceHintButtonLabelJa || (ex.choiceHintVisible ? '4たくヒント ひょうじ中' : '4たくヒント'))}
             </button>
           </div>
           <div class="secondary-escape-group">
@@ -1705,10 +1693,10 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
               data-testid="giveup-btn"
               data-giveup-armed="${giveUpArmed ? 'true' : 'false'}"
               ${locked ? 'disabled' : ''}>
-              ${giveUpArmed ? '⚠️ Tap again · Show Reading' : '🏳️ Give Up (Reading)'}
+              ${giveUpArmed ? '⚠️ もう1かいおす・よみかたをみる' : '🏳️ こたえをみる（よみかた）'}
             </button>
             <button type="button" class="btn btn-quiet-escape" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
-              ⏭ Skip
+              ⏭ スキップ
             </button>
           </div>
         </div>
@@ -1736,7 +1724,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
       const teacherLegend = box.showTeacherOverlay
         ? `<div class="box-teacher-legend" data-testid="box-teacher-legend-${box.boxIndex}"${showBoxTeacherOverlay ? '' : ' hidden'}>
              <span class="teacher-ink-dot" aria-hidden="true"></span>
-             <span>Teacher style behind your ink</span>
+             <span>うすいあかの おてほんが うしろに でているよ</span>
            </div>`
         : '';
       const circled = CIRCLED_NUMBERS[box.boxIndex] || `#${box.boxIndex + 1}`;
@@ -1744,7 +1732,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
         <div class="writing-box-wrapper" data-testid="writing-box-${box.boxIndex}">
           <div class="writing-box-label">
             <span class="writing-box-num">${circled}${box.revealed ? ` ${escapeHtml(box.char)}` : ''}</span>
-            <span data-stroke-counter="${box.boxIndex}">0 strokes</span>
+            <span data-stroke-counter="${box.boxIndex}">0かく</span>
           </div>
           <div class="kanji-canvas-frame">
             <canvas class="kanji-canvas" data-canvas-index="${box.boxIndex}" data-testid="kanji-canvas-${box.boxIndex}"></canvas>
@@ -1752,8 +1740,8 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
           </div>
           ${teacherLegend}
           <div class="box-mini-actions">
-            <button type="button" class="mini-btn" data-action="undo-box" data-box-index="${box.boxIndex}">↶ Undo</button>
-            <button type="button" class="mini-btn" data-action="clear-box" data-box-index="${box.boxIndex}">✕ Clear</button>
+            <button type="button" class="mini-btn" data-action="undo-box" data-box-index="${box.boxIndex}">↶ もどす</button>
+            <button type="button" class="mini-btn" data-action="clear-box" data-box-index="${box.boxIndex}">✕ けす</button>
           </div>
         </div>`;
     })
@@ -1763,9 +1751,9 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
   const eyebrowHtml = BUILDER_MODE || EMBED_MODE
     ? `<div class="card-eyebrow">
          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
-           ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)}
+           ✓ ${escapeHtml(card.sentence.furiganaRuleLabelJa || `${card.sentence.effectiveGrade}年生より上の かんじに ふりがなが つくよ`)}
          </span>
-         <span class="furigana-rule-pill" data-testid="writing-target-header">Write Vocab: 「${escapeHtml(card.targetReading)}」</span>
+         <span class="furigana-rule-pill" data-testid="writing-target-header">かくことば：「${escapeHtml(card.targetReading)}」</span>
        </div>`
     : `<div class="card-eyebrow kid-eyebrow">
          <span class="furigana-rule-pill" data-testid="writing-target-header">✏️ 「${escapeHtml(card.targetReading)}」を かこう</span>
@@ -1809,7 +1797,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
         <div class="action-bar split-action-bar" style="border-top:none;padding-top:4px;">
           <div class="action-group">
             <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
-              💡 ${escapeHtml(card.hint.buttonLabel)}
+              💡 ${escapeHtml(card.hint.buttonLabelJa || (card.hint.visible ? 'えいごヒント ひょうじ中' : 'えいごヒント'))}
             </button>
           </div>
           <div class="secondary-escape-group">
@@ -1819,10 +1807,10 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
               data-testid="giveup-btn"
               data-giveup-armed="${giveUpArmed ? 'true' : 'false'}"
               ${locked ? 'disabled' : ''}>
-              ${giveUpArmed ? '⚠️ Tap again · Show Stroke Order' : '🏳️ Give Up (Stroke Order)'}
+              ${giveUpArmed ? '⚠️ もう1かいおす・かきじゅんをみる' : '🏳️ こたえをみる（かきじゅん）'}
             </button>
             <button type="button" class="btn btn-quiet-escape" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
-              ⏭ Skip
+              ⏭ スキップ
             </button>
           </div>
         </div>
@@ -1831,7 +1819,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
       <section class="card canvas-pane" data-testid="writing-canvas-pane">
         <div class="writing-toolbar">
           <span class="pencil-badge" data-testid="grid-spec-label">
-            ${BUILDER_MODE || EMBED_MODE ? '✏️ Free-Form Apple Pencil / Touch · 4×4 Light Dotted Square Grid' : '✏️ 4×4 ますに かこう'}
+            ${BUILDER_MODE || EMBED_MODE ? '✏️ Apple Pencil・ゆび・4×4 てんせんマス' : '✏️ 4×4 ますに かこう'}
           </span>
           <div class="hand-controls">
             ${
@@ -1841,7 +1829,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      data-action="toggle-hand"
                      data-testid="swap-hand-btn"
                      aria-pressed="${payload.preferences.handPreference === 'left' ? 'true' : 'false'}">
-                     ⇄ ${payload.preferences.handPreference === 'left' ? 'Left-Hand' : 'Right-Hand'}
+                     ⇄ ${payload.preferences.handPreference === 'left' ? 'ひだりて' : 'みぎて'}
                    </button>`
                 : ''
             }
@@ -1850,7 +1838,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
               data-action="toggle-pencil-only"
               data-testid="pencil-only-toggle"
               aria-pressed="${payload.preferences.pencilOnly ? 'true' : 'false'}">
-              ✎ ${payload.preferences.pencilOnly ? 'Apple Pencil Only (ON)' : 'Pencil + Finger'}
+              ✎ ${payload.preferences.pencilOnly ? 'ペンだけ（オン）' : 'ペン＋ゆび'}
             </button>
             ${
               hasTeacherOverlay
@@ -1859,7 +1847,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      data-action="toggle-trace"
                      data-testid="trace-ghost-toggle"
                      aria-pressed="${teacherOverlayVisible ? 'true' : 'false'}">
-                     👻 ${teacherOverlayVisible ? 'Hide Teacher Guide' : 'Show Teacher Guide'}
+                     👻 ${teacherOverlayVisible ? 'おてほんを かくす' : 'おてほんを みる'}
                    </button>`
                 : ''
             }
@@ -1867,9 +1855,9 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
         </div>
 
         <div class="pencil-touch-alert" data-testid="pencil-only-touch-alert" role="alert"${touchRejectedBannerVisible ? '' : ' hidden'}>
-          <span>✏️ Apple Pencil Only is ON — finger drawing is paused.</span>
+          <span>✏️ ペンだけモード中 — ゆびでの かきこみを とめています。</span>
           <button type="button" class="mini-btn active" data-action="disable-pencil-only" data-testid="allow-finger-btn">
-            Allow Finger
+            ゆびも つかう
           </button>
         </div>
 
@@ -1885,7 +1873,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      class="btn btn-success"
                      data-action="next-item"
                      data-testid="next-item-btn">
-                     Next Word →
+                     つぎの ことばへ →
                    </button>
                    ${
                      ex.showStrokeOrderDemo
@@ -1895,7 +1883,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                             data-testid="check-trace-btn"
                             disabled
                             aria-disabled="true">
-                            ✏️ Check My Trace
+                            ✏️ なぞりがきを チェック
                           </button>`
                        : ''
                    }`
@@ -1906,18 +1894,18 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      disabled
                      aria-disabled="true"
                      title="${EMPTY_BOXES_CHECK_HINT}">
-                     ✓ Check My Kanji
+                     ✓ チェックする
                    </button>`
             }
             <span class="check-boxes-hint" data-testid="check-boxes-hint" aria-live="polite"${locked ? ' hidden' : ''}>
-              0/${ex.boxes.length} boxes · Write in every box
+              0/${ex.boxes.length}マス・すべてのマスに かいてね
             </span>
           </div>
         </div>
 
         ${
           tracePracticeMessage
-            ? `<div class="trace-practice-banner" data-testid="trace-practice-feedback" role="status">${escapeHtml(tracePracticeMessage)}</div>`
+            ? `<div class="trace-practice-banner" data-testid="trace-practice-feedback" role="status">${renderUiJa(tracePracticeMessage, effectiveGrade)}</div>`
             : ''
         }
 
@@ -1925,13 +1913,13 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
           ex.showStrokeOrderDemo
             ? `<div class="stroke-demo-section is-compact-tabs" data-testid="stroke-order-demo">
                  <div class="stroke-demo-title">
-                   <span data-testid="stroke-demo-heading">🖌️ かきじゅん (Stroke Order) — ${escapeHtml(card.targetSurface)}</span>
+                   <span data-testid="stroke-demo-heading">🖌️ かきじゅん — ${escapeHtml(card.targetSurface)}</span>
                    <div class="stroke-demo-title-actions">
-                     <div class="stroke-char-tabs" role="tablist" aria-label="Select kanji stroke order">
+                     <div class="stroke-char-tabs" role="tablist" aria-label="かきじゅんを みる かんじ">
                        ${strokeTabsHtml}
                      </div>
                      <button type="button" class="mini-btn stroke-replay-all-btn" data-action="replay-all-strokes" data-testid="replay-all-strokes-btn">
-                       ↻ Replay 1→${ex.boxes.length}
+                       ↻ ぜんぶみる 1→${ex.boxes.length}
                      </button>
                    </div>
                  </div>
@@ -1953,17 +1941,18 @@ function renderSessionComplete(payload) {
   const prevReview = payload.previousReview;
   const totalCoins = payload.rewards?.coins || 0;
   const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
-  const summaryText =
-    sp?.completionSummaryEn ||
+  const summaryJaAnnotated =
+    sp?.completionSummaryJaAnnotated ||
+    sp?.completionSummaryJa ||
     (isReinf
-      ? `Finished ${sp.totalItems} reinforcement ${payload.preferences.mode} items.`
-      : `Finished ${sp.totalItems} ${payload.preferences.mode} items for ${payload.activeGradeMeta.labelEn}.`);
+      ? `れんしゅうリスト（${payload.preferences.mode === 'writing' ? '{書|か}き' : '{読|よ}み'}）{全|ぜん}${sp.totalItems}もん かんりょう！`
+      : `${payload.preferences.grade}年生の${payload.preferences.mode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${sp.totalItems}もん かんりょう！`);
 
   const headingHtml = isSkippedAll
-    ? 'つぎは いっしょに やってみよう！ Ready to Try?'
+    ? 'つぎは いっしょに やってみよう！'
     : tier === 'effort'
-      ? 'よく がんばったね！ Nice Effort!'
-      : 'おつかれさま！Session Complete!';
+      ? 'よく がんばったね！'
+      : 'おつかれさま！';
 
   const completionHeroHtml = isSkippedAll
     ? '<div class="complete-nudge-icon" aria-hidden="true">🌱</div>'
@@ -1971,7 +1960,6 @@ function renderSessionComplete(payload) {
         sp?.completionStamp || {
           type: 'hanamaru',
           labelJa: 'はなまる',
-          labelEn: 'hanamaru',
           variant: payload.companion?.stampKind || 'hanamaru',
           tier,
         }
@@ -1983,21 +1971,21 @@ function renderSessionComplete(payload) {
       <h2>${headingHtml}</h2>
       ${renderCompanionBuddy(payload.companion, payload.preferences.grade)}
       <p style="color:var(--ink-muted);margin:0;" data-testid="session-complete-summary">
-        ${escapeHtml(summaryText)}
+        ${renderUiJa(summaryJaAnnotated, payload.preferences.grade)}
       </p>
       <div class="complete-stats">
         <div class="stat-pill coin-stat" data-testid="session-complete-coins">
           <strong>🪙 +${sp.coinsEarnedThisSession || 0}</strong>
-          <span>Coins Earned${sp.completionBonusCoins > 0 ? ` (incl. +${sp.completionBonusCoins} bonus)` : ''}</span>
+          <span>もらったコイン${sp.completionBonusCoins > 0 ? `（ボーナス +${sp.completionBonusCoins}）` : ''}</span>
         </div>
         <div class="stat-pill streak-stat" data-testid="session-complete-streak">
           <strong>🔥 ${streakDays}日</strong>
-          <span>Learning Streak</span>
+          <span>れんぞく学習</span>
         </div>
-        <div class="stat-pill"><strong>${sp.cleanCorrectCount}</strong><span>Clean Recalls</span></div>
-        <div class="stat-pill"><strong>${sp.hintedCount}</strong><span>Hints Used</span></div>
-        <div class="stat-pill"><strong>${sp.giveUpCount}</strong><span>Give-Ups</span></div>
-        <div class="stat-pill"><strong>${sp.skipCount}</strong><span>Skipped</span></div>
+        <div class="stat-pill"><strong>${sp.cleanCorrectCount}</strong><span>バッチリせいかい</span></div>
+        <div class="stat-pill"><strong>${sp.hintedCount}</strong><span>ヒント</span></div>
+        <div class="stat-pill"><strong>${sp.giveUpCount}</strong><span>こたえをみた</span></div>
+        <div class="stat-pill"><strong>${sp.skipCount}</strong><span>スキップ</span></div>
       </div>
       <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
         ${
@@ -2018,19 +2006,19 @@ function renderSessionComplete(payload) {
             : ''
         }
         <button type="button" class="btn ${isSkippedAll ? 'btn-primary' : ''}" data-action="restart-curriculum" data-testid="restart-session-btn">
-          🔀 Practice Grade ${payload.preferences.grade} Again (Shuffle)
+          🔀 ${payload.preferences.grade}年生を もう1回（まぜる）
         </button>
         ${
           readingCount > 0
             ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="review-reading-bank-from-complete">
-                 📖 Practice Reading List (${readingCount})
+                 📖 読みの れんしゅう (${readingCount})
                </button>`
             : ''
         }
         ${
           writingCount > 0
             ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="review-writing-bank-from-complete">
-                 ✏️ Practice Writing List (${writingCount})
+                 ✏️ 書きの れんしゅう (${writingCount})
                </button>`
             : ''
         }
@@ -2050,15 +2038,15 @@ function renderLearningBankDrawer(payload) {
 
   const itemsHtml =
     entries.length === 0
-      ? `<p style="color:var(--ink-muted);margin:6px 0;">Your Practice List is all clear! Words where you use a Hint, Give Up, or Skip will show up here so you can earn ★★ stars on them.</p>`
+      ? `<p style="color:var(--ink-muted);margin:6px 0;">れんしゅうリストは からっぽだよ！ヒントを つかったり、こたえを みたり、スキップした ことばが ここに ならぶよ。★★を あつめよう！</p>`
       : `<div class="bank-list">
           ${entries
             .map((e) => {
               const tags = [];
-              if (e.hintCount > 0) tags.push(`<span class="bank-tag reason">Hint ×${e.hintCount}</span>`);
-              if (e.giveUpCount > 0) tags.push(`<span class="bank-tag reason">Give Up ×${e.giveUpCount}</span>`);
-              if (e.skipCount > 0) tags.push(`<span class="bank-tag reason">Skip ×${e.skipCount}</span>`);
-              if (e.wrongCount > 0) tags.push(`<span class="bank-tag reason">Retry ×${e.wrongCount}</span>`);
+              if (e.hintCount > 0) tags.push(`<span class="bank-tag reason">ヒント ×${e.hintCount}</span>`);
+              if (e.giveUpCount > 0) tags.push(`<span class="bank-tag reason">こたえ ×${e.giveUpCount}</span>`);
+              if (e.skipCount > 0) tags.push(`<span class="bank-tag reason">スキップ ×${e.skipCount}</span>`);
+              if (e.wrongCount > 0) tags.push(`<span class="bank-tag reason">もう1回 ×${e.wrongCount}</span>`);
               const stars = renderStarMeter(e.cleanStreak);
               return `
                 <button type="button"
@@ -2067,18 +2055,17 @@ function renderLearningBankDrawer(payload) {
                   data-item-id="${escapeHtml(e.itemId)}"
                   data-mode="${escapeHtml(e.mode)}"
                   data-testid="bank-entry-${escapeHtml(e.key)}"
-                  title="Tap to practice ${escapeHtml(e.vocab)} now">
+                  title="おして「${escapeHtml(e.vocab)}」を れんしゅうする">
                   <div class="bank-item-top">
                     <span class="bank-item-vocab">${escapeHtml(e.vocab)} <small class="bank-item-reading">(${escapeHtml(e.reading)})</small></span>
-                    <span class="bank-tag mode-${e.mode}">${e.mode === 'reading' ? 'Reading' : 'Writing'} · G${e.grade}</span>
+                    <span class="bank-tag mode-${e.mode}">${e.mode === 'reading' ? '読み' : '書き'}・小${e.grade}</span>
                   </div>
                   <div class="bank-item-mid">
-                    <span style="font-size:12px;color:var(--ink-muted);">${escapeHtml(e.vocabMeaningEn)}</span>
-                    <span class="bank-stars" aria-label="${e.cleanStreak} of 2 stars">${stars}</span>
+                    <span class="bank-stars" aria-label="ほし ${e.cleanStreak}/2">${stars}</span>
                   </div>
                   <div class="bank-tag-row">
                     ${tags.join('')}
-                    <span class="bank-tag bank-tap-cta">Tap to practice →</span>
+                    <span class="bank-tag bank-tap-cta">やってみる →</span>
                   </div>
                 </button>`;
             })
@@ -2091,20 +2078,20 @@ function renderLearningBankDrawer(payload) {
         data-testid="learning-bank-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Practice List"
+        aria-label="れんしゅうリスト"
         tabindex="-1">
         <div class="bank-drawer-header">
           <div class="bank-drawer-head-row">
             <div>
-              <h2 class="bank-drawer-title">★ れんしゅうリスト · Practice List</h2>
+              <h2 class="bank-drawer-title">★ れんしゅうリスト</h2>
               <span style="font-size:12.5px;color:var(--ink-muted);">
-                To practice: <strong>${bank.allGrades.activeCount}</strong> (Read: ${bank.allGrades.readingCount}, Write: ${bank.allGrades.writingCount}) · Mastered: <strong>${bank.allGrades.graduatedCount}</strong>
+                あと：<strong>${bank.allGrades.activeCount}</strong>もん（読み ${bank.allGrades.readingCount}・書き ${bank.allGrades.writingCount}）・マスター：<strong>${bank.allGrades.graduatedCount}</strong>もん
               </span>
               <p class="bank-graduation-note" data-testid="bank-graduation-explainer" style="font-size:12px;color:var(--ink-muted);margin:4px 0 0;">
-                Earn ★★ (2 clean answers in a row) to master a word — or tap any word below to practice it right now!
+                2かい れんぞくで ヒントなしせいかいすると ★★ マスター！ことばを おすと すぐ れんしゅう できるよ！
               </p>
             </div>
-            <button type="button" class="mini-btn bank-close-x" data-action="toggle-bank" data-testid="close-learning-bank-btn" aria-label="Close Practice List">✕</button>
+            <button type="button" class="mini-btn bank-close-x" data-action="toggle-bank" data-testid="close-learning-bank-btn" aria-label="れんしゅうリストを とじる">✕</button>
           </div>
           <div class="action-group bank-drawer-actions">
             ${
@@ -2117,28 +2104,28 @@ function renderLearningBankDrawer(payload) {
             ${
               bank.allGrades.readingCount > 0 && bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="chained" data-scope="all" data-testid="practice-chained-bank-btn">
-                     ⚡ Read + Write (${bank.allGrades.activeCount})
+                     ⚡ 読み＋書き (${bank.allGrades.activeCount})
                    </button>`
                 : ''
             }
             ${
               bank.allGrades.readingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
-                     📖 Practice Reading (${bank.allGrades.readingCount})
+                     📖 読みを れんしゅう (${bank.allGrades.readingCount})
                    </button>`
                 : ''
             }
             ${
               bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="practice-writing-bank-btn">
-                     ✏️ Practice Writing (${bank.allGrades.writingCount})
+                     ✏️ 書きを れんしゅう (${bank.allGrades.writingCount})
                    </button>`
                 : ''
             }
             ${
               BUILDER_MODE && (bank.allGrades.activeCount > 0 || bank.allGrades.graduatedCount > 0)
                 ? `<button type="button" class="mini-btn" data-action="reset-all-progress" data-testid="reset-progress-btn">
-                     🗑️ Reset All
+                     🗑️ ぜんぶ リセット
                    </button>`
                 : ''
             }
@@ -2173,7 +2160,7 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
       },
       onChange: ({ strokeCount }) => {
         if (counterEl) {
-          counterEl.textContent = `${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
+          counterEl.textContent = `${strokeCount}かく`;
         }
         syncCheckWritingButtonState();
         if (currentPayload?.card?.attempt?.status === 'correct') {
@@ -2185,7 +2172,7 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
     if (preserveStrokes && Array.isArray(cachedBoxStrokes[idx])) {
       const restoredCount = pad.restoreStrokes(cachedBoxStrokes[idx]);
       if (counterEl) {
-        counterEl.textContent = `${restoredCount} stroke${restoredCount === 1 ? '' : 's'}`;
+        counterEl.textContent = `${restoredCount}かく`;
       }
     }
 
@@ -2267,11 +2254,11 @@ function wireEvents(payload) {
       const targetMeta = payload.grades?.find((g) => g.grade === targetGrade);
       const msg = targetMeta
         ? isSameGrade
-          ? `✅ Refreshed ${targetMeta.shortJa} (${targetMeta.labelEn}) session.`
-          : `✅ Switched to ${targetMeta.shortJa} (${targetMeta.labelEn} · ${targetMeta.mextKanjiCount} MEXT kanji).`
+          ? `✅ ${targetMeta.shortJa}（${targetMeta.labelJa}）の学習をはじめ直しました。`
+          : `✅ ${targetMeta.shortJa}（${targetMeta.labelJa}・漢字${targetMeta.mextKanjiCount}字）に切り替えました。`
         : isSameGrade
-          ? `✅ Refreshed Grade ${targetGrade} session.`
-          : `✅ Switched to Grade ${targetGrade}.`;
+          ? `✅ 小${targetGrade}の学習をはじめ直しました。`
+          : `✅ 小${targetGrade}に切り替えました。`;
       dispatchHubCommand('select_grade', { grade: targetGrade }, msg, {
         focusTarget: `drawer:grade-tab-${targetGrade}`,
       });
@@ -2359,12 +2346,10 @@ function wireEvents(payload) {
       void audioPlayer.playChime('pet');
 
       const speechJaEl = buddy.querySelector('[data-testid="companion-speech-ja"]');
-      const speechEnEl = buddy.querySelector('[data-testid="companion-speech-en"]');
       const grade = payload.card?.sentence?.effectiveGrade || payload.preferences.grade;
       if (speechJaEl && companion.petCheerJa) {
         speechJaEl.innerHTML = renderUiJa(companion.petCheerJaAnnotated || companion.petCheerJa, grade);
       }
-      if (speechEnEl && companion.petCheerEn) speechEnEl.textContent = companion.petCheerEn;
 
       if (petCheerTimerId !== null) clearTimeout(petCheerTimerId);
       petCheerTimerId = setTimeout(() => {
@@ -2373,7 +2358,6 @@ function wireEvents(payload) {
         if (speechJaEl) {
           speechJaEl.innerHTML = renderUiJa(companion.speechJaAnnotated || companion.speechJa, grade);
         }
-        if (speechEnEl) speechEnEl.textContent = companion.speechEn;
       }, 2400);
     });
   });
@@ -2508,13 +2492,13 @@ function wireEvents(payload) {
         parentUnlocked = true;
         parentGateError = null;
         rewardErrorMessage = null;
-        rewardStatusMessage = '🔓 Parent mode unlocked! Ready to approve rewards or change grade.';
+        rewardStatusMessage = '🔓 おとなモードを解除しました。ごほうび交換や学年変更ができます。';
         focusTarget =
           rewardsHubTab === 'grade'
             ? `drawer:grade-tab-${currentPayload?.preferences?.grade || 1}`
             : 'drawer:parent-gate-lock-btn';
       } else {
-        parentGateError = 'Incorrect answer — try the multiplication again.';
+        parentGateError = '答えがちがいます。もう一度かけ算を計算してください。';
         parentGate = createParentGateChallenge(Date.now() + 13);
       }
       if (currentPayload) {
@@ -2546,7 +2530,7 @@ function wireEvents(payload) {
       },
       onError: (errMsg) => {
         rewardStatusMessage = null;
-        rewardErrorMessage = errMsg || 'Could not complete Parent Hub update.';
+        rewardErrorMessage = localizeErrorMessageJa(errMsg);
         inlineErrorMessage = null;
       },
     });
@@ -2558,8 +2542,8 @@ function wireEvents(payload) {
       const rewardId = btn.dataset.rewardId;
       const reward = currentPayload?.rewards?.catalog?.find((r) => r.id === rewardId);
       const msg = reward
-        ? `🎉 Exchanged ${reward.cost} coins for ${reward.icon} ${reward.titleJa}!`
-        : '🎉 Reward redeemed!';
+        ? `🎉 ${reward.cost}コインを ${reward.icon} ${reward.titleJa} と交換しました！`
+        : '🎉 ごほうびと交換しました！';
       dispatchHubCommand('redeem_reward', { rewardId }, msg);
     });
   });
@@ -2575,7 +2559,7 @@ function wireEvents(payload) {
       dispatchHubCommand(
         'add_parent_reward',
         { titleJa, titleEn: titleJa, icon, cost: rawCost },
-        `✅ Added custom reward: ${icon} ${titleJa.trim()} (${rawCost.trim()} coins)`
+        `✅ ごほうびを追加しました：${icon} ${titleJa.trim()}（${rawCost.trim()}コイン）`
       );
     });
   }
@@ -2584,14 +2568,14 @@ function wireEvents(payload) {
     btn.addEventListener('click', () => {
       if (!parentUnlocked) return;
       const rewardId = btn.dataset.rewardId;
-      dispatchHubCommand('remove_parent_reward', { rewardId }, 'Removed reward from catalog.');
+      dispatchHubCommand('remove_parent_reward', { rewardId }, 'ごほうびを削除しました。');
     });
   });
 
   rootEl.querySelectorAll('[data-action="reset-parent-rewards"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!parentUnlocked) return;
-      dispatchHubCommand('reset_parent_rewards', {}, 'Restored default parent rewards.');
+      dispatchHubCommand('reset_parent_rewards', {}, '初期のごほうびリストに戻しました。');
     });
   });
 
@@ -2854,7 +2838,7 @@ function wireEvents(payload) {
       const avg = Math.round(drawn.reduce((s, r) => s + r.score, 0) / drawn.length);
       tracePracticeMessage = passedAll
         ? `🌟 すばらしい！なぞりがき バッチリ (${avg}%)！つぎの ことばへ すすもう！`
-        : `✏️ なぞりがき れんしゅう中 (${avg}%)！うすい赤の おてほんに そって 書いてみよう！`;
+        : `✏️ なぞりがき れんしゅう{中|ちゅう} (${avg}%)！うすい{赤|あか}の おてほんに そって {書|か}いてみよう！`;
       if (passedAll) void audioPlayer.playChime('correct');
       snapshotCurrentPadStrokes();
       render(currentPayload);
@@ -3221,7 +3205,7 @@ function render(
       EMBED_MODE || !BUILDER_MODE
         ? ''
         : `<footer class="footer-attribution">
-             MEXT 2020 Gakunenbetsu Kanji Haitōhyō (1,026 Kyōiku Kanji, Grades 1–6) · ${escapeHtml(payload.datasetMeta.strokeAttribution)}
+             文部科学省 2020年度 学年別漢字配当表（小学1〜6年生・1,026字） · ${escapeHtml(payload.datasetMeta.strokeAttribution)}
            </footer>`
     }
   `;
@@ -3300,5 +3284,5 @@ initStateStore()
   .catch((err) => {
     bankDrawerOpen = false;
     document.body.classList.remove('drawer-open');
-    rootEl.innerHTML = `<div class="card" role="alert"><h2>Could not load app</h2><p>${escapeHtml(err.message)}</p></div>`;
+    rootEl.innerHTML = `<div class="card" role="alert"><h2>アプリを よみこめませんでした</h2><p>${escapeHtml(localizeErrorMessageJa(err?.message))}</p></div>`;
   });

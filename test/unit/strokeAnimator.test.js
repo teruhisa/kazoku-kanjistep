@@ -232,8 +232,8 @@ test('QA-002: KanjiStrokeAnimator controls have aria-labels, prev clamps at 0, a
 
     const prevBtn = animator.cardEl.querySelector('[data-action="prev"]');
     const nextBtn = animator.cardEl.querySelector('[data-action="next"]');
-    assert.equal(prevBtn.getAttribute('aria-label'), 'Previous stroke');
-    assert.equal(nextBtn.getAttribute('aria-label'), 'Next stroke');
+    assert.equal(prevBtn.getAttribute('aria-label'), 'まえの かく');
+    assert.equal(nextBtn.getAttribute('aria-label'), 'つぎの かく');
 
     // Clicking prev on a waiting card at step 0 must stay strictly at 0
     prevBtn.click();
@@ -303,7 +303,7 @@ test('QA-022: Clicking 0.5x Slow speed button mid-playback immediately changes n
     // Click speed button mid-playback to enable 0.5x Slow without stopping playback
     speedBtn.click();
     assert.equal(animator.slowMode, true);
-    assert.equal(speedBtn.textContent, '0.5× Slow');
+    assert.equal(speedBtn.textContent, '0.5× ゆっくり');
     assert.equal(animator.playing, true);
     assert.equal(manualHits, 0, 'Speed toggle must not cancel sequential playback via onManualInteract');
 
@@ -320,7 +320,7 @@ test('QA-022: Clicking 0.5x Slow speed button mid-playback immediately changes n
     // Toggle back to 1x Speed before stroke 3 triggers so stroke 3->4 switches back to 620ms
     speedBtn.click();
     assert.equal(animator.slowMode, false);
-    assert.equal(speedBtn.textContent, '1× Speed');
+    assert.equal(speedBtn.textContent, '1× ふつう');
 
     t.mock.timers.tick(1);
     assert.equal(animator.currentStep, 3, 'QA-022: Stroke 3 must fire at exact 1050ms');
@@ -374,7 +374,7 @@ test('QA-041: KanjiStrokeAnimator speed toggle button exposes accurate aria-pres
 
     speedBtn.click();
     assert.equal(animator.slowMode, true);
-    assert.equal(speedBtn.textContent, '0.5× Slow');
+    assert.equal(speedBtn.textContent, '0.5× ゆっくり');
     assert.equal(
       speedBtn.getAttribute('aria-pressed'),
       'true',
@@ -383,7 +383,7 @@ test('QA-041: KanjiStrokeAnimator speed toggle button exposes accurate aria-pres
 
     speedBtn.click();
     assert.equal(animator.slowMode, false);
-    assert.equal(speedBtn.textContent, '1× Speed');
+    assert.equal(speedBtn.textContent, '1× ふつう');
     assert.equal(
       speedBtn.getAttribute('aria-pressed'),
       'false',

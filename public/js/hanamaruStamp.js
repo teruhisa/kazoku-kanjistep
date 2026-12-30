@@ -2,7 +2,7 @@
  * Single-responsibility client helper: Celebratory Hanamaru (はなまる) Stamp Renderer & Animator.
  *
  * Renders an authentic Japanese teacher's hanamaru stamp (double spiral + scalloped
- * 8-petal flower ring + subtle sparkles + visible `はなまる · hanamaru` label) for the
+ * 8-petal flower ring + subtle sparkles + visible `はなまる` label) for the
  * Session Complete card, and tracks monotonic animation triggers so that:
  *  - Entering a newly completed session draws the stamp once cleanly.
  *  - Unrelated re-renders while remaining on the same completed session do not restart
@@ -134,13 +134,8 @@ export function renderHanamaruStampMarkup(completionStamp) {
     typeof completionStamp?.labelJa === 'string' && completionStamp.labelJa.trim()
       ? completionStamp.labelJa.trim()
       : 'はなまる';
-  const rawEn =
-    typeof completionStamp?.labelEn === 'string' && completionStamp.labelEn.trim()
-      ? completionStamp.labelEn.trim()
-      : 'hanamaru';
   const labelJa = escapeAttrAndText(rawJa);
-  const labelEn = escapeAttrAndText(rawEn);
-  const ariaLabel = `${labelJa} (${labelEn}) — tap to replay animation`;
+  const ariaLabel = `${labelJa} — タップして アニメーションを もう1回みる`;
 
   return `
     <div class="hanamaru-stamp-stage">
@@ -151,14 +146,12 @@ export function renderHanamaruStampMarkup(completionStamp) {
         data-hanamaru-variant="${safeVariant}"
         data-hanamaru-tier="${safeTier}"
         aria-label="${ariaLabel}"
-        title="Tap to replay hanamaru animation">
+        title="タップして はなまるアニメーションを もう1回みる">
         <span class="hanamaru-svg-wrap" aria-hidden="true">
           ${renderHanamaruSvg({ variant: safeVariant, tier: safeTier })}
         </span>
         <span class="hanamaru-label" data-testid="hanamaru-label">
           <span class="hanamaru-label-ja">${labelJa}</span>
-          <span class="hanamaru-label-dot" aria-hidden="true">·</span>
-          <span class="hanamaru-label-en">${labelEn}</span>
         </span>
       </button>
     </div>`;

@@ -211,8 +211,8 @@ test('renderHanamaruSvg and renderHanamaruStampMarkup produce authentic, accessi
   assert.ok(markup.includes('data-action="replay-hanamaru"'));
   assert.ok(markup.includes('data-testid="hanamaru-label"'));
   assert.ok(markup.includes('はなまる'));
-  assert.ok(markup.includes('hanamaru'));
-  assert.ok(markup.includes('aria-label="はなまる (hanamaru) — tap to replay animation"'));
+  assert.equal(markup.includes('hanamaru-label-en'), false);
+  assert.ok(markup.includes('aria-label="はなまる — タップして アニメーションを もう1回みる"'));
 
   // XSS payloads in variant, tier, and labels are sanitized/escaped
   const unsafe = renderHanamaruStampMarkup({
@@ -227,7 +227,7 @@ test('renderHanamaruSvg and renderHanamaruStampMarkup produce authentic, accessi
   assert.equal(unsafe.includes('<img'), false);
   assert.equal(unsafe.includes('<b>'), false);
   assert.ok(unsafe.includes('&lt;b&gt;はなまる&lt;/b&gt;'));
-  assert.ok(unsafe.includes('&quot; onmouseover=&quot;x()'));
+  assert.equal(unsafe.includes('onmouseover'), false);
 });
 
 test('createHanamaruStampAnimator tracks enter, idempotent re-render, expiry, replay, re-entry, reset, and dispose', () => {

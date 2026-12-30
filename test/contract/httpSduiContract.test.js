@@ -1637,7 +1637,7 @@ test('FB-003: stateless /api/command reading incorrect feedback adapts across al
     const postBoth = await postCommand(postChoice.clientState, 'activate_hint');
     assert.equal(
       postBoth.card.attempt.feedbackJa,
-      'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。'
+      'おしい！もういちど考えるか、「こたえをみる」でよみかたを見てみよう。'
     );
     assert.equal(
       postBoth.card.attempt.feedbackEn,

@@ -336,10 +336,10 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`document.querySelector('[data-testid="reading-choice-がっこう"]').click()`);
     await browser.waitForSelector('[data-testid="attempt-feedback"]');
     const afterChoiceAnswer = await browser.evaluate(`(() => ({
-      feedbackEn: document.querySelector('[data-testid="attempt-feedback"]')?.textContent || '',
+      feedbackText: document.querySelector('[data-testid="attempt-feedback"]')?.textContent || '',
       bankCount: document.querySelector('[data-testid="learning-bank-count"]')?.textContent?.trim() || '',
     }))()`);
-    assert.match(afterChoiceAnswer.feedbackEn, /Learning Bank/i);
+    assert.match(afterChoiceAnswer.feedbackText, /れんしゅうリスト/);
     assert.equal(afterChoiceAnswer.bankCount, '1');
 
     // 2c. QA-001 & QA-011: Advance to next Reading card (先生) -> choices hidden & draft cleared;
@@ -836,12 +836,12 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(drawRes.canvas0Size[0], drawRes.canvas0Size[1], '4x4 kanji canvas must be strictly square');
     assert.equal(drawRes.disabledInitially, true, 'QA-019: check-writing-btn must be disabled initially when boxes are empty');
     assert.equal(drawRes.ariaDisabledInitially, 'true');
-    assert.equal(drawRes.titleInitially, 'Write in every character box to check');
+    assert.equal(drawRes.titleInitially, 'すべてのマスに かいてから チェックしてね');
     assert.equal(drawRes.hintHiddenInitially, false, 'QA-019: inline check-boxes-hint must be visible when boxes are empty');
-    assert.equal(drawRes.hintTextInitially, '0/2 boxes · Write in every box');
+    assert.equal(drawRes.hintTextInitially, '0/2マス・すべてのマスに かいてね');
     assert.equal(drawRes.disabledAfterBox0Only, true, 'QA-019: check-writing-btn must remain disabled when only Box 1 of 2 has strokes');
     assert.equal(drawRes.hintHiddenAfterBox0Only, false);
-    assert.equal(drawRes.hintTextAfterBox0Only, '1/2 boxes · Write in every box');
+    assert.equal(drawRes.hintTextAfterBox0Only, '1/2マス・すべてのマスに かいてね');
     assert.equal(drawRes.disabledAfterBothBoxes, false, 'QA-019: check-writing-btn must enable immediately once all boxes have >= 1 stroke');
     assert.equal(drawRes.ariaDisabledAfterBothBoxes, 'false');
     assert.equal(drawRes.titleAfterBothBoxes, null);
@@ -849,11 +849,11 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(drawRes.hintDisplayAfterBothBoxes, 'none');
     assert.equal(drawRes.disabledAfterClearBox1, true, 'QA-019: check-writing-btn must re-disable immediately after clicking Clear on Box 2');
     assert.equal(drawRes.hintHiddenAfterClearBox1, false);
-    assert.equal(drawRes.hintTextAfterClearBox1, '1/2 boxes · Write in every box');
+    assert.equal(drawRes.hintTextAfterClearBox1, '1/2マス・すべてのマスに かいてね');
     assert.equal(drawRes.disabledAfterRedraw1, false);
     assert.equal(drawRes.disabledAfterUndoBox1ToZero, true, 'QA-019: check-writing-btn must re-disable immediately after Undo back to 0 strokes');
     assert.equal(drawRes.hintHiddenAfterUndoBox1ToZero, false);
-    assert.equal(drawRes.hintTextAfterUndoBox1ToZero, '1/2 boxes · Write in every box');
+    assert.equal(drawRes.hintTextAfterUndoBox1ToZero, '1/2マス・すべてのマスに かいてね');
     assert.equal(drawRes.disabledBeforeCheck, false);
     assert.equal(drawRes.hintHiddenBeforeCheck, true);
     assert.equal(drawRes.pad0Strokes, 3);
@@ -894,9 +894,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(afterGradeAudit.pad0StrokesPreserved, 3, 'QA-003: Learner strokes must remain painted on top after grading');
     assert.equal(afterGradeAudit.pad1StrokesPreserved, 2);
     assert.equal(afterGradeAudit.toggleVisible, true, 'QA-003: trace-ghost-toggle button must appear after grading');
-    assert.match(afterGradeAudit.toggleText, /Hide Teacher Guide/);
+    assert.match(afterGradeAudit.toggleText, /おてほんを かくす/);
     assert.equal(afterGradeAudit.togglePressed, 'true');
-    assert.match(afterGradeAudit.legend0Text, /Teacher style behind your ink/);
+    assert.match(afterGradeAudit.legend0Text, /うすいあかの おてほんが うしろに でているよ/);
     assert.equal(afterGradeAudit.legend1Visible, true);
     assert.equal(afterGradeAudit.skipDisabledAfterIncorrect, false, 'QA-011: Writing Skip button stays enabled while attempt is still incorrect (unresolved)');
 
@@ -918,7 +918,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(afterToggleOff.allPadsClearedGhost, true, 'QA-003: Clicking Hide Teacher Guide must remove ghost overlay');
     assert.equal(afterToggleOff.pad0Strokes, 3);
     assert.equal(afterToggleOff.pad1Strokes, 2);
-    assert.match(afterToggleOff.toggleText, /Show Teacher Guide/);
+    assert.match(afterToggleOff.toggleText, /おてほんを みる/);
     assert.equal(afterToggleOff.togglePressed, 'false');
     assert.equal(afterToggleOff.legendHidden, true, 'QA-003: Legend must hide visually when Teacher Guide is hidden');
 
@@ -936,7 +936,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
     })()`);
     assert.equal(afterToggleOn.allPadsHaveGhost, true, 'QA-003: Clicking Show Teacher Guide must restore ghost overlay');
-    assert.match(afterToggleOn.toggleText, /Hide Teacher Guide/);
+    assert.match(afterToggleOn.toggleText, /おてほんを かくす/);
     assert.equal(afterToggleOn.togglePressed, 'true');
     assert.equal(afterToggleOn.legendVisible, true);
 
@@ -1359,7 +1359,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`document.querySelector('[data-testid="practice-writing-bank-btn"]').click()`);
     await sleep(250);
     const reinfBadge = await browser.evaluate(`document.querySelector('[data-testid="session-source-badge"]').textContent`);
-    assert.match(reinfBadge, /Practice List|Reinforcement Bank/i);
+    assert.match(reinfBadge, /れんしゅうリスト/);
 
     // 5b. Verify real localStorage persistence across Page.reload (and ZERO learner-state.json on disk)
     const preReloadStorage = await browser.evaluate(`window.localStorage.getItem('jyouyou_kanji_learner.state.v1')`);
@@ -1377,7 +1377,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       grade: window.__KANJI_APP__.getState().preferences.grade,
     }))()`);
     assert.equal(postReloadAudit.design, 'bento-garden');
-    assert.match(postReloadAudit.badge, /Practice List|Reinforcement Bank/i);
+    assert.match(postReloadAudit.badge, /れんしゅうリスト/);
     assert.equal(postReloadAudit.bankCount, '2');
     assert.equal(postReloadAudit.mode, 'writing');
     assert.equal(postReloadAudit.grade, 6);
@@ -1568,9 +1568,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
     })()`);
     assert.equal(qa010PromptMeta.itemId, 'g1-01');
-    assert.match(qa010PromptMeta.label, /romaji/i, 'QA-010: Reading label must mention romaji');
+    assert.match(qa010PromptMeta.label, /ローマじ/, 'QA-010: Reading label must mention romaji');
     assert.equal(qa010PromptMeta.label.includes('gakkou') || qa010PromptMeta.label.includes('がっこう'), false, 'QA-010: Label must NOT spoil Card 1 answer');
-    assert.match(qa010PromptMeta.placeholder, /romaji/i, 'QA-010: Placeholder must mention romaji');
+    assert.match(qa010PromptMeta.placeholder, /ローマじ/, 'QA-010: Placeholder must mention romaji');
     assert.equal(qa010PromptMeta.previewHiddenInitially, true, 'QA-010: Romaji preview must be hidden when input is empty');
 
     // 8b. Type 'gakkou' -> live preview shows 'がっこう' -> Enter submits & passes -> Enter advances to g1-02 (先生)
@@ -1810,10 +1810,10 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }))()`);
     assert.equal(
       qa012DrawerAudit.explainer,
-      'Earn ★★ (2 clean answers in a row) to master a word — or tap any word below to practice it right now!'
+      '2かい れんぞくで ヒントなしせいかいすると ★★ マスター！ことばを おすと すぐ れんしゅう できるよ！'
     );
-    assert.match(qa012DrawerAudit.readingBtnText, /Practice Reading.*\(2\)/);
-    assert.match(qa012DrawerAudit.writingBtnText, /Practice Writing.*\(1\)/);
+    assert.match(qa012DrawerAudit.readingBtnText, /読みを れんしゅう \(2\)/);
+    assert.match(qa012DrawerAudit.writingBtnText, /書きを れんしゅう \(1\)/);
 
     await browser.evaluate(`document.querySelector('[data-testid="practice-reading-bank-btn"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
@@ -1832,7 +1832,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa012ReinfCard1.totalItems, 2, 'QA-012: Practice Reading Bank (2) must queue ALL 2 cross-grade items');
     assert.equal(qa012ReinfCard1.itemId, 'g1-01', 'QA-012: Active Grade 1 item must be prioritized first');
     assert.equal(qa012ReinfCard1.prefGrade, 1);
-    assert.match(qa012ReinfCard1.ruleBadge, /Grade 1/);
+    assert.match(qa012ReinfCard1.ruleBadge, /1年生/);
 
     // 9b. Complete Card 1 (g1-01) -> advance to Card 2 (g5-01) while preferences.grade === 1:
     //     Verify Grade 5 MEXT furigana applies (rule badge mentions Grade 5, 0 out-of-grade rubies on 授業!)
@@ -1865,7 +1865,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa012ReinfCard2.itemGrade, 5);
     assert.equal(qa012ReinfCard2.effectiveGrade, 5);
     assert.match(qa012ReinfCard2.furiganaRuleLabel, /Grade 5/);
-    assert.match(qa012ReinfCard2.ruleBadge, /Auto-furigana for kanji above Grade 5 \(MEXT 2020\)/);
+    assert.match(qa012ReinfCard2.ruleBadge, /5年生より上の かんじに ふりがなが つくよ（文部科学省 2020）/);
     assert.equal(qa012ReinfCard2.outOfGradeCount, 0, 'QA-012: Grade 5 item must use Grade 5 furigana rule, not Grade 1');
     assert.equal(qa012ReinfCard2.domOutOfGradeRubies, 0);
 
@@ -1886,7 +1886,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa012ToggleToWriting.mode, 'writing');
     assert.equal(qa012ToggleToWriting.totalItems, 1);
     assert.equal(qa012ToggleToWriting.itemId, 'g5-01');
-    assert.match(qa012ToggleToWriting.ruleBadge, /Grade 5/);
+    assert.match(qa012ToggleToWriting.ruleBadge, /5年生/);
 
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
@@ -1923,10 +1923,10 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       writingBtn: document.querySelector('[data-testid="review-writing-bank-from-complete"]')?.textContent?.trim() || null,
       legacyBtn: Boolean(document.querySelector('[data-testid="start-reinforcement-from-complete"]')),
     }))()`);
-    assert.equal(qa012CompleteBoth.summary, 'Finished 2 reinforcement reading items.');
-    assert.equal(qa012CompleteBoth.summary.includes('Grade 1'), false);
-    assert.match(qa012CompleteBoth.readingBtn || '', /Practice Reading List \(1\)/);
-    assert.match(qa012CompleteBoth.writingBtn || '', /Practice Writing List \(1\)/);
+    assert.equal(qa012CompleteBoth.summary, 'れんしゅうリスト（読よみ）全ぜん2もん かんりょう！');
+    assert.equal(qa012CompleteBoth.summary.includes('1年生'), false);
+    assert.match(qa012CompleteBoth.readingBtn || '', /読みの れんしゅう \(1\)/);
+    assert.match(qa012CompleteBoth.writingBtn || '', /書きの れんしゅう \(1\)/);
     assert.equal(qa012CompleteBoth.legacyBtn, false);
 
     // 9e. Graduate last Reading item (g5-01) so Reading Bank = 0 while Writing Bank = 1 on Reading Session Complete:
@@ -1945,9 +1945,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       hasReadingBtn: Boolean(document.querySelector('[data-testid="review-reading-bank-from-complete"]')),
       writingBtnText: document.querySelector('[data-testid="review-writing-bank-from-complete"]')?.textContent?.trim() || null,
     }))()`);
-    assert.equal(qa012CompleteEmptyCurrentMode.summary, 'Finished 1 reinforcement reading items.');
+    assert.equal(qa012CompleteEmptyCurrentMode.summary, 'れんしゅうリスト（読よみ）全ぜん1もん かんりょう！');
     assert.equal(qa012CompleteEmptyCurrentMode.hasReadingBtn, false, 'QA-012: Empty Reading Bank must NOT show Review Reading Bank button');
-    assert.match(qa012CompleteEmptyCurrentMode.writingBtnText || '', /Practice Writing List \(1\)/);
+    assert.match(qa012CompleteEmptyCurrentMode.writingBtnText || '', /書きの れんしゅう \(1\)/);
 
     await browser.evaluate(`document.querySelector('[data-testid="review-writing-bank-from-complete"]').click()`);
     await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
@@ -2002,7 +2002,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa015G204Read.itemId, 'g2-04');
     assert.equal(qa015G204Read.morphemeChipCount, 1, 'QA-015: g2-04 Reading morpheme tiles must only show 春');
     assert.equal(qa015G204Read.morphemeText.includes('夏'), false);
-    assert.equal(qa015G204Read.hintTarget, 'Target word: 春 = spring');
+    assert.equal(qa015G204Read.hintTarget, 'もんだいのことば：春 ＝ spring');
 
     // Skip 2 items to g2-06 (友), open English Hint, and verify Target word is 友 (NOT 友だち)
     await browser.evaluate(`(() => {
@@ -2016,7 +2016,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       hintTarget: document.querySelector('[data-testid="english-hint-target"]')?.textContent?.trim() || '',
     }))()`);
     assert.equal(qa015G206Read.itemId, 'g2-06');
-    assert.equal(qa015G206Read.hintTarget, 'Target word: 友 = friend (in 友だち)');
+    assert.equal(qa015G206Read.hintTarget, 'もんだいのことば：友 ＝ friend (in 友だち)');
 
     // Switch to Grade 2 Writing, skip 3 items to g2-04 (春・夏), Give Up -> verify header, hint, stroke title, feedback
     await browser.evaluate(`(() => {
@@ -2034,8 +2034,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       boxCount: document.querySelectorAll('[data-testid="writing-boxes-grid"] .writing-box-wrapper').length,
     }))()`);
     assert.equal(qa015G204Write.itemId, 'g2-04');
-    assert.equal(qa015G204Write.headerText, 'Write Vocab: 「はる・なつ」');
-    assert.equal(qa015G204Write.hintTarget, 'Target word: はる・なつ = spring · summer');
+    assert.equal(qa015G204Write.headerText, 'かくことば：「はる・なつ」');
+    assert.equal(qa015G204Write.hintTarget, 'もんだいのことば：はる・なつ ＝ spring · summer');
     assert.match(qa015G204Write.strokeHeading, /— 春・夏$/);
     assert.match(qa015G204Write.feedbackJa, /「春・夏」/);
     assert.equal(qa015G204Write.feedbackJa.includes('春夏'), false);
@@ -2428,7 +2428,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa022OpenAudit.drawerPosition, 'fixed', 'QA-022: learning-bank-drawer must be position: fixed');
     assert.equal(qa022OpenAudit.drawerRole, 'dialog');
     assert.equal(qa022OpenAudit.drawerAriaModal, 'true');
-    assert.equal(qa022OpenAudit.drawerAriaLabel, 'Practice List');
+    assert.equal(qa022OpenAudit.drawerAriaLabel, 'れんしゅうリスト');
     assert.ok(
       Math.abs(qa022OpenAudit.stageTopAfter - qa022PreOpen.stageTopBefore) < 1,
       `QA-022: Opening Learning Bank must NOT shift .practice-stage.top by even 1px (before=${qa022PreOpen.stageTopBefore}, after=${qa022OpenAudit.stageTopAfter})`
@@ -2512,7 +2512,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa022ReinfLaunch.hasDrawer, false);
     assert.equal(qa022ReinfLaunch.source, 'reinforcement');
     assert.equal(qa022ReinfLaunch.mode, 'writing');
-    assert.match(qa022ReinfLaunch.badge, /Practice List|Reinforcement Bank/i);
+    assert.match(qa022ReinfLaunch.badge, /れんしゅうリスト/);
 
     // 12b. QA-022: Failed command dispatch surfaces dismissible inline error banner at top of #app
     //      (no uncaught errors, clears on Close click AND clears automatically on next successful command)
@@ -2535,7 +2535,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa022ErrorBannerAudit.returnedOk, false);
     assert.equal(qa022ErrorBannerAudit.bannerPresent, true, 'QA-022: Failed command dispatch must render inline-error-banner');
     assert.equal(qa022ErrorBannerAudit.bannerRole, 'alert');
-    assert.match(qa022ErrorBannerAudit.bannerText, /Grade must be an integer between 1 and 6/i);
+    assert.match(qa022ErrorBannerAudit.bannerText, /学年は 1〜6 の整数/);
     assert.equal(qa022ErrorBannerAudit.appFirstChildIsBanner, true, 'QA-022: inline-error-banner must render at top of #app');
     assert.ok(qa022ErrorBannerAudit.closeWidth >= 44 && qa022ErrorBannerAudit.closeHeight >= 44);
 
@@ -3012,8 +3012,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     );
 
     for (const [expectedModeTag, entry] of [
-      ['Reading · G3', qa032BankAudit.readingEntry],
-      ['Writing · G3', qa032BankAudit.writingEntry],
+      ['読み・小3', qa032BankAudit.readingEntry],
+      ['書き・小3', qa032BankAudit.writingEntry],
     ]) {
       assert.ok(
         entry.cardWidth >= 420,
@@ -4030,7 +4030,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.deepEqual(qa041InitialReading.tablists[0].selectedTestIds, ['mode-btn-reading']);
 
     assert.equal(qa041InitialReading.progress.role, 'progressbar', 'QA-041: .progress-track must carry role="progressbar"');
-    assert.equal(qa041InitialReading.progress.ariaLabel, 'Session progress');
+    assert.equal(qa041InitialReading.progress.ariaLabel, 'もんだいの すすみぐあい');
     assert.equal(qa041InitialReading.progress.ariaValuemin, '0');
     assert.equal(qa041InitialReading.progress.ariaValuemax, '100');
     assert.equal(qa041InitialReading.progress.ariaValuenow, '0');
@@ -4361,7 +4361,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     );
     assert.equal(qa043WritingAfterReinfSync.checkDisabled, true, 'QA-043 Scenario 1: Check My Kanji must be disabled on fresh reinforcement card');
     assert.equal(qa043WritingAfterReinfSync.checkAriaDisabled, 'true');
-    assert.ok(qa043WritingAfterReinfSync.counterTexts.every((t) => t === '0 strokes'));
+    assert.ok(qa043WritingAfterReinfSync.counterTexts.every((t) => t === '0かく'));
     assert.equal(
       qa043WritingAfterReinfSync.tracePressedAfterFreshGiveUp,
       'true',
@@ -4620,14 +4620,14 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
     })()`);
 
-    assert.equal(qa044Audit.beforeHint.box0Counter, '1 stroke');
-    assert.equal(qa044Audit.beforeHint.box1Counter, '0 strokes', 'QA-044: Resting pointerdown must not increment Box 1 stroke counter');
+    assert.equal(qa044Audit.beforeHint.box0Counter, '1かく');
+    assert.equal(qa044Audit.beforeHint.box1Counter, '0かく', 'QA-044: Resting pointerdown must not increment Box 1 stroke counter');
     assert.equal(qa044Audit.beforeHint.pad1Count, 0);
     assert.equal(qa044Audit.beforeHint.checkDisabled, true, 'QA-044: Resting pointerdown must not enable Check My Kanji');
 
     assert.equal(qa044Audit.afterHint.hintVisible, true);
-    assert.equal(qa044Audit.afterHint.box0Counter, '1 stroke', 'QA-044: Completed Box 0 stroke must survive Hint re-render');
-    assert.equal(qa044Audit.afterHint.box1Counter, '0 strokes', 'QA-044: Mid-stroke Hint re-render must leave Box 1 at 0 strokes');
+    assert.equal(qa044Audit.afterHint.box0Counter, '1かく', 'QA-044: Completed Box 0 stroke must survive Hint re-render');
+    assert.equal(qa044Audit.afterHint.box1Counter, '0かく', 'QA-044: Mid-stroke Hint re-render must leave Box 1 at 0 strokes');
     assert.equal(qa044Audit.afterHint.pad0Count, 1);
     assert.equal(qa044Audit.afterHint.pad1Count, 0);
     assert.equal(qa044Audit.afterHint.pad1NormalizedLen, 0);
@@ -5158,7 +5158,6 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         feedbackRole: fb?.getAttribute('role') || null,
         feedbackAriaLive: fb?.getAttribute('aria-live') || null,
         feedbackJa: fb?.querySelector('.feedback-ja')?.textContent?.trim() || '',
-        feedbackEn: fb?.querySelector('.feedback-en')?.textContent?.trim() || '',
         inputFocused: document.activeElement === input,
         inputValue: input.value,
         btnDisabled: btn.disabled,
@@ -5170,8 +5169,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa047AfterWhitespaceEnter.bankCount, '0');
     assert.equal(qa047AfterWhitespaceEnter.feedbackRole, 'status');
     assert.equal(qa047AfterWhitespaceEnter.feedbackAriaLive, 'polite');
-    assert.equal(qa047AfterWhitespaceEnter.feedbackJa, 'よみかたを入力してからチェックしよう！');
-    assert.equal(qa047AfterWhitespaceEnter.feedbackEn, 'Type the reading before checking.');
+    assert.match(qa047AfterWhitespaceEnter.feedbackJa, /よみかたを/);
+    assert.match(qa047AfterWhitespaceEnter.feedbackJa, /チェックしよう！/);
     assert.equal(qa047AfterWhitespaceEnter.inputFocused, true, 'QA-047: Focus must stay on reading-text-input after empty Enter');
     assert.equal(qa047AfterWhitespaceEnter.inputValue, '');
     assert.equal(qa047AfterWhitespaceEnter.btnDisabled, true);
@@ -5189,14 +5188,13 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         status: state.card.attempt.status,
         bankCount: document.querySelector('[data-testid="learning-bank-count"]').textContent.trim(),
         feedbackJa: fb?.querySelector('.feedback-ja')?.textContent?.trim() || '',
-        feedbackEn: fb?.querySelector('.feedback-en')?.textContent?.trim() || '',
         inputFocused: document.activeElement === input,
       };
     })()`);
     assert.equal(qa047DirectFormSubmit.status, 'pending');
     assert.equal(qa047DirectFormSubmit.bankCount, '0');
-    assert.equal(qa047DirectFormSubmit.feedbackJa, 'よみかたを入力してからチェックしよう！');
-    assert.equal(qa047DirectFormSubmit.feedbackEn, 'Type the reading before checking.');
+    assert.match(qa047DirectFormSubmit.feedbackJa, /よみかたを/);
+    assert.match(qa047DirectFormSubmit.feedbackJa, /チェックしよう！/);
     assert.equal(qa047DirectFormSubmit.inputFocused, true, 'QA-047: Empty form submit must return focus to reading-text-input');
 
     // 25e. Typing 'gakkou' immediately enables Check and stays enabled across Hint, 4-Choice Hint, and Drawer toggle
@@ -5294,7 +5292,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa047AfterValidSubmit.nextInInputRow, true, 'FB-002: next-item-btn must live inside .reading-input-row');
     assert.equal(qa047AfterValidSubmit.nextType, 'button', 'FB-002: next-item-btn must use type="button" so it never submits the form');
     assert.equal(qa047AfterValidSubmit.nextDisabled, false);
-    assert.equal(qa047AfterValidSubmit.nextText, 'Next Sentence →');
+    assert.equal(qa047AfterValidSubmit.nextText, 'つぎの ぶんへ →');
     assert.equal(qa047AfterValidSubmit.rowButtonCount, 1);
     assert.equal(qa047AfterValidSubmit.actionBarNextCount, 0, 'FB-002: action-bar must not render a duplicate next-item-btn');
     assert.equal(qa047AfterValidSubmit.nextBtnFocused, true, 'FB-002: focus should move to the consolidated Next Sentence → button after valid Reading submit');
@@ -5503,9 +5501,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const egmContrast = ratio(parseRgb(egmSt.color), parseRgb(egmSt.backgroundColor));
       return { statusText, cardText, hasReloadBanner, statusContrast, badgeContrast, egmContrast };
     })()`);
-    assert.equal(publishedDrawerAudit.statusText, 'Published');
-    assert.ok(publishedDrawerAudit.cardText.includes('EGM: PASS'));
-    assert.ok(publishedDrawerAudit.cardText.includes('commit e2e7777'));
+    assert.equal(publishedDrawerAudit.statusText, '公開済み');
+    assert.ok(publishedDrawerAudit.cardText.includes('レビュー: 合格'));
+    assert.ok(publishedDrawerAudit.cardText.includes('コミット e2e7777'));
     assert.equal(publishedDrawerAudit.hasReloadBanner, true);
     assert.ok(publishedDrawerAudit.statusContrast >= 4.5, `Published pill contrast must be >=4.5:1, got ${publishedDrawerAudit.statusContrast}`);
     assert.ok(publishedDrawerAudit.badgeContrast >= 4.5, `New feedback badge contrast must be >=4.5:1, got ${publishedDrawerAudit.badgeContrast}`);
@@ -5940,7 +5938,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       hasStaleEvalBadge: Boolean(document.querySelector('[data-testid^="box-eval-"]')),
     })`);
     assert.ok(writingGiveUpClear.padCounts.every((n) => n === 0), 'Writing Give Up must clear drawn strokes from all boxes');
-    assert.ok(writingGiveUpClear.counters.every((t) => t === '0 strokes'));
+    assert.ok(writingGiveUpClear.counters.every((t) => t === '0かく'));
     assert.equal(writingGiveUpClear.hasGhost, true, 'Writing Give Up still displays clean teacher guide over empty boxes');
     assert.equal(writingGiveUpClear.hasStaleEvalBadge, false, 'Writing Give Up must clear stale evaluation badges over cleared canvases');
 
@@ -6125,7 +6123,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     })()`);
     await browser.waitForSelector('[data-testid="reward-error-banner"]');
     const drawerErrText = await browser.evaluate(`document.querySelector('[data-testid="reward-error-banner"]')?.textContent || ''`);
-    assert.match(drawerErrText, /Reward title is required/i);
+    assert.match(drawerErrText, /ごほうびのなまえを入力してください/);
 
     // Switch to Parent Streak Calendar tab -> verify 2-day streak (d1 + today) and skipped day (d2) highlighted!
     await browser.evaluate(`document.querySelector('[data-testid="hub-tab-calendar"]').click()`);
@@ -6188,6 +6186,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 
 test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume, design switch, feedback overlay, auto-advance, persistence & writing)', async (t) => {
@@ -6313,7 +6312,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     assert.equal(initialAudit.copyAriaLive, 'off');
     assert.equal(initialAudit.actionsAriaLive, 'off');
     assert.ok(initialAudit.prefAriaLabel.includes(initialAudit.prefText), `WCAG 2.5.3 Label in Name mismatch: "${initialAudit.prefText}" not in "${initialAudit.prefAriaLabel}"`);
-    assert.ok(initialAudit.runAriaLabel.includes('Pause'), `WCAG 2.5.3 Label in Name mismatch on runBtn: "${initialAudit.runAriaLabel}"`);
+    assert.ok(initialAudit.runAriaLabel.includes('いちじていし'), `WCAG 2.5.3 Label in Name mismatch on runBtn: "${initialAudit.runAriaLabel}"`);
     assert.equal(initialAudit.announcerExists, true);
     assert.equal(initialAudit.announcerInsideFeedback, false, 'auto-advance-announcer must NOT be nested inside attempt-feedback');
     assert.equal(initialAudit.announcerInsideAppRoot, false, 'auto-advance-announcer must live persistently outside #app root');
@@ -6358,7 +6357,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
         const announcerAfterSwitch = await browser.evaluate(
           `document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`
         );
-        assert.match(announcerAfterSwitch, /paused/i, 'Pause announcement must survive design-switch render()');
+        assert.match(announcerAfterSwitch, /いちじていし/, 'Pause announcement must survive design-switch render()');
       }
     }
     await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
@@ -6368,7 +6367,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
     assert.match(
       await browser.evaluate(`document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`),
-      /resumed/i,
+      /さいかい/,
       'Resuming must announce resumed state'
     );
     await browser.evaluate(`document.querySelector('[data-testid="design-switch-B"]').click()`);
@@ -6383,7 +6382,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
     assert.match(
       await browser.evaluate(`document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`),
-      /paused/i
+      /いちじていし/
     );
     await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
     await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
@@ -6395,7 +6394,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     );
     assert.match(
       await browser.evaluate(`document.querySelector('[data-testid="auto-advance-announcer"]')?.textContent || ''`),
-      /paused/i,
+      /いちじていし/,
       'Hint pause announcement must survive render()'
     );
 
@@ -6658,6 +6657,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
 });
 
 
+
 test('FB-002: Consolidated Check / Next button across Reading & Writing states, designs, viewports, keyboard & auto-advance', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
     t.skip('Local Google Chrome binary not found');
@@ -6789,7 +6789,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
       hasSubmitBtn: false,
       actionBarNextCount: 0,
       nextBtnType: 'button',
-      nextBtnText: 'Next Sentence →',
+      nextBtnText: 'つぎの ぶんへ →',
       nextBtnHasSuccess: true,
       nextBtnDisabled: false,
       nextBtnFocused: true,
@@ -6803,7 +6803,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
     assert.equal(
       await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim()`),
-      'Next Sentence →'
+      'つぎの ぶんへ →'
     );
 
     // Check touch targets, WCAG AA contrast, and zero horizontal overflow across all 3 designs & 4 viewports
@@ -6882,7 +6882,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     }))()`);
     assert.deepEqual(gaveUpReading, {
       hasSubmitBtn: false,
-      nextText: 'Next Sentence →',
+      nextText: 'つぎの ぶんへ →',
       hasAutoBar: false,
       activeIsBtn: false,
     });
@@ -6896,7 +6896,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     const thirdExpected = await browser.evaluate(`window.__KANJI_APP__.getState().card.readingExercise.expectedReading`);
     await browser.evaluate(`document.querySelector('[data-testid="reading-choice-' + ${JSON.stringify(thirdExpected)} + '"]').click()`);
     await sleep(40);
-    assert.equal(await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim()`), 'Next Sentence →');
+    assert.equal(await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim()`), 'つぎの ぶんへ →');
     assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid="reading-submit-btn"]').length`), 0);
     await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').focus()`);
     await pressEnter();
@@ -6981,7 +6981,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     assert.equal(writingCorrect.hasCheckBtn, false);
     assert.equal(writingCorrect.hasSelfApproveBtn, false);
     assert.equal(writingCorrect.nextCount, 1);
-    assert.equal(writingCorrect.nextText, 'Next Word →');
+    assert.equal(writingCorrect.nextText, 'つぎの ことばへ →');
     assert.equal(writingCorrect.nextHasSuccess, true);
     assert.equal(writingCorrect.hintHidden, true);
     assert.ok(writingCorrect.w >= 44 && writingCorrect.h >= 44);
@@ -6997,7 +6997,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
       nextText: document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim(),
       hasAutoBar: Boolean(document.querySelector('[data-testid="auto-advance-bar"]')),
     }))()`);
-    assert.deepEqual(writingGiveUp, { hasCheckBtn: false, nextText: 'Next Word →', hasAutoBar: false });
+    assert.deepEqual(writingGiveUp, { hasCheckBtn: false, nextText: 'つぎの ことばへ →', hasAutoBar: false });
 
     // Advance through remaining items via consolidated button -> Session Complete renders cleanly
     const remaining = await browser.evaluate(`(() => {
@@ -7025,6 +7025,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 
 test('FB-003: reading incorrect feedback dynamically reflects active English and 4-Choice hints in DOM and across reload', async (t) => {
@@ -7057,7 +7058,7 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
         hintVisible: window.__KANJI_APP__.getState().card.hint.visible,
         choiceHintVisible: window.__KANJI_APP__.getState().card.readingExercise.choiceHintVisible,
         ja: fb.querySelector('.feedback-ja')?.textContent?.trim() || '',
-        en: fb.querySelector('.feedback-en')?.textContent?.trim() || '',
+        hasFeedbackEn: Boolean(fb.querySelector('.feedback-en')),
       };
     })()`);
 
@@ -7097,8 +7098,8 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
       design: 'pencil-workbench',
       hintVisible: false,
       choiceHintVisible: true,
-      ja: 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
-      en: 'Not quite! Try again, use English Hint, or tap Give Up to see the reading.',
+      ja: 'おしい！もういちど考かんがえるか、英語えいごヒントを見てみよう。',
+      hasFeedbackEn: false,
     });
 
     // Reloading persists the accurate 4-choice-only banner
@@ -7115,8 +7116,8 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
       design: 'pencil-workbench',
       hintVisible: true,
       choiceHintVisible: true,
-      ja: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
-      en: 'Not quite! Try again, or tap Give Up to see the reading.',
+      ja: 'おしい！もういちど考かんがえるか、「こたえをみる」でよみかたを見てみよう。',
+      hasFeedbackEn: false,
     });
 
     // 3. Fresh card: wrong typed attempt with neither hint -> suggests both; English Hint -> omits English; 4-Choice -> omits both
@@ -7137,8 +7138,8 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
       design: 'pencil-workbench',
       hintVisible: false,
       choiceHintVisible: false,
-      ja: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
-      en: 'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
+      ja: 'おしい！もういちど考かんがえるか、英語えいごヒント・4つのヒントを見てみよう。',
+      hasFeedbackEn: false,
     });
 
     await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
@@ -7148,8 +7149,8 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
       design: 'pencil-workbench',
       hintVisible: true,
       choiceHintVisible: false,
-      ja: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
-      en: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
+      ja: 'おしい！もういちど考かんがえるか、4つのヒントを見てみよう。',
+      hasFeedbackEn: false,
     });
 
     await browser.evaluate(`document.querySelector('[data-testid="choice-hint-btn"]').click()`);
@@ -7159,8 +7160,8 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
       design: 'pencil-workbench',
       hintVisible: true,
       choiceHintVisible: true,
-      ja: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
-      en: 'Not quite! Try again, or tap Give Up to see the reading.',
+      ja: 'おしい！もういちど考かんがえるか、「こたえをみる」でよみかたを見てみよう。',
+      hasFeedbackEn: false,
     });
 
     // 4. Fresh card: English Hint activated BEFORE wrong typed submit -> omits English Hint immediately
@@ -7181,8 +7182,8 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
       design: 'pencil-workbench',
       hintVisible: true,
       choiceHintVisible: false,
-      ja: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
-      en: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
+      ja: 'おしい！もういちど考かんがえるか、4つのヒントを見てみよう。',
+      hasFeedbackEn: false,
     });
 
     assert.deepEqual(browser.pageErrors, []);
@@ -7193,6 +7194,7 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 test('Track 2 Kid-First Mode & L01 Layout: ?builder=1 gate, masked Listen, 2-tap Give Up, 2-try teacher guide, Pencil-Only touch alert, clickable Practice List & Mobile above-fold fit', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
@@ -7249,7 +7251,7 @@ test('Track 2 Kid-First Mode & L01 Layout: ?builder=1 gate, masked Listen, 2-tap
       const afterEnglish = {
         status: window.__KANJI_APP__.getState().card.attempt.status,
         bankCount: window.__KANJI_APP__.getState().learningBank.allGrades.activeCount,
-        feedbackEn: document.querySelector('[data-testid="attempt-feedback"] .feedback-en')?.textContent || '',
+        feedbackJa: document.querySelector('[data-testid="attempt-feedback"] .feedback-ja')?.textContent || '',
       };
 
       const input2 = document.querySelector('[data-testid="reading-text-input"]');
@@ -7264,7 +7266,7 @@ test('Track 2 Kid-First Mode & L01 Layout: ?builder=1 gate, masked Listen, 2-tap
     })()`);
     assert.equal(readingForgiveAudit.afterEnglish.status, 'pending');
     assert.equal(readingForgiveAudit.afterEnglish.bankCount, 0);
-    assert.match(readingForgiveAudit.afterEnglish.feedbackEn, /English meaning/i);
+    assert.match(readingForgiveAudit.afterEnglish.feedbackJa, /いみだよ/);
     assert.equal(readingForgiveAudit.afterPunct.status, 'correct');
     assert.equal(readingForgiveAudit.afterPunct.listenMaskedAfter, 'false');
 
@@ -7365,6 +7367,7 @@ test('Track 2 Kid-First Mode & L01 Layout: ?builder=1 gate, masked Listen, 2-tap
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repeated errors (with hint & across reload)', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
@@ -7488,6 +7491,7 @@ test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repea
   }
 });
 
+
 test('FB-006: morpheme-tiles label and chips align cleanly without staggered wrapping across viewports', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
     t.skip('Local Google Chrome binary not found');
@@ -7581,18 +7585,20 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
     assert.equal(g107Desktop.overflowX, false);
     assert.equal(g107Desktop.chips.length, 2);
     assert.ok(g107Desktop.labelRect, 'morpheme-label must exist');
-    assert.ok(
-      Math.abs(g107Desktop.labelRect.left - g107Desktop.chips[0].rect.left) <= 1,
-      `Label and chip 1 must share left edge (label.left=${g107Desktop.labelRect.left}, chip0.left=${g107Desktop.chips[0].rect.left})`
-    );
-    assert.ok(
-      g107Desktop.chips[0].rect.top >= g107Desktop.labelRect.bottom - 1,
-      `Chip 1 must wrap cleanly with chip 2 below the label (label.bottom=${g107Desktop.labelRect.bottom}, chip0.top=${g107Desktop.chips[0].rect.top})`
-    );
-    assert.ok(
-      Math.abs(g107Desktop.chips[0].rect.top - g107Desktop.chips[1].rect.top) <= 1,
-      `Both chips must share one row (chip0.top=${g107Desktop.chips[0].rect.top}, chip1.top=${g107Desktop.chips[1].rect.top})`
-    );
+    const assertCleanMorphemeRow = (snap, ctx) => {
+      const inlineAligned =
+        Math.abs(snap.labelRect.centerY - snap.chips[0].rect.centerY) <= 2 &&
+        Math.abs(snap.chips[0].rect.top - snap.chips[1].rect.top) <= 1;
+      const wrappedFlushLeft =
+        Math.abs(snap.labelRect.left - snap.chips[0].rect.left) <= 1 &&
+        snap.chips[0].rect.top >= snap.labelRect.bottom - 1 &&
+        Math.abs(snap.chips[0].rect.top - snap.chips[1].rect.top) <= 1;
+      assert.ok(
+        inlineAligned || wrappedFlushLeft,
+        `${ctx}: label and chips must stay aligned on one row or wrap flush-left (label=${JSON.stringify(snap.labelRect)}, chip0=${JSON.stringify(snap.chips[0].rect)}, chip1=${JSON.stringify(snap.chips[1].rect)})`
+      );
+    };
+    assertCleanMorphemeRow(g107Desktop, 'g1-07 desktop');
     assert.ok(
       Math.abs(g107Desktop.chips[0].rect.height - g107Desktop.chips[1].rect.height) <= 1,
       'Chips on the same row must have identical height'
@@ -7640,11 +7646,14 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
     const g301Desktop = await measureMorphemeTiles();
     assert.equal(g301Desktop.overflowX, false);
     assert.equal(g301Desktop.chips.length, 3);
-    assert.ok(Math.abs(g301Desktop.labelRect.left - g301Desktop.chips[0].rect.left) <= 1);
-    assert.ok(Math.abs(g301Desktop.chips[0].rect.top - g301Desktop.chips[1].rect.top) <= 1);
+    assertCleanMorphemeRow(g301Desktop, 'g3-01 desktop');
+    const g301Inline = Math.abs(g301Desktop.labelRect.centerY - g301Desktop.chips[0].rect.centerY) <= 2;
     assert.ok(
-      Math.abs(g301Desktop.labelRect.left - g301Desktop.chips[2].rect.left) <= 1,
-      'Third chip on row 2 must align flush-left with label and chip 1'
+      g301Inline
+        ? Math.abs(g301Desktop.chips[0].rect.top - g301Desktop.chips[2].rect.top) <= 1 ||
+            Math.abs(g301Desktop.labelRect.left - g301Desktop.chips[2].rect.left) <= 1
+        : Math.abs(g301Desktop.labelRect.left - g301Desktop.chips[2].rect.left) <= 1,
+      'Third chip must stay aligned cleanly on row 1 or flush-left on row 2'
     );
     assert.ok(g301Desktop.chips.every((c) => !c.clipped && c.rect.right <= g301Desktop.rowRect.right + 1));
 
@@ -7657,14 +7666,7 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
       const res = await measureMorphemeTiles();
       assert.equal(res.overflowX, false, `${vp.label} must not overflow horizontally`);
       assert.equal(res.chips.length, 2);
-      assert.ok(
-        Math.abs(res.labelRect.left - res.chips[0].rect.left) <= 1,
-        `${vp.label}: label and chip 1 must share left edge`
-      );
-      assert.ok(
-        Math.abs(res.chips[0].rect.top - res.chips[1].rect.top) <= 1,
-        `${vp.label}: both chips must share one row`
-      );
+      assertCleanMorphemeRow(res, vp.label);
       assert.ok(
         res.chips.every((c) => !c.clipped && c.rect.right <= res.rowRect.right + 1),
         `${vp.label}: chips must not clip or overflow row`
@@ -7676,8 +7678,13 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
     const g502Narrow = await measureMorphemeTiles();
     assert.equal(g502Narrow.overflowX, false);
     assert.equal(g502Narrow.chips.length, 2);
-    assert.ok(Math.abs(g502Narrow.labelRect.left - g502Narrow.chips[0].rect.left) <= 1);
-    assert.ok(Math.abs(g502Narrow.labelRect.left - g502Narrow.chips[1].rect.left) <= 1);
+    const g502Inline =
+      Math.abs(g502Narrow.labelRect.centerY - g502Narrow.chips[0].rect.centerY) <= 2 &&
+      Math.abs(g502Narrow.chips[0].rect.top - g502Narrow.chips[1].rect.top) <= 1;
+    const g502Wrapped =
+      Math.abs(g502Narrow.labelRect.left - g502Narrow.chips[0].rect.left) <= 1 &&
+      Math.abs(g502Narrow.labelRect.left - g502Narrow.chips[1].rect.left) <= 1;
+    assert.ok(g502Inline || g502Wrapped, 'g5-02 narrow 320px must stay cleanly inline or flush-left stacked');
     assert.ok(g502Narrow.chips.every((c) => !c.clipped && c.rect.right <= g502Narrow.rowRect.right + 1));
 
     assert.deepEqual(browser.pageErrors, []);
@@ -7688,6 +7695,7 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 test('FB-007: section transition notice is consolidated into the session progress strip across modes, reloads, and viewports', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
@@ -7834,8 +7842,8 @@ test('FB-007: section transition notice is consolidated into the session progres
     assert.equal(g107Desktop.noticeFromMode, 'reading');
     assert.equal(g107Desktop.noticeToMode, 'writing');
     assert.match(g107Desktop.noticeText, /読みセクション クリア！つぎは 書きチャレンジだよ！/);
-    assert.match(g107Desktop.noticeText, /Reading section complete! Now time for the Writing section!/);
-    assert.equal(g107Desktop.progressLabel, 'Session progress');
+    assert.equal(g107Desktop.enColor, null, 'Redundant English transition line must be omitted');
+    assert.equal(g107Desktop.progressLabel, 'もんだいの すすみぐあい');
     assert.equal(g107Desktop.progressValueNow, '50');
     assert.ok(
       g107Desktop.stripRect.bottom <= g107Desktop.paneRect.top + 1,
@@ -7846,15 +7854,9 @@ test('FB-007: section transition notice is consolidated into the session progres
         g107Desktop.noticeRect.bottom <= g107Desktop.stripRect.bottom + 1,
       'Transition notice must remain bounded inside session-strip'
     );
-    assert.ok(
-      Math.abs(g107Desktop.jaRect.top - g107Desktop.enRect.top) <= 4,
-      `JA and EN transition copy should share one horizontal row on desktop (ja.top=${g107Desktop.jaRect.top}, en.top=${g107Desktop.enRect.top})`
-    );
     const jaRgb = parseRgb(g107Desktop.jaColor);
-    const enRgb = parseRgb(g107Desktop.enColor);
     for (const bgHex of ['#ECFDF5', '#FEF3C7']) {
       assert.ok(contrastRatio(jaRgb, bgHex) >= 4.5, `JA text contrast on ${bgHex} must be >= 4.5`);
-      assert.ok(contrastRatio(enRgb, bgHex) >= 4.5, `EN text contrast on ${bgHex} must be >= 4.5`);
     }
 
     // 2. Reload keeps transition notice inside session-strip
@@ -7944,7 +7946,7 @@ test('FB-007: section transition notice is consolidated into the session progres
     assert.equal(reverseTransition.noticeToMode, 'reading');
     assert.ok(reverseTransition.stripRect.bottom <= reverseTransition.paneRect.top + 1);
     assert.match(reverseTransition.noticeText, /書きセクション クリア！つぎは 読みチャレンジだよ！/);
-    assert.match(reverseTransition.noticeText, /Writing section complete! Now time for the Reading section!/);
+    assert.equal(reverseTransition.enColor, null, 'Redundant English transition line must be omitted');
 
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
@@ -7954,6 +7956,7 @@ test('FB-007: section transition notice is consolidated into the session progres
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 test('FB-008: coin wallet animates with unclipped +N delta badge on every earn, skips hydration/spend, survives consecutive earns, and honors prefers-reduced-motion', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
@@ -8278,6 +8281,7 @@ test('FB-008: coin wallet animates with unclipped +N delta badge on every earn, 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed from main kid curriculum bar', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
@@ -8681,6 +8685,7 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
   }
 });
 
+
 test('FB-010: session complete card displays animated authentic hanamaru stamp, replays on tap, adapts across themes/companions/mobile, and honors prefers-reduced-motion', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
     t.skip('Local Google Chrome binary not found');
@@ -8807,8 +8812,8 @@ test('FB-010: session complete card displays animated authentic hanamaru stamp, 
     assert.equal(initial.seq, '1');
     assert.equal(initial.snapshot.seq, 1);
     assert.match(initial.labelText, /はなまる/);
-    assert.match(initial.labelText, /hanamaru/i);
-    assert.match(initial.ariaLabel, /hanamaru/i);
+    assert.equal(/hanamaru/i.test(initial.labelText), false);
+    assert.match(initial.ariaLabel, /はなまる/);
     assert.equal(initial.hasSpiral, true);
     assert.equal(initial.hasPetals, true);
     assert.equal(initial.spiralPathLength, '100');
@@ -8879,7 +8884,8 @@ test('FB-010: session complete card displays animated authentic hanamaru stamp, 
       assert.equal(comp.variant, expectedVariant);
       assert.equal(comp.hasEmblem, true);
       assert.equal(comp.hasPetals, true);
-      assert.match(comp.labelText, /hanamaru/i);
+      assert.match(comp.labelText, /はなまる/);
+      assert.equal(/hanamaru/i.test(comp.labelText), false);
       assert.ok(
         contrastRatio(parseRgb(comp.labelColor), parseRgb(comp.labelBg)) >= 4.5,
         `${expectedVariant}: hanamaru label contrast must be >= 4.5:1`
@@ -8942,6 +8948,249 @@ test('FB-010: session complete card displays animated authentic hanamaru stamp, 
     assert.equal(reduced.labelOpacity, '1');
     assert.equal(reduced.spiralStrokeDashoffset, '0px');
     assert.equal(reduced.petalsStrokeDashoffset, '0px');
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('FB-011: Rendered app UI uses Japanese across reading, companion, writing, session complete, drawers, Parent Hub, and feedback overlay', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb011-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  const FORBIDDEN_EN =
+    '\\b(Session Complete|Nice Effort|Ready to Try|Tap to pet|Finished \\d|You aced|Treat time|Coins Earned|Learning Streak|Clean Recalls|Hints Used|Give-Ups|Skipped|Practice List|Parent Hub|Parent Mode|Parent Approval|Parent Only|Unlock|Redeem|Select Grade|Available Coins|Redemption History|Previous month|Next month|Next Sentence|Next Word|Check My Kanji|Give Up|Hide Teacher Guide|Show Teacher Guide|Teacher style|Replay|Speed|Auto: ON|Auto: OFF|Pause|Resume|Close|Cancel|Submit & Auto-Implement|Select a Region|hanamaru|Chubby Cat|Red (?:and|&) White Corgi)\\b';
+
+  async function assertNoEnglishUi(label) {
+    const res = await browser.evaluate(`(() => {
+      const rx = new RegExp(${JSON.stringify(FORBIDDEN_EN)}, 'i');
+      const root = document.getElementById('app');
+      const fbRoot = document.getElementById('feedback-root');
+      const text = [root?.innerText || '', fbRoot?.innerText || ''].join(' ');
+      const match = text.match(rx);
+      const attrs = [...document.querySelectorAll('#app [aria-label], #app [title], #app [placeholder], #feedback-root [aria-label], #feedback-root [title], #feedback-root [placeholder]')]
+        .flatMap((el) => [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('placeholder')])
+        .filter(Boolean);
+      const badAttr = attrs.find((a) => rx.test(a)) || null;
+      return {
+        title: document.title,
+        lang: document.documentElement.lang,
+        match: match ? match[0] : null,
+        badAttr,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    })()`);
+    assert.equal(res.lang, 'ja', `${label}: <html lang> must be ja`);
+    assert.equal(/[A-Za-z]{4,}/.test(res.title), false, `${label}: <title> must be Japanese, got "${res.title}"`);
+    assert.equal(res.match, null, `${label}: Found leftover English UI text "${res.match}"`);
+    assert.equal(res.badAttr, null, `${label}: Found leftover English attribute "${res.badAttr}"`);
+    assert.equal(res.overflowX, false, `${label}: must not overflow horizontally`);
+  }
+
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await assertNoEnglishUi('initial reading');
+
+    // Reading hint panels chrome (えいごヒント & 4たくヒント)
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="hint-btn"]').click();
+      document.querySelector('[data-testid="choice-hint-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="english-hint-panel"]');
+    await browser.waitForSelector('[data-testid="choice-hint-panel"]');
+    const hintChrome = await browser.evaluate(`(() => ({
+      hintBtn: document.querySelector('[data-testid="hint-btn"]')?.textContent?.trim() || '',
+      choiceBtn: document.querySelector('[data-testid="choice-hint-btn"]')?.textContent?.trim() || '',
+      hintHeader: document.querySelector('.hint-panel-header')?.textContent?.trim() || '',
+      hintTarget: document.querySelector('[data-testid="english-hint-target"]')?.textContent?.trim() || '',
+      hintNote: document.querySelector('.hint-bank-note')?.textContent?.trim() || '',
+      choiceHeader: document.querySelector('.choice-hint-header')?.textContent?.trim() || '',
+    }))()`);
+    assert.match(hintChrome.hintBtn, /えいごヒント ひょうじ中/);
+    assert.match(hintChrome.choiceBtn, /4たくヒント ひょうじ中/);
+    assert.match(hintChrome.hintHeader, /えいごヒント/);
+    assert.match(hintChrome.hintHeader, /いみ：/);
+    assert.match(hintChrome.hintTarget, /もんだいのことば：/);
+    assert.match(hintChrome.hintNote, /れんしゅうリスト/);
+    assert.match(hintChrome.choiceHeader, /4つのヒント/);
+
+    // Reset fresh, test Cat & Corgi companion modes + correct answer with auto-advance bar
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('reset_progress', {})`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await browser.evaluate(`document.querySelector('[data-testid="companion-btn-corgi"]').click()`);
+    await browser.waitForSelector('[data-testid="companion-buddy"]');
+    await assertNoEnglishUi('reading + corgi companion');
+
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="companion-btn-cat"]').click();
+      const expected = window.__KANJI_APP__.getState().card.readingExercise.expectedReading;
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = expected;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="auto-advance-bar"]');
+    await assertNoEnglishUi('reading correct + cat companion + auto-advance');
+
+    // Complete full 12-item chained session with Cat companion -> verify exact FB-011 session-complete-card!
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      let guard = 0;
+      while (!app.getState().sessionProgress?.finished && guard++ < 20) {
+        if (app.getState().card?.attempt?.canAdvance) {
+          app.dispatchCommand('next_item', {});
+        } else {
+          app.dispatchCommand('give_up', {});
+          app.dispatchCommand('next_item', {});
+        }
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    const completeAudit = await browser.evaluate(`(() => ({
+      heading: document.querySelector('[data-testid="session-complete-card"] h2')?.textContent?.trim() || '',
+      summary: document.querySelector('[data-testid="session-complete-summary"]')?.textContent?.trim() || '',
+      companionSpeech: document.querySelector('[data-testid="companion-speech"]')?.textContent?.trim() || '',
+      hasSpeechEn: Boolean(document.querySelector('[data-testid="companion-speech-en"]')),
+      hasHanamaruEn: Boolean(document.querySelector('.hanamaru-label-en')),
+      statsText: document.querySelector('.complete-stats')?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+    }))()`);
+    assert.match(completeAudit.heading, /おつかれさま|よく がんばったね/);
+    assert.equal(completeAudit.hasSpeechEn, false);
+    assert.equal(completeAudit.hasHanamaruEn, false);
+    assert.match(completeAudit.summary, /1年生のもんだい/);
+    assert.match(completeAudit.summary, /12もん/);
+    assert.match(completeAudit.summary, /6もん/);
+    assert.match(completeAudit.summary, /0字/);
+    assert.match(completeAudit.companionSpeech, /なでてみて♪/);
+    assert.match(completeAudit.statsText, /もらったコイン/);
+    assert.match(completeAudit.statsText, /れんぞく学習/);
+    await assertNoEnglishUi('session complete card (effort)');
+
+    // Also verify skipped_all completion card in Japanese
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_session', { grade: 1, sessionOrder: 'reading_only', source: 'curriculum' });
+      while (!app.getState().sessionProgress?.finished) {
+        app.dispatchCommand('skip_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"][data-completion-tier="skipped_all"]');
+    await assertNoEnglishUi('session complete card (skipped_all)');
+
+    // Clean hanamaru completion card (seed >= 100 coins for rewards redemption too)
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_session', { grade: 1, sessionOrder: 'reading_only', source: 'curriculum' });
+      while (!app.getState().sessionProgress?.finished) {
+        const expected = app.getState().card.readingExercise.expectedReading;
+        app.dispatchCommand('submit_reading', { answer: expected });
+        app.dispatchCommand('next_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"][data-completion-tier="hanamaru"]');
+    await assertNoEnglishUi('session complete card (hanamaru)');
+
+    // Practice List drawer
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    await assertNoEnglishUi('learning bank drawer');
+    await browser.evaluate(`document.querySelector('[data-testid="close-learning-bank-btn"]').click()`);
+
+    // Parent Hub all 3 tabs (locked & unlocked, including redeemed history on rewards tab)
+    for (const tab of ['rewards', 'calendar', 'grade']) {
+      await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
+      await browser.waitForSelector('[data-testid="rewards-hub-drawer"]');
+      await browser.evaluate(`document.querySelector('[data-testid="hub-tab-${tab}"]').click()`);
+      await sleep(40);
+      await assertNoEnglishUi(`parent hub ${tab} locked`);
+      if (tab === 'rewards' || tab === 'grade') {
+        await browser.evaluate(`(() => {
+          const q = document.querySelector('[data-testid="parent-gate-question"]').textContent;
+          const m = q.match(/(\\d+)\\s*×\\s*(\\d+)/);
+          const inp = document.querySelector('[data-testid="parent-gate-input"]');
+          inp.value = String(Number(m[1]) * Number(m[2]));
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('[data-testid="parent-gate-unlock-btn"]').click();
+        })()`);
+        await browser.waitForSelector('[data-testid="parent-gate-unlocked"]');
+        if (tab === 'rewards') {
+          await assertNoEnglishUi('parent hub rewards unlocked');
+          await browser.evaluate(`document.querySelector('[data-testid="redeem-reward-btn-tv-15"]').click()`);
+          await browser.waitForSelector('[data-testid="redemption-history-list"]');
+          await assertNoEnglishUi('parent hub rewards unlocked with redemption history');
+        } else {
+          await assertNoEnglishUi('parent hub grade unlocked');
+        }
+      }
+      await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+    }
+
+    // Writing mode + stroke order demo
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'writing' });
+      window.__KANJI_APP__.dispatchCommand('give_up', {});
+    })()`);
+    await browser.waitForSelector('[data-testid="stroke-order-demo"]');
+    await assertNoEnglishUi('writing mode + stroke order demo');
+
+    // Builder mode + feedback overlay picker, composer modal (with Japanese design name), and populated queue
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await browser.waitForSelector('[data-testid="feedback-trigger-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="feedback-trigger-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="feedback-picker-bar"]');
+    await assertNoEnglishUi('feedback picker bar');
+
+    // Click an element inside #app to open composer modal
+    await browser.evaluate(`(() => {
+      const target = document.querySelector('[data-testid="reading-card"], [data-testid="writing-prompt-pane"]');
+      const r = target.getBoundingClientRect();
+      const layer = document.querySelector('[data-testid="feedback-selection-layer"]');
+      const cx = Math.round(r.left + r.width / 2);
+      const cy = Math.round(r.top + 30);
+      layer.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: cx, clientY: cy, pointerId: 11, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: cx, clientY: cy, button: 0, pointerId: 11, pointerType: 'mouse' }));
+      layer.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: cx, clientY: cy, button: 0, pointerId: 11, pointerType: 'mouse' }));
+    })()`);
+    await browser.waitForSelector('[data-testid="feedback-composer-modal"]');
+    const composerChips = await browser.evaluate(
+      `document.querySelector('.fb-region-chips')?.textContent || ''`
+    );
+    assert.match(composerChips, /デュアル・ペンシル工房/, 'Composer context chip must display Japanese design name');
+    assert.equal(composerChips.includes('pencil-workbench'), false);
+    await assertNoEnglishUi('feedback composer modal');
+
+    // Submit a Japanese feedback item and inspect populated queue card
+    await browser.evaluate(`(() => {
+      const title = document.querySelector('[data-testid="feedback-title-input"]');
+      const desc = document.querySelector('[data-testid="feedback-description-input"]');
+      title.value = 'もじのおおきさ';
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+      desc.value = 'もじを もうすこし おおきく してください。';
+      desc.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="feedback-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="feedback-item-FB-001"]');
+    await assertNoEnglishUi('feedback populated queue drawer');
 
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

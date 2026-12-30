@@ -10,8 +10,10 @@ import { clampElementaryGrade, getItemById } from './curriculum.js';
 import { createEmptyLearningBank, makeBankKey } from './reinforcementEngine.js';
 import {
   buildReadingIncorrectFeedback,
+  buildReadingIncorrectFeedbackAnnotated,
   createInitialAppState,
   isReadingIncorrectFeedback,
+  isReadingNearMissFeedback,
   startSession,
 } from './sessionEngine.js';
 import { sanitizeCompanionMode } from './companionPresenter.js';
@@ -260,9 +262,17 @@ function sanitizeAttempt(rawAttempt) {
   const rawFeedbackJaAnnotated =
     typeof rawAttempt.feedbackJaAnnotated === 'string' ? rawAttempt.feedbackJaAnnotated : '';
   const rawFeedbackEn = typeof rawAttempt.feedbackEn === 'string' ? rawAttempt.feedbackEn : '';
+  const nearMiss = isReadingNearMissFeedback(rawFeedbackJa);
   const normalizedFeedback =
     status === 'incorrect' && isReadingIncorrectFeedback(rawFeedbackJa)
-      ? buildReadingIncorrectFeedback({ hintVisible, choiceHintVisible })
+      ? {
+          ...buildReadingIncorrectFeedback({ hintVisible, choiceHintVisible, nearMiss }),
+          feedbackJaAnnotated: buildReadingIncorrectFeedbackAnnotated({
+            hintVisible,
+            choiceHintVisible,
+            nearMiss,
+          }),
+        }
       : {
           feedbackJa: rawFeedbackJa,
           feedbackJaAnnotated: rawFeedbackJaAnnotated,

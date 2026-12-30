@@ -53,13 +53,13 @@ function renderParentGateBanner({
 }) {
   if (parentUnlocked) {
     return `<div class="parent-gate-banner unlocked" data-testid="parent-gate-unlocked">
-         <span>🔓 <strong>おとなモード解除中 · Parent Mode Unlocked</strong> — ${escapeHtml(unlockedDescription)}</span>
-         <button type="button" class="mini-btn" data-action="lock-parent-gate" data-testid="parent-gate-lock-btn">🔒 Lock</button>
+         <span>🔓 <strong>おとなモード解除中</strong> — ${escapeHtml(unlockedDescription)}</span>
+         <button type="button" class="mini-btn" data-action="lock-parent-gate" data-testid="parent-gate-lock-btn">🔒 ロック</button>
        </div>`;
   }
   return `<div class="parent-gate-banner locked" data-testid="parent-gate-panel">
          <div class="parent-gate-info">
-           <strong>🔒 おとな確認 (Parent Approval)</strong>
+           <strong>🔒 おとな確認</strong>
            <span>${escapeHtml(lockedDescription)}</span>
          </div>
          <form class="parent-gate-form" data-action="unlock-parent-gate" autocomplete="off">
@@ -70,9 +70,9 @@ function renderParentGateBanner({
              class="parent-gate-input"
              data-testid="parent-gate-input"
              placeholder="答え"
-             aria-label="Parent math check answer"
+             aria-label="おとな確認のかけ算の答え"
              autocomplete="off" />
-           <button type="submit" class="btn btn-primary" data-testid="parent-gate-unlock-btn">Unlock</button>
+           <button type="submit" class="btn btn-primary" data-testid="parent-gate-unlock-btn">解除</button>
          </form>
          ${parentGateError ? `<p class="parent-gate-error" data-testid="parent-gate-error">${escapeHtml(parentGateError)}</p>` : ''}
        </div>`;
@@ -90,8 +90,8 @@ function renderRewardsTab(
     parentUnlocked,
     parentGate,
     parentGateError,
-    unlockedDescription: 'You can approve coin exchanges, edit rewards, and change grade.',
-    lockedDescription: 'Parents: solve to exchange coins for TV time, edit rewards, or change grade.',
+    unlockedDescription: 'コイン交換の承認・ごほうびの編集・学年変更ができます。',
+    lockedDescription: '保護者の方へ：かけ算を解くと、ごほうび交換・編集・学年変更ができます。',
   });
 
   const errorHtml = rewardErrorMessage
@@ -108,9 +108,9 @@ function renderRewardsTab(
       const missing = Math.max(0, item.cost - coins);
       const redeemDisabled = !parentUnlocked || !canAfford;
       const redeemLabel = !parentUnlocked
-        ? '🔒 Parent Only'
+        ? '🔒 おとなのみ'
         : canAfford
-          ? '🎁 交換する (Redeem)'
+          ? '🎁 交換する'
           : `あと ${missing} 🪙`;
       return `
         <div class="reward-card ${canAfford ? 'affordable' : ''}" data-testid="reward-card-${escapeHtml(item.id)}">
@@ -118,7 +118,6 @@ function renderRewardsTab(
             <span class="reward-icon" aria-hidden="true">${escapeHtml(item.icon)}</span>
             <div>
               <div class="reward-title-ja">${escapeHtml(item.titleJa)}</div>
-              <div class="reward-title-en">${escapeHtml(item.titleEn)}</div>
               <div class="reward-cost-pill">🪙 ${item.cost} コイン</div>
             </div>
           </div>
@@ -138,7 +137,7 @@ function renderRewardsTab(
                      data-action="remove-parent-reward"
                      data-reward-id="${escapeHtml(item.id)}"
                      data-testid="remove-reward-btn-${escapeHtml(item.id)}"
-                     aria-label="Remove ${escapeHtml(item.titleEn)}">
+                     aria-label="${escapeHtml(item.titleJa)}を削除">
                      🗑
                    </button>`
                 : ''
@@ -150,16 +149,16 @@ function renderRewardsTab(
 
   const addFormHtml = parentUnlocked
     ? `<form class="add-reward-form" data-action="add-parent-reward" data-testid="add-parent-reward-form" autocomplete="off">
-         <h3 class="hub-subhead">➕ おとな用：あたらしいごほうびを追加 (Add Custom Reward)</h3>
+         <h3 class="hub-subhead">➕ おとな用：あたらしいごほうびを追加</h3>
          <div class="add-reward-fields">
-           <select class="add-reward-select" name="icon" data-testid="new-reward-icon" aria-label="Reward icon">
+           <select class="add-reward-select" name="icon" data-testid="new-reward-icon" aria-label="ごほうびのアイコン">
              ${REWARD_ICON_OPTIONS.map((ic) => `<option value="${ic}">${ic}</option>`).join('')}
            </select>
            <input type="text"
              class="add-reward-input"
              name="titleJa"
              data-testid="new-reward-title-ja"
-             placeholder="例: 公園で30ふん遊ぶ / Park 30 min"
+             placeholder="例: 公園で30ふん遊ぶ"
              maxlength="60"
              required />
            <input type="number"
@@ -171,14 +170,14 @@ function renderRewardsTab(
              max="9999"
              value="60"
              required />
-           <button type="submit" class="btn btn-primary" data-testid="add-reward-submit-btn">追加 (Add)</button>
+           <button type="submit" class="btn btn-primary" data-testid="add-reward-submit-btn">追加</button>
          </div>
        </form>`
     : '';
 
   const redemptionsHtml =
     rewards.redemptions.length === 0
-      ? `<p class="hub-muted">まだ交換したごほうびはありません。コインをためて交換しよう！ (No rewards exchanged yet.)</p>`
+      ? `<p class="hub-muted">まだ交換したごほうびはありません。コインをためて交換しよう！</p>`
       : `<div class="redemption-list" data-testid="redemption-history-list">
            ${rewards.redemptions
              .slice(0, 15)
@@ -199,12 +198,12 @@ function renderRewardsTab(
   return `
     <div class="wallet-hero" data-testid="rewards-wallet-hero">
       <div class="wallet-balance">
-        <span class="wallet-label">いまのコイン · Available Coins</span>
+        <span class="wallet-label">いまのコイン</span>
         <strong class="wallet-amount" data-testid="wallet-coin-balance">🪙 ${coins}</strong>
       </div>
       <div class="wallet-meta">
-        <span>累計 (Earned): <strong>${rewards.lifetimeCoins}</strong></span>
-        <span>交換済 (Spent): <strong>${rewards.spentCoins}</strong></span>
+        <span>累計: <strong>${rewards.lifetimeCoins}</strong></span>
+        <span>交換済: <strong>${rewards.spentCoins}</strong></span>
       </div>
       <div class="coin-rules-strip">
         <span>💮 正解 +${rules.CLEAN_CORRECT}</span>
@@ -221,17 +220,17 @@ function renderRewardsTab(
     ${statusHtml}
 
     <div class="rewards-catalog" data-testid="rewards-catalog">
-      ${catalogHtml || '<p class="hub-muted">No rewards configured.</p>'}
+      ${catalogHtml || '<p class="hub-muted">ごほうびが設定されていません。</p>'}
     </div>
 
     ${addFormHtml}
 
     <div class="hub-section-divider">
       <div class="hub-section-head">
-        <h3 class="hub-subhead">📜 ごほうび交換きろく (Redemption History)</h3>
+        <h3 class="hub-subhead">📜 ごほうび交換きろく</h3>
         ${
           parentUnlocked
-            ? `<button type="button" class="mini-btn" data-action="reset-parent-rewards" data-testid="reset-rewards-btn">↻ Defaults</button>`
+            ? `<button type="button" class="mini-btn" data-action="reset-parent-rewards" data-testid="reset-rewards-btn">↻ 初期に戻す</button>`
             : ''
         }
       </div>
@@ -266,13 +265,13 @@ function renderCalendarTab(payload, { calendarYear, calendarMonth }) {
           let titleText = cell.dateKey;
           if (cell.status === 'studied') {
             markerHtml = `<span class="cal-stamp" aria-hidden="true">💮</span><span class="cal-sub">${cell.itemsAnswered}問</span>`;
-            titleText = `${cell.dateKey}: Studied ${cell.itemsAnswered} items (Read ${cell.readingDone} / Write ${cell.writingDone}), +${cell.coinsEarned} coins`;
+            titleText = `${cell.dateKey}：${cell.itemsAnswered}問 学習（読み ${cell.readingDone} / 書き ${cell.writingDone}）・+${cell.coinsEarned}コイン`;
           } else if (cell.status === 'skipped') {
             markerHtml = `<span class="cal-skip-mark" aria-hidden="true">✕</span><span class="cal-sub">おやすみ</span>`;
-            titleText = `${cell.dateKey}: Skipped (no study recorded)`;
+            titleText = `${cell.dateKey}：おやすみ（学習きろくなし）`;
           } else if (cell.status === 'today_pending') {
             markerHtml = `<span class="cal-today-dot">きょう</span>`;
-            titleText = `${cell.dateKey}: Today (not studied yet)`;
+            titleText = `${cell.dateKey}：きょう（これから学習）`;
           }
 
           return `
@@ -291,7 +290,7 @@ function renderCalendarTab(payload, { calendarYear, calendarMonth }) {
   const skippedSummaryHtml =
     summary.skippedDays > 0
       ? `<div class="cal-skipped-alert" data-testid="skipped-days-summary">
-           <strong>⚠️ この月のスキップした日 (Skipped Days): ${summary.skippedDays}日</strong>
+           <strong>⚠️ この月のスキップした日: ${summary.skippedDays}日</strong>
            <p>${summary.skippedDates.map((d) => escapeHtml(d.slice(5).replace('-', '/'))).join('、')}</p>
          </div>`
       : `<div class="cal-perfect-note" data-testid="skipped-days-summary">
@@ -303,29 +302,28 @@ function renderCalendarTab(payload, { calendarYear, calendarMonth }) {
     <div class="streak-kpi-grid" data-testid="streak-kpi-grid">
       <div class="streak-kpi highlight">
         <strong data-testid="streak-current-days">🔥 ${stats.currentStreak}日</strong>
-        <span>連続学習 (Streak)</span>
+        <span>連続学習</span>
       </div>
       <div class="streak-kpi">
         <strong data-testid="streak-longest-days">🏆 ${stats.longestStreak}日</strong>
-        <span>最長きろく (Best)</span>
+        <span>最長きろく</span>
       </div>
       <div class="streak-kpi good">
         <strong data-testid="calendar-studied-days">💮 ${summary.studiedDays}日</strong>
-        <span>今月の学習 (Studied)</span>
+        <span>今月の学習</span>
       </div>
       <div class="streak-kpi warn">
         <strong data-testid="calendar-skipped-days">✕ ${summary.skippedDays}日</strong>
-        <span>スキップ (Skipped)</span>
+        <span>スキップ</span>
       </div>
     </div>
 
     <div class="cal-header-row">
-      <button type="button" class="mini-btn" data-action="calendar-prev-month" data-testid="cal-prev-month-btn" aria-label="Previous month">◀ 前月</button>
+      <button type="button" class="mini-btn" data-action="calendar-prev-month" data-testid="cal-prev-month-btn" aria-label="前の月">◀ 前月</button>
       <div class="cal-month-title" data-testid="cal-month-title">
         <strong>${escapeHtml(monthModel.labelJa)}</strong>
-        <span>${escapeHtml(monthModel.labelEn)}</span>
       </div>
-      <button type="button" class="mini-btn" data-action="calendar-next-month" data-testid="cal-next-month-btn" aria-label="Next month">次月 ▶</button>
+      <button type="button" class="mini-btn" data-action="calendar-next-month" data-testid="cal-next-month-btn" aria-label="次の月">次月 ▶</button>
     </div>
 
     <div class="cal-grid" data-testid="streak-calendar-grid">
@@ -334,9 +332,9 @@ function renderCalendarTab(payload, { calendarYear, calendarMonth }) {
     </div>
 
     <div class="cal-legend">
-      <span><i class="legend-dot studied"></i> 💮 学習した日 (Studied)</span>
-      <span><i class="legend-dot skipped"></i> ✕ スキップした日 (Skipped)</span>
-      <span><i class="legend-dot today"></i> きょう (Today)</span>
+      <span><i class="legend-dot studied"></i> 💮 学習した日</span>
+      <span><i class="legend-dot skipped"></i> ✕ スキップした日</span>
+      <span><i class="legend-dot today"></i> きょう</span>
     </div>
 
     ${skippedSummaryHtml}
@@ -352,7 +350,7 @@ function renderGradeTab(
     grades.find((g) => g.active) || payload.activeGradeMeta || {
       grade: payload.preferences?.grade || 1,
       shortJa: `小${payload.preferences?.grade || 1}`,
-      labelEn: `Grade ${payload.preferences?.grade || 1}`,
+      labelJa: `小学${payload.preferences?.grade || 1}年生`,
       mextKanjiCount: 80,
       readingMastered: 0,
       writingMastered: 0,
@@ -364,8 +362,8 @@ function renderGradeTab(
     parentUnlocked,
     parentGate,
     parentGateError,
-    unlockedDescription: 'You can change the active grade level below.',
-    lockedDescription: 'Parents: solve to change the learner\'s grade level.',
+    unlockedDescription: '下のボタンから学習する学年を変更できます。',
+    lockedDescription: '保護者の方へ：かけ算を解くと学年を変更できます。',
   });
 
   const errorHtml = rewardErrorMessage
@@ -378,8 +376,8 @@ function renderGradeTab(
 
   const gradeSectionHtml = parentUnlocked
     ? `<div class="parent-grade-section" data-testid="parent-grade-selector">
-         <h3 class="hub-subhead">🎓 がくねんをえらぶ (Select Grade · MEXT G1–G6)</h3>
-         <div class="grade-tabs parent-grade-tabs" role="group" aria-label="Elementary Grades 1 to 6">
+         <h3 class="hub-subhead">🎓 がくねんをえらぶ（小学1〜6年生）</h3>
+         <div class="grade-tabs parent-grade-tabs" role="group" aria-label="小学1年生から6年生">
            ${grades
              .map((g) => {
                const bankBadge =
@@ -393,31 +391,33 @@ function renderGradeTab(
                    data-action="select-grade"
                    data-grade="${g.grade}"
                    data-testid="grade-tab-${g.grade}"
-                   title="Grade ${g.grade} (${g.mextKanjiCount} MEXT kanji)">
+                   title="${escapeHtml(g.labelJa || `${g.grade}年生`)}（漢字 ${g.mextKanjiCount}字）">
                    <span>${escapeHtml(g.shortJa)}</span>
-                   <span class="grade-count">G${g.grade} (${g.mextKanjiCount})</span>
+                   <span class="grade-count">${g.grade}年 (${g.mextKanjiCount}字)</span>
                    ${bankBadge}
                  </button>`;
              })
              .join('')}
          </div>
-         <p class="hub-muted">Progress is saved separately for each grade. Switching grades preserves completed work and your Practice List.</p>
+         <p class="hub-muted">学習の進みぐあいは学年ごとに保存されます。学年を切り替えても、これまでの記録や練習リストは残ります。</p>
        </div>`
     : `<div class="parent-grade-locked-note" data-testid="parent-grade-locked-note">
-         <strong>🔒 学年変更はロック中です (Grade switching locked)</strong>
-         <p>Learners cannot switch grades on their own. Solve the parent check above to unlock Grades 1–6.</p>
+         <strong>🔒 学年変更はロック中です</strong>
+         <p>お子さま自身で学年を変更することはできません。上のおとな確認を解いて、小学1〜6年生の設定を開いてください。</p>
        </div>`;
 
   const maxCards = activeGradeObj.practiceItemCount || 12;
+  const activeGradeLabelJa =
+    activeGradeObj.labelJa || `小学${activeGradeObj.grade || payload.preferences?.grade || 1}年生`;
 
   return `
     <div class="parent-grade-summary" data-testid="parent-current-grade-summary">
       <div class="parent-grade-summary-main">
-        <span class="wallet-label">いまの学年 · Active Grade</span>
-        <strong class="parent-grade-summary-title">${escapeHtml(activeGradeObj.shortJa)} · ${escapeHtml(activeGradeObj.labelEn)}</strong>
+        <span class="wallet-label">いまの学年</span>
+        <strong class="parent-grade-summary-title">${escapeHtml(activeGradeObj.shortJa)}（${escapeHtml(activeGradeLabelJa)}）</strong>
       </div>
       <div class="parent-grade-summary-meta" data-testid="parent-grade-summary-count">
-        <span>MEXT: <strong>${activeGradeObj.mextKanjiCount}</strong> kanji</span>
+        <span>小学漢字: <strong>${activeGradeObj.mextKanjiCount}</strong>字</span>
         <span>読み: <strong>${activeGradeObj.readingMastered || 0}/${maxCards}</strong></span>
         <span>書き: <strong>${activeGradeObj.writingMastered || 0}/${maxCards}</strong></span>
         <span>復習: <strong>${activeGradeObj.bankActiveCount || 0}</strong></span>
@@ -451,8 +451,8 @@ export function renderRewardsHubDrawer(
     activeTab === 'calendar' || activeTab === 'grade' ? activeTab : 'rewards';
   const activeGradeShort =
     payload.activeGradeMeta?.shortJa || `小${payload.preferences?.grade || 1}`;
-  const activeGradeEn =
-    payload.activeGradeMeta?.labelEn || `Grade ${payload.preferences?.grade || 1}`;
+  const activeGradeJa =
+    payload.activeGradeMeta?.labelJa || `小学${payload.preferences?.grade || 1}年生`;
   const bodyHtml =
     safeTab === 'calendar'
       ? renderCalendarTab(payload, { calendarYear, calendarMonth })
@@ -478,20 +478,20 @@ export function renderRewardsHubDrawer(
         data-testid="rewards-hub-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Parent Hub: Rewards Shop, Streak Calendar, and Grade Settings"
+        aria-label="おとなページ：ごほうび・学習カレンダー・学年せってい"
         tabindex="-1">
         <div class="bank-drawer-header">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <h2 class="bank-drawer-title">🔒 おとなページ · Parent Hub</h2>
-            <button type="button" class="btn" data-action="close-rewards-hub" data-testid="close-rewards-hub-btn">Close</button>
+            <h2 class="bank-drawer-title">🔒 おとなページ</h2>
+            <button type="button" class="btn" data-action="close-rewards-hub" data-testid="close-rewards-hub-btn">とじる</button>
           </div>
-          <div class="hub-tab-strip" role="group" aria-label="Parent Hub Sections">
+          <div class="hub-tab-strip" role="group" aria-label="おとなページのメニュー">
             <button type="button"
               class="btn hub-tab-btn ${safeTab === 'rewards' ? 'active' : ''}"
               data-action="switch-hub-tab"
               data-hub-tab="rewards"
               data-testid="hub-tab-rewards"
-              aria-label="Rewards Shop (${payload.rewards?.coins || 0} coins)"
+              aria-label="ごほうびショップ（${payload.rewards?.coins || 0}コイン）"
               aria-pressed="${safeTab === 'rewards' ? 'true' : 'false'}">
               <span class="hub-tab-label">🎁 ごほうび</span>
               <span class="hub-tab-meta">🪙 ${payload.rewards?.coins || 0}</span>
@@ -501,7 +501,7 @@ export function renderRewardsHubDrawer(
               data-action="switch-hub-tab"
               data-hub-tab="calendar"
               data-testid="hub-tab-calendar"
-              aria-label="Learning Streak Calendar (${payload.streakCalendar?.stats?.currentStreak || 0} day streak)"
+              aria-label="学習カレンダー（${payload.streakCalendar?.stats?.currentStreak || 0}日連続）"
               aria-pressed="${safeTab === 'calendar' ? 'true' : 'false'}">
               <span class="hub-tab-label">📅 カレンダー</span>
               <span class="hub-tab-meta">🔥 ${payload.streakCalendar?.stats?.currentStreak || 0}日</span>
@@ -511,7 +511,7 @@ export function renderRewardsHubDrawer(
               data-action="switch-hub-tab"
               data-hub-tab="grade"
               data-testid="hub-tab-grade"
-              aria-label="Grade Settings (${escapeHtml(activeGradeEn)})"
+              aria-label="学年せってい（${escapeHtml(activeGradeJa)}）"
               aria-pressed="${safeTab === 'grade' ? 'true' : 'false'}">
               <span class="hub-tab-label">🎓 学年</span>
               <span class="hub-tab-meta">${escapeHtml(activeGradeShort)}</span>

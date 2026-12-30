@@ -111,7 +111,7 @@ export function renderChubbyCatSvg(mood = 'study') {
         : '';
 
   return `
-<svg class="companion-svg companion-svg-cat mood-${safeMood}" viewBox="0 0 96 96" fill="none" role="img" aria-label="ぽっちゃりねこ (Chubby Cat)">
+<svg class="companion-svg companion-svg-cat mood-${safeMood}" viewBox="0 0 96 96" fill="none" role="img" aria-label="ぽっちゃりねこ">
   ${accentDecor}
   <!-- Curled fluffy chubby cat tail (dark outer outline first, apricot fill on top) -->
   <path class="companion-tail" d="M76 70 C89 68, 92 52, 83 48 C77 45, 75 53, 80 57" stroke="#4A342E" stroke-width="12" stroke-linecap="round" fill="none"/>
@@ -214,7 +214,7 @@ export function renderRedWhiteCorgiSvg(mood = 'study') {
         : '';
 
   return `
-<svg class="companion-svg companion-svg-corgi mood-${safeMood}" viewBox="0 0 96 96" fill="none" role="img" aria-label="あかしろコーギー (Red and White Corgi)">
+<svg class="companion-svg companion-svg-corgi mood-${safeMood}" viewBox="0 0 96 96" fill="none" role="img" aria-label="あかしろコーギー">
   ${accentDecor}
   <!-- Fluffy stubby corgi tail (red with snowy white tip) -->
   <ellipse class="companion-tail" cx="80" cy="64" rx="7.5" ry="5.5" transform="rotate(-18 80 64)" fill="#D96B27" stroke="#4A2C1D" stroke-width="2.2"/>

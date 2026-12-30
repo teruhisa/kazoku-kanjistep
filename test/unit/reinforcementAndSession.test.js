@@ -1173,7 +1173,7 @@ test('FB-003: reading incorrect feedback adapts JP/EN copy to active hint states
     feedbackEn: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
   };
   const expectedBoth = {
-    feedbackJa: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+    feedbackJa: 'おしい！もういちど考えるか、「こたえをみる」でよみかたを見てみよう。',
     feedbackEn: 'Not quite! Try again, or tap Give Up to see the reading.',
   };
 

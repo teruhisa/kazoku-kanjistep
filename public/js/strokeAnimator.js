@@ -8,6 +8,14 @@
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function svgEl(tag, attrs = {}) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -63,9 +71,9 @@ export class KanjiStrokeAnimator {
     const header = document.createElement('div');
     header.className = 'stroke-demo-header';
     header.innerHTML = `
-      <span class="stroke-demo-char">${this.strokeData?.char || '?'}</span>
+      <span class="stroke-demo-char">${escapeHtml(this.strokeData?.char || '?')}</span>
       <span class="stroke-demo-meta">
-        <strong data-role="step-label">0 / ${this.strokes.length}</strong> strokes
+        <strong data-role="step-label">0 / ${this.strokes.length}</strong> かく
       </span>
     `;
     this.stepLabelEl = header.querySelector('[data-role="step-label"]');
@@ -74,7 +82,7 @@ export class KanjiStrokeAnimator {
       viewBox: '0 0 109 109',
       class: 'stroke-demo-svg',
       role: 'img',
-      'aria-label': `Stroke-by-stroke order for ${this.strokeData?.char || 'kanji'}`,
+      'aria-label': `「${this.strokeData?.char || 'かんじ'}」のかきじゅん`,
     });
 
     // 4x4 dotted square reference grid matching the writing pad
@@ -156,10 +164,10 @@ export class KanjiStrokeAnimator {
     const controls = document.createElement('div');
     controls.className = 'stroke-demo-controls';
     controls.innerHTML = `
-      <button type="button" class="mini-btn" data-action="prev" title="Previous stroke" aria-label="Previous stroke">◀</button>
-      <button type="button" class="mini-btn" data-action="next" title="Next stroke" aria-label="Next stroke">▶</button>
-      <button type="button" class="mini-btn" data-action="replay" title="Replay stroke order">↻ Replay</button>
-      <button type="button" class="mini-btn" data-action="speed" title="Toggle slow speed" aria-pressed="false">1× Speed</button>
+      <button type="button" class="mini-btn" data-action="prev" title="まえの かく" aria-label="まえの かく">◀</button>
+      <button type="button" class="mini-btn" data-action="next" title="つぎの かく" aria-label="つぎの かく">▶</button>
+      <button type="button" class="mini-btn" data-action="replay" title="かきじゅんを もう1回みる">↻ もう1回</button>
+      <button type="button" class="mini-btn" data-action="speed" title="はやさを かえる" aria-pressed="false">1× ふつう</button>
     `;
 
     this.prevBtn = controls.querySelector('[data-action="prev"]');
@@ -183,7 +191,7 @@ export class KanjiStrokeAnimator {
     speedBtn.setAttribute('aria-pressed', this.slowMode ? 'true' : 'false');
     speedBtn.addEventListener('click', () => {
       this.slowMode = !this.slowMode;
-      speedBtn.textContent = this.slowMode ? '0.5× Slow' : '1× Speed';
+      speedBtn.textContent = this.slowMode ? '0.5× ゆっくり' : '1× ふつう';
       speedBtn.setAttribute('aria-pressed', this.slowMode ? 'true' : 'false');
     });
 

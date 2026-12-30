@@ -19,7 +19,7 @@ import { summarizeLearningBank } from './reinforcementEngine.js';
 import { buildReadingChoices, getCurrentSessionStep } from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
 import { buildCompanionPayload, resolveCompletionTier } from './companionPresenter.js';
-import { toPureKanaReading } from './uiFurigana.js';
+import { stripFuriganaAnnotations, toPureKanaReading } from './uiFurigana.js';
 import {
   AVAILABLE_SESSION_ORDERS,
   isChainedSessionOrder,
@@ -156,6 +156,7 @@ export function buildSduiPayload(
         stats: tokenized.stats,
         effectiveGrade,
         furiganaRuleLabel: `Auto-furigana for kanji above Grade ${effectiveGrade} (MEXT 2020)`,
+        furiganaRuleLabelJa: `${effectiveGrade}年生より上の かんじに ふりがなが つくよ（文部科学省 2020）`,
       },
       hint: {
         visible: attempt.hintVisible,
@@ -165,6 +166,7 @@ export function buildSduiPayload(
         targetSurface: activeTarget.targetSurface,
         targetReading: activeTarget.targetReading,
         buttonLabel: attempt.hintVisible ? 'English Hint Shown' : 'Hint (English)',
+        buttonLabelJa: attempt.hintVisible ? 'えいごヒント ひょうじ中' : 'えいごヒント',
       },
       readingExercise: isReading
         ? {
@@ -174,6 +176,9 @@ export function buildSduiPayload(
             choiceHintButtonLabel: attempt.choiceHintVisible
               ? '4-Choice Hint Shown'
               : 'Hint (4 Choices)',
+            choiceHintButtonLabelJa: attempt.choiceHintVisible
+              ? '4たくヒント ひょうじ中'
+              : '4たくヒント',
             choices: attempt.choiceHintVisible ? buildReadingChoices(item) : [],
             submittedReading: attempt.submittedReading,
           }
@@ -185,6 +190,7 @@ export function buildSduiPayload(
               subdivisions: 4,
               lineStyle: 'dotted',
               description: '4×4 light dotted square drill grid per character',
+              descriptionJa: '1もじごとの 4×4 てんせんマス',
             },
             triesUntilTeacherGuide:
               attempt.status === 'correct' || attempt.showStrokeOrderDemo
@@ -303,20 +309,30 @@ export function buildSduiPayload(
   const completionStamp = buildCompletionStamp(session, completionTier, companion);
 
   let completionSummaryEn = '';
+  let completionSummaryJaAnnotated = '';
   if (session) {
     if (session.source === 'previous_review') {
       completionSummaryEn = `Finished ${queueSteps.length} 復習 review items from your previous session!`;
+      completionSummaryJaAnnotated = `まえの れんしゅう {全|ぜん}${queueSteps.length}もんが おわったよ！`;
     } else if (session.source === 'reinforcement') {
       completionSummaryEn =
         readingTotal > 0 && writingTotal > 0
           ? `Finished ${queueSteps.length} reinforcement items (${readingTotal} Reading + ${writingTotal} Writing).`
           : `Finished ${queueSteps.length} reinforcement ${activeMode} items.`;
+      completionSummaryJaAnnotated =
+        readingTotal > 0 && writingTotal > 0
+          ? `れんしゅうリスト {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん）かんりょう！`
+          : `れんしゅうリスト（${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}）{全|ぜん}${queueSteps.length}もん かんりょう！`;
     } else if (isChained && readingTotal > 0 && writingTotal > 0) {
-      completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, 0 kanji overlap) for ${gradeMeta.labelEn}.`;
+      const overlapCount = splitMeta.overlapKanji.length;
+      completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, ${overlapCount} kanji overlap) for ${gradeMeta.labelEn}.`;
+      completionSummaryJaAnnotated = `${gradeMeta.grade}年生のもんだい {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん・かんじ かさなり ${overlapCount}{字|じ}）かんりょう！`;
     } else {
       completionSummaryEn = `Finished ${queueSteps.length} ${activeMode} items for ${gradeMeta.labelEn}.`;
+      completionSummaryJaAnnotated = `${gradeMeta.grade}年生の${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${queueSteps.length}もん かんりょう！`;
     }
   }
+  const completionSummaryJa = stripFuriganaAnnotations(completionSummaryJaAnnotated);
 
   return {
     schemaVersion: SDUI_SCHEMA_VERSION,
@@ -392,6 +408,8 @@ export function buildSduiPayload(
           completionTier,
           completionStamp,
           completionSummaryEn,
+          completionSummaryJa,
+          completionSummaryJaAnnotated,
         }
       : null,
     card,

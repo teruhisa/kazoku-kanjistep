@@ -26,7 +26,7 @@ test('FB-009: Parent Hub renders 3 tabs including Grade tab with active aria-pre
   assert.match(html, /data-testid="hub-tab-grade"[^>]*aria-pressed="true"/);
   assert.match(html, /小2/);
   assert.match(html, /data-testid="parent-current-grade-summary"/);
-  assert.match(html, /MEXT: <strong>160<\/strong> kanji/);
+  assert.match(html, /小学漢字: <strong>160<\/strong>字/);
 });
 
 test('FB-009: Grade tab hides all G1-G6 selector buttons until Parent Gate is unlocked', () => {
@@ -67,14 +67,14 @@ test('FB-009: Unlocked Grade tab renders all MEXT G1-G6 grade buttons with activ
 
   assert.match(unlockedHtml, /data-testid="parent-gate-unlocked"/);
   assert.match(unlockedHtml, /data-testid="parent-grade-selector"/);
-  assert.match(unlockedHtml, /role="group"\s+aria-label="Elementary Grades 1 to 6"/);
+  assert.match(unlockedHtml, /role="group"\s+aria-label="小学1年生から6年生"/);
   assert.match(unlockedHtml, /Switched to 小1 &lt;safe&gt;/);
   assert.equal(unlockedHtml.includes('data-testid="parent-grade-locked-note"'), false);
 
   const expectedCounts = [80, 160, 200, 202, 193, 191];
   for (let g = 1; g <= 6; g += 1) {
     assert.match(unlockedHtml, new RegExp(`data-testid="grade-tab-${g}"`));
-    assert.match(unlockedHtml, new RegExp(`G${g} \\(${expectedCounts[g - 1]}\\)`));
+    assert.match(unlockedHtml, new RegExp(`${g}年 \\(${expectedCounts[g - 1]}字\\)`));
     const expectedPressed = g === 1 ? 'true' : 'false';
     assert.match(
       unlockedHtml,
@@ -133,7 +133,7 @@ test('FB-009: Grade tab escapes rewardErrorMessage and tolerates empty/missing g
   assert.match(errorHtml, /data-testid="reward-error-banner"/);
   assert.match(errorHtml, /&lt;script&gt;alert\(1\)&lt;\/script&gt; failed/);
   assert.match(errorHtml, /小4/);
-  assert.match(errorHtml, /Grade 4/);
+  assert.match(errorHtml, /小学4年生/);
   assert.equal(errorHtml.includes('data-testid="grade-tab-1"'), false);
 });
 
