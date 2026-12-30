@@ -18,6 +18,7 @@ import { getActiveTargetForItem, tokenizeSentenceForGrade } from './furiganaToke
 import { summarizeLearningBank } from './reinforcementEngine.js';
 import { buildReadingChoices, getCurrentSessionItem } from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
+import { buildCompanionPayload } from './companionPresenter.js';
 
 export const SDUI_SCHEMA_VERSION = 'uibuilder.v1';
 
@@ -149,6 +150,8 @@ export function buildSduiPayload(state) {
     };
   });
 
+  const companion = buildCompanionPayload(state, { session, card });
+
   return {
     schemaVersion: SDUI_SCHEMA_VERSION,
     designCandidate: {
@@ -173,7 +176,9 @@ export function buildSduiPayload(state) {
       source: state.source,
       handPreference: state.handPreference,
       pencilOnly: state.pencilOnly,
+      companionMode: companion.mode,
     },
+    companion,
     grades: allGrades,
     activeGradeMeta: gradeMeta,
     sessionProgress: session

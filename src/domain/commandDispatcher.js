@@ -20,6 +20,7 @@ import {
   submitWritingAttempt,
 } from './sessionEngine.js';
 import { getCandidateBySlug } from '../data/designCandidates.js';
+import { isValidCompanionMode } from './companionPresenter.js';
 
 export function applyCommand(state, command, rawPayload = {}) {
   const payload =
@@ -92,6 +93,14 @@ export function applyCommand(state, command, rawPayload = {}) {
       return { ...state, handPreference: payload.handPreference === 'left' ? 'left' : 'right' };
     case 'set_pencil_only':
       return { ...state, pencilOnly: Boolean(payload.pencilOnly) };
+    case 'set_companion_mode': {
+      if (!isValidCompanionMode(payload.companionMode)) {
+        const err = new Error('companionMode must be one of: none, cat, corgi');
+        err.statusCode = 400;
+        throw err;
+      }
+      return { ...state, companionMode: payload.companionMode };
+    }
     case 'reset_progress':
       return createInitialAppState({
         grade: state.grade,
@@ -99,6 +108,7 @@ export function applyCommand(state, command, rawPayload = {}) {
         designCandidate: state.designCandidate,
         handPreference: state.handPreference,
         pencilOnly: state.pencilOnly,
+        companionMode: state.companionMode,
       });
     default: {
       const err = new Error(`Unknown command: ${command}`);

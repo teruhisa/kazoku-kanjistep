@@ -9,6 +9,7 @@
 import { clampElementaryGrade, getItemById } from './curriculum.js';
 import { createEmptyLearningBank, makeBankKey } from './reinforcementEngine.js';
 import { createInitialAppState, startSession } from './sessionEngine.js';
+import { sanitizeCompanionMode } from './companionPresenter.js';
 import {
   DEFAULT_DESIGN_CANDIDATE_SLUG,
   getCandidateBySlug,
@@ -219,6 +220,7 @@ export function hydrateLearnerState(
   const designCandidate = sanitizeDesignCandidate(rawState.designCandidate, resolvedDefaultDesign);
   const handPreference = rawState.handPreference === 'left' ? 'left' : 'right';
   const pencilOnly = Boolean(rawState.pencilOnly);
+  const companionMode = sanitizeCompanionMode(rawState.companionMode);
   const learningBank = sanitizeLearningBank(rawState.learningBank);
   const masteredIds = sanitizeMasteredIds(rawState.masteredIds, learningBank);
 
@@ -229,6 +231,7 @@ export function hydrateLearnerState(
     designCandidate,
     handPreference,
     pencilOnly,
+    companionMode,
     learningBank,
     masteredIds,
     session: null,

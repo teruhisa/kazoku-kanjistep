@@ -12,6 +12,7 @@ import { KanjiStrokeAnimator } from './strokeAnimator.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
 import { buildCardSessionKey, shouldClearLocalCardDrafts } from './cardDraftSync.js';
 import { createFeedbackOverlay } from './feedbackOverlay.js';
+import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
@@ -23,13 +24,6 @@ import {
   getCandidateBySlug,
   isFinalistSlug,
 } from '../../src/data/designCandidates.js';
-
-const HANAMARU_SVG = `
-<svg class="hanamaru-stamp" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-  <circle cx="32" cy="32" r="21" stroke="#C94A38" stroke-width="3.2" stroke-dasharray="3 2" />
-  <path d="M32 6 C37 12, 45 10, 47 17 C54 19, 52 27, 58 32 C52 37, 54 45, 47 47 C45 54, 37 52, 32 58 C27 52, 19 54, 17 47 C10 45, 12 37, 6 32 C12 27, 10 19, 17 17 C19 10, 27 12, 32 6 Z" stroke="#C94A38" stroke-width="2.6" fill="#FDECE9"/>
-  <path d="M23 33 L29 39 L42 25" stroke="#C94A38" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>`;
 
 const urlParams = new URLSearchParams(window.location.search);
 const EMBED_MODE = urlParams.get('embed') === '1';
@@ -57,6 +51,7 @@ let activePads = []; // KanjiCanvasPad[]
 let activeAnimators = []; // KanjiStrokeAnimator[]
 let strokeSequenceTimerId = null;
 let strokeSequenceToken = 0;
+let petCheerTimerId = null;
 let padSessionKey = null; // session-scoped card key to preserve strokes only on same active attempt
 let cachedBoxStrokes = []; // preserved raw stroke arrays across in-item re-renders
 let readingDraftKey = null; // session-scoped card key to preserve typed reading only on same active attempt
@@ -377,6 +372,10 @@ function playAnimatorsInOrder(animators) {
 
 function teardownInteractiveWidgets() {
   cancelStrokeSequence(activeAnimators, { stopAnimators: false });
+  if (petCheerTimerId !== null) {
+    clearTimeout(petCheerTimerId);
+    petCheerTimerId = null;
+  }
   for (const pad of activePads) pad.destroy();
   activePads = [];
   for (const anim of activeAnimators) anim.destroy();
@@ -686,6 +685,61 @@ function renderGardenRibbon(payload) {
     </div>`;
 }
 
+function renderCompanionSwitcher(payload) {
+  if (EMBED_MODE) return '';
+  const companion = payload.companion;
+  const activeMode = companion?.mode || 'none';
+  const modes = companion?.availableModes || [
+    { id: 'none', labelJa: '通常', labelEn: 'Classic', icon: '📘' },
+    { id: 'cat', labelJa: 'ねこ', labelEn: 'Chubby Cat', icon: '🐱' },
+    { id: 'corgi', labelJa: 'コーギー', labelEn: 'Corgi', icon: '🐶' },
+  ];
+  return `
+    <div class="companion-switcher" role="group" aria-label="Study Buddy Mode (ねこ・コーギー)" data-testid="companion-switcher">
+      ${modes
+        .map(
+          (m) => `
+        <button type="button"
+          class="companion-btn companion-btn-${escapeHtml(m.id)} ${m.id === activeMode ? 'active' : ''}"
+          data-action="set-companion"
+          data-companion="${escapeHtml(m.id)}"
+          data-testid="companion-btn-${escapeHtml(m.id)}"
+          aria-pressed="${m.id === activeMode ? 'true' : 'false'}">
+          <span aria-hidden="true">${escapeHtml(m.icon)}</span>
+          <span>${escapeHtml(m.labelJa)}</span>
+        </button>`
+        )
+        .join('')}
+    </div>`;
+}
+
+function renderCompanionBuddy(companion) {
+  if (EMBED_MODE || !companion || !companion.active) return '';
+  const mode = companion.mode;
+  const mood = companion.mood || 'study';
+  const sparkle = mode === 'cat' ? '💕' : '✨';
+  return `
+    <div class="companion-buddy companion-buddy-${escapeHtml(mode)} mood-${escapeHtml(mood)}" data-testid="companion-buddy" data-companion-mode="${escapeHtml(mode)}" data-companion-mood="${escapeHtml(mood)}">
+      <button type="button"
+        class="companion-avatar-btn"
+        data-action="pet-companion"
+        data-testid="companion-pet-btn"
+        aria-label="${escapeHtml(companion.nameJa)}をなでる (Pet ${escapeHtml(companion.nameEn)})"
+        title="なでてみて♪ / Tap to pet">
+        ${renderCompanionMascotSvg(mode, mood)}
+        <span class="companion-sparkle" aria-hidden="true">${sparkle}</span>
+      </button>
+      <div class="companion-bubble" data-testid="companion-speech">
+        <div class="companion-bubble-head">
+          <span class="companion-name-pill">${escapeHtml(companion.nameJa)}</span>
+          <span class="companion-pet-hint">なでてみて♪ · Tap to pet</span>
+        </div>
+        <p class="companion-speech-ja" data-testid="companion-speech-ja">${escapeHtml(companion.speechJa)}</p>
+        <p class="companion-speech-en" data-testid="companion-speech-en">${escapeHtml(companion.speechEn)}</p>
+      </div>
+    </div>`;
+}
+
 function renderSessionStrip(payload) {
   const sp = payload.sessionProgress;
   if (!sp) return '';
@@ -711,6 +765,7 @@ function renderSessionStrip(payload) {
         aria-valuenow="${pct}">
         <div class="progress-fill" style="width:${pct}%"></div>
       </div>
+      ${renderCompanionSwitcher(payload)}
     </div>`;
 }
 
@@ -732,12 +787,12 @@ function renderHintPanel(card) {
     </div>`;
 }
 
-function renderFeedbackBanner(attempt) {
+function renderFeedbackBanner(attempt, companion = null) {
   if (!attempt.feedbackJa) return '';
   const isCorrect = attempt.status === 'correct';
   return `
     <div class="feedback-banner ${escapeHtml(attempt.status)}" data-testid="attempt-feedback" role="status" aria-live="polite">
-      ${isCorrect ? HANAMARU_SVG : ''}
+      ${isCorrect ? renderCompanionStampSvg(companion?.stampKind) : ''}
       <div>
         <p class="feedback-ja">${escapeHtml(attempt.feedbackJa)}</p>
         <p class="feedback-en">${escapeHtml(attempt.feedbackEn)}</p>
@@ -815,15 +870,17 @@ function renderReadingStage(payload) {
           <span class="furigana-rule-pill">Target: Grade ${card.itemGrade} · Reading</span>
         </div>
 
+        ${renderCompanionBuddy(payload.companion)}
+
         <div class="sentence-box" data-testid="sentence-display">
           <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
         </div>
 
         ${renderMorphemeTiles(card)}
         ${renderHintPanel(card)}
-        ${renderFeedbackBanner(attempt)}
+        ${renderFeedbackBanner(attempt, payload.companion)}
 
-        <form class="reading-input-block" data-action="reading-form">
+        <form class="reading-input-block" data-action="reading-form" autocomplete="off">
           <label class="reading-input-label" for="reading-text-input">
             Type the reading in hiragana or romaji (e.g. sakura → さくら)
           </label>
@@ -831,12 +888,16 @@ function renderReadingStage(payload) {
             <input type="text"
               id="reading-text-input"
               class="reading-input"
-              name="reading"
               value="${escapeHtml(inputValue)}"
               placeholder="Hiragana or romaji (ひらがな / romaji)…"
               autocomplete="off"
-              autocapitalize="off"
+              autocorrect="off"
+              autocapitalize="none"
               spellcheck="false"
+              aria-autocomplete="none"
+              enterkeyhint="go"
+              data-form-type="other"
+              data-lpignore="true"
               data-testid="reading-text-input"
               ${locked ? 'disabled' : ''} />
             <button type="submit"
@@ -953,7 +1014,7 @@ function renderWritingStage(payload, designSlug) {
 
         ${renderMorphemeTiles(card)}
         ${renderHintPanel(card)}
-        ${renderFeedbackBanner(attempt)}
+        ${renderFeedbackBanner(attempt, payload.companion)}
 
         <div class="action-bar" style="border-top:none;padding-top:4px;">
           <div class="action-group">
@@ -968,6 +1029,8 @@ function renderWritingStage(payload, designSlug) {
             </button>
           </div>
         </div>
+
+        ${renderCompanionBuddy(payload.companion)}
       </section>
 
       <section class="card canvas-pane" data-testid="writing-canvas-pane">
@@ -1080,8 +1143,9 @@ function renderSessionComplete(payload) {
 
   return `
     <section class="card complete-card" data-testid="session-complete-card">
-      ${HANAMARU_SVG}
+      ${renderCompanionStampSvg(payload.companion?.stampKind)}
       <h2>おつかれさま！Session Complete!</h2>
+      ${renderCompanionBuddy(payload.companion)}
       <p style="color:var(--ink-muted);margin:0;" data-testid="session-complete-summary">
         ${escapeHtml(summaryText)}
       </p>
@@ -1304,6 +1368,41 @@ function wireEvents(payload) {
     });
   });
 
+  rootEl.querySelectorAll('[data-action="set-companion"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextMode = btn.dataset.companion || 'none';
+      if (nextMode === (payload.companion?.mode || 'none')) return;
+      snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
+      dispatchCommand('set_companion_mode', { companionMode: nextMode });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pet-companion"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const buddy = btn.closest('[data-testid="companion-buddy"]');
+      const companion = payload.companion;
+      if (!buddy || !companion?.active) return;
+      buddy.classList.remove('is-petted');
+      // Force reflow so rapid taps replay the playful wiggle animation cleanly
+      void buddy.offsetWidth;
+      buddy.classList.add('is-petted');
+
+      const speechJaEl = buddy.querySelector('[data-testid="companion-speech-ja"]');
+      const speechEnEl = buddy.querySelector('[data-testid="companion-speech-en"]');
+      if (speechJaEl && companion.petCheerJa) speechJaEl.textContent = companion.petCheerJa;
+      if (speechEnEl && companion.petCheerEn) speechEnEl.textContent = companion.petCheerEn;
+
+      if (petCheerTimerId !== null) clearTimeout(petCheerTimerId);
+      petCheerTimerId = setTimeout(() => {
+        petCheerTimerId = null;
+        buddy.classList.remove('is-petted');
+        if (speechJaEl) speechJaEl.textContent = companion.speechJa;
+        if (speechEnEl) speechEnEl.textContent = companion.speechEn;
+      }, 2400);
+    });
+  });
+
   rootEl.querySelectorAll('[data-action="toggle-bank"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (bankDrawerOpen) {
@@ -1433,7 +1532,7 @@ function wireEvents(payload) {
     readingForm.addEventListener('submit', (e) => {
       e.preventDefault();
       if (currentPayload?.card?.attempt?.canAdvance) return;
-      const input = readingForm.querySelector('input[name="reading"]');
+      const input = readingForm.querySelector('[data-testid="reading-text-input"]');
       submitReadingFormValue(input ? input.value : '');
     });
   }
@@ -1683,6 +1782,7 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
   const designSlug = getEffectiveDesignSlug(payload);
   document.body.dataset.design = designSlug;
   document.body.dataset.hand = payload.preferences.handPreference || 'right';
+  document.body.dataset.companion = EMBED_MODE ? 'none' : payload.companion?.mode || 'none';
 
   const mainStageHtml =
     !payload.card || payload.sessionProgress?.finished

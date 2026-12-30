@@ -5384,10 +5384,232 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.waitForSelector('[data-testid="embed-header"]');
     const embedExclusion = await browser.evaluate(`({
       hasFeedbackBtn: Boolean(document.querySelector('[data-testid="feedback-trigger-btn"]')),
+      hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
+      hasCompanionBuddy: Boolean(document.querySelector('[data-testid="companion-buddy"]')),
+      bodyCompanion: document.body.dataset.companion,
       overlayInstance: window.__KANJI_APP__.getFeedbackOverlay(),
     })`);
     assert.equal(embedExclusion.hasFeedbackBtn, false, 'embed=1 must not render feedback-trigger-btn');
+    assert.equal(embedExclusion.hasCompanionSwitcher, false, 'embed=1 must not render companion-switcher');
+    assert.equal(embedExclusion.hasCompanionBuddy, false, 'embed=1 must not render companion-buddy');
+    assert.equal(embedExclusion.bodyCompanion, 'none', 'embed=1 must keep body data-companion="none"');
     assert.equal(embedExclusion.overlayInstance, null, 'embed=1 must not instantiate feedbackOverlay');
+
+    // 27. Kid-Friendly Companion Modes (🐱 Chubby Cat & 🐶 Red-White Corgi)
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="companion-switcher"]');
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' });
+      window.__KANJI_APP__.dispatchCommand('reset_progress', {});
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(60);
+
+    // 27a. Switch to Chubby Cat mode -> verify SVG, WCAG AA contrast, tap-to-pet cheer, draft preservation & Cat Paw Hanamaru
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'gakkou';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="companion-btn-cat"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="companion-buddy"]');
+
+    const catAudit = await browser.evaluate(`(() => {
+      function parseRgb(str) {
+        const m = str && str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        return m ? [+m[1], +m[2], +m[3]] : null;
+      }
+      function lum([r, g, b]) {
+        const f = (v) => {
+          const s = v / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      }
+      function ratio(fg, bg) {
+        const l1 = lum(fg), l2 = lum(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      const buddy = document.querySelector('[data-testid="companion-buddy"]');
+      const namePill = buddy.querySelector('.companion-name-pill');
+      const speechJa = document.querySelector('[data-testid="companion-speech-ja"]');
+      const petBtn = document.querySelector('[data-testid="companion-pet-btn"]');
+      const catBtn = document.querySelector('[data-testid="companion-btn-cat"]');
+      const pRect = petBtn.getBoundingClientRect();
+      const cRect = catBtn.getBoundingClientRect();
+      const nameSt = getComputedStyle(namePill);
+      const speechSt = getComputedStyle(speechJa);
+      return {
+        bodyCompanion: document.body.dataset.companion,
+        catPressed: catBtn.getAttribute('aria-pressed'),
+        hasCatSvg: Boolean(buddy.querySelector('.companion-svg-cat')),
+        mood: buddy.dataset.companionMood,
+        draftPreserved: document.querySelector('[data-testid="reading-text-input"]').value === 'gakkou',
+        petBtnSizeOk: pRect.width >= 44 && pRect.height >= 44,
+        catBtnSizeOk: cRect.width >= 44 && cRect.height >= 44,
+        nameContrast: ratio(parseRgb(nameSt.color), parseRgb(nameSt.backgroundColor)),
+        speechContrast: ratio(parseRgb(speechSt.color), [255, 243, 232]),
+      };
+    })()`);
+    assert.equal(catAudit.bodyCompanion, 'cat');
+    assert.equal(catAudit.catPressed, 'true');
+    assert.equal(catAudit.hasCatSvg, true);
+    assert.equal(catAudit.mood, 'study');
+    assert.equal(catAudit.draftPreserved, true, 'Switching to Cat mode must preserve typed reading draft');
+    assert.equal(catAudit.petBtnSizeOk, true);
+    assert.equal(catAudit.catBtnSizeOk, true);
+    assert.ok(catAudit.nameContrast >= 4.5, `Cat name pill contrast must be >=4.5:1, got ${catAudit.nameContrast}`);
+    assert.ok(catAudit.speechContrast >= 4.5, `Cat speech contrast must be >=4.5:1, got ${catAudit.speechContrast}`);
+
+    // Tap to pet chubby cat -> purr cheer appears without wiping draft
+    await browser.evaluate(`document.querySelector('[data-testid="companion-pet-btn"]').click()`);
+    const catPetAudit = await browser.evaluate(`({
+      isPetted: document.querySelector('[data-testid="companion-buddy"]').classList.contains('is-petted'),
+      speechJa: document.querySelector('[data-testid="companion-speech-ja"]').textContent,
+      draftStillThere: document.querySelector('[data-testid="reading-text-input"]').value === 'gakkou',
+    })`);
+    assert.equal(catPetAudit.isPetted, true);
+    assert.ok(catPetAudit.speechJa.includes('ごろごろ'));
+    assert.equal(catPetAudit.draftStillThere, true);
+
+    // Submit correct reading -> celebrate mood + Cat Paw Hanamaru stamp
+    await browser.evaluate(`document.querySelector('[data-testid="reading-submit-btn"]').click()`);
+    await sleep(60);
+    const catCelebrateAudit = await browser.evaluate(`({
+      mood: document.querySelector('[data-testid="companion-buddy"]')?.dataset.companionMood,
+      hasCatStamp: Boolean(document.querySelector('[data-testid="attempt-feedback"] .companion-stamp-cat')),
+    })`);
+    assert.equal(catCelebrateAudit.mood, 'celebrate');
+    assert.equal(catCelebrateAudit.hasCatStamp, true, 'Cat mode correct feedback must show Cat Paw Hanamaru');
+
+    // 27b. Switch to Writing Mode + Red & White Corgi mode at iPad Landscape 1024x768 -> verify strokes preserved, Corgi markings, tap-to-pet, above-fold & persistence
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    await browser.evaluate(`(() => {
+      const c = document.querySelector('canvas[data-canvas-index="0"]');
+      const r = c.getBoundingClientRect();
+      c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 30, clientY: r.top + 30, pointerId: 7, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 7, pointerType: 'pen', isPrimary: true }));
+      c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 120, clientY: r.top + 30, pointerId: 7, pointerType: 'pen', isPrimary: true }));
+      document.querySelector('[data-testid="companion-btn-corgi"]').click();
+    })()`);
+    await sleep(80);
+
+    const corgiIpadAudit = await browser.evaluate(`(() => {
+      const buddy = document.querySelector('[data-testid="companion-buddy"]');
+      const svg = buddy.querySelector('.companion-svg-corgi');
+      const checkRect = document.querySelector('[data-testid="check-writing-btn"]').getBoundingClientRect();
+      return {
+        bodyCompanion: document.body.dataset.companion,
+        hasCorgiSvg: Boolean(svg),
+        hasRedCoat: Boolean(svg && svg.innerHTML.includes('#D96B27')),
+        hasWhiteMarkings: Boolean(svg && svg.innerHTML.includes('#FFFFFF')),
+        strokePreserved: window.__KANJI_APP__.getPads()[0]?.getStrokeCount?.() === 1,
+        checkBottom: Math.round(checkRect.bottom),
+        docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
+    assert.equal(corgiIpadAudit.bodyCompanion, 'corgi');
+    assert.equal(corgiIpadAudit.hasCorgiSvg, true);
+    assert.equal(corgiIpadAudit.hasRedCoat, true);
+    assert.equal(corgiIpadAudit.hasWhiteMarkings, true);
+    assert.equal(corgiIpadAudit.strokePreserved, true, 'Switching Cat -> Corgi must preserve drawn writing strokes');
+    assert.ok(corgiIpadAudit.checkBottom <= 768, `iPad 1024x768 Check My Kanji must remain above 768px fold in Corgi mode, got ${corgiIpadAudit.checkBottom}px`);
+    assert.equal(corgiIpadAudit.docOverflow, false, 'Corgi mode at 1024x768 must have 0px horizontal overflow');
+
+    // Pet Corgi -> woof cheer & check Corgi name pill WCAG AA contrast + touch-action
+    await browser.evaluate(`document.querySelector('[data-testid="companion-pet-btn"]').click()`);
+    const corgiDetailAudit = await browser.evaluate(`(() => {
+      function parseRgb(str) {
+        const m = str && str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+        return m ? [+m[1], +m[2], +m[3]] : null;
+      }
+      function lum([r, g, b]) {
+        const f = (v) => {
+          const s = v / 255;
+          return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      }
+      function ratio(fg, bg) {
+        const l1 = lum(fg), l2 = lum(bg);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      const namePill = document.querySelector('[data-testid="companion-buddy"] .companion-name-pill');
+      const nameSt = getComputedStyle(namePill);
+      const corgiBtn = document.querySelector('[data-testid="companion-btn-corgi"]');
+      const petBtn = document.querySelector('[data-testid="companion-pet-btn"]');
+      return {
+        speechJa: document.querySelector('[data-testid="companion-speech-ja"]').textContent,
+        nameContrast: ratio(parseRgb(nameSt.color), parseRgb(nameSt.backgroundColor)),
+        corgiBtnTouchAction: getComputedStyle(corgiBtn).touchAction,
+        petBtnTouchAction: getComputedStyle(petBtn).touchAction,
+      };
+    })()`);
+    assert.ok(corgiDetailAudit.speechJa.includes('わふっ'));
+    assert.ok(corgiDetailAudit.nameContrast >= 4.5, `Corgi name pill contrast must be >=4.5:1, got ${corgiDetailAudit.nameContrast}`);
+    assert.equal(corgiDetailAudit.corgiBtnTouchAction, 'manipulation');
+    assert.equal(corgiDetailAudit.petBtnTouchAction, 'manipulation');
+
+    // Reload persists Corgi mode in localStorage -> verify Corgi Hanamaru stamp on correct reading & clean Classic (none) reset
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="companion-buddy"]');
+    const persistedMode = await browser.evaluate(`document.body.dataset.companion`);
+    assert.equal(persistedMode, 'corgi', 'Companion mode must persist across reloads in localStorage');
+
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' });
+      window.__KANJI_APP__.dispatchCommand('reset_progress', {});
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'gakkou';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await sleep(60);
+    const corgiStampOk = await browser.evaluate(`Boolean(document.querySelector('[data-testid="attempt-feedback"] .companion-stamp-corgi'))`);
+    assert.equal(corgiStampOk, true, 'Corgi mode correct feedback must show Corgi Hanamaru stamp');
+
+    await browser.evaluate(`document.querySelector('[data-testid="companion-btn-none"]').click()`);
+    await sleep(40);
+    const resetNoneAudit = await browser.evaluate(`({
+      bodyCompanion: document.body.dataset.companion,
+      hasBuddy: Boolean(document.querySelector('[data-testid="companion-buddy"]')),
+      nonePressed: document.querySelector('[data-testid="companion-btn-none"]')?.getAttribute('aria-pressed'),
+    })`);
+    assert.equal(resetNoneAudit.bodyCompanion, 'none');
+    assert.equal(resetNoneAudit.hasBuddy, false);
+    assert.equal(resetNoneAudit.nonePressed, 'true');
+
+    // 27c. Verify Reading Mode input disables browser/iPadOS autocomplete, autocorrect, autocapitalize, and spellcheck
+    const readingAutocompleteAudit = await browser.evaluate(`(() => {
+      const form = document.querySelector('[data-action="reading-form"]');
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      return {
+        formAutocomplete: form?.getAttribute('autocomplete'),
+        inputAutocomplete: input?.getAttribute('autocomplete'),
+        inputAutocorrect: input?.getAttribute('autocorrect'),
+        inputAutocapitalize: input?.getAttribute('autocapitalize'),
+        inputSpellcheck: input?.getAttribute('spellcheck'),
+        inputAriaAutocomplete: input?.getAttribute('aria-autocomplete'),
+        inputHasNameAttr: input?.hasAttribute('name'),
+      };
+    })()`);
+    assert.equal(readingAutocompleteAudit.formAutocomplete, 'off');
+    assert.equal(readingAutocompleteAudit.inputAutocomplete, 'off');
+    assert.equal(readingAutocompleteAudit.inputAutocorrect, 'off');
+    assert.equal(readingAutocompleteAudit.inputAutocapitalize, 'none');
+    assert.equal(readingAutocompleteAudit.inputSpellcheck, 'false');
+    assert.equal(readingAutocompleteAudit.inputAriaAutocomplete, 'none');
+    assert.equal(readingAutocompleteAudit.inputHasNameAttr, false);
 
     // Assert zero runtime console/page errors across the entire E2E journey
     assert.deepEqual(browser.pageErrors, []);

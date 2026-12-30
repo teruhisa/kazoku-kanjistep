@@ -28,6 +28,7 @@ import {
 import { evaluateKanjiHandwriting } from './strokeMatcher.js';
 import { romajiToHiragana } from './romajiConverter.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../data/designCandidates.js';
+import { sanitizeCompanionMode } from './companionPresenter.js';
 
 export function normalizeJapaneseReading(input) {
   if (typeof input !== 'string') return '';
@@ -64,6 +65,7 @@ export function createInitialAppState({
   masteredIds = {},
   handPreference = 'right',
   pencilOnly = false,
+  companionMode = 'none',
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
   const safeMode = mode === 'writing' ? 'writing' : 'reading';
@@ -74,6 +76,7 @@ export function createInitialAppState({
     designCandidate,
     handPreference: handPreference === 'left' ? 'left' : 'right',
     pencilOnly: Boolean(pencilOnly),
+    companionMode: sanitizeCompanionMode(companionMode),
     learningBank,
     masteredIds, // map of `${mode}:${itemId}` -> true
     session: null,
