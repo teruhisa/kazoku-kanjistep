@@ -14,6 +14,7 @@ import {
   advanceToNextItem,
   createInitialAppState,
   giveUpCurrentItem,
+  hasActiveInProgressSession,
   skipCurrentItem,
   startSession,
   submitReadingAnswer,
@@ -33,45 +34,136 @@ import {
   removeParentReward,
   resetParentRewardsCatalog,
 } from './rewardEngine.js';
+import {
+  assertDailySessionAllowed,
+  ensureDailyProgressForDate,
+  isDailyLimitReached,
+} from './dailySessionTracker.js';
+import { toLocalDateKey } from './streakCalendar.js';
 
-export function applyCommand(state, command, rawPayload = {}) {
+export function applyCommand(state, command, rawPayload = {}, options = {}) {
   const payload =
     rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload) ? rawPayload : {};
+  const nowIso =
+    typeof options?.nowIso === 'string' && options.nowIso ? options.nowIso : new Date().toISOString();
+  const todayDateKey =
+    typeof options?.todayDateKey === 'string' && options.todayDateKey
+      ? options.todayDateKey
+      : toLocalDateKey(nowIso);
+  const dailyProgress = ensureDailyProgressForDate(state.dailyProgress, todayDateKey);
+  const normalizedState =
+    dailyProgress === state.dailyProgress ? state : { ...state, dailyProgress };
+
   switch (command) {
+    case 'go_home':
+      return {
+        ...normalizedState,
+        activeView: 'home',
+      };
+    case 'resume_session': {
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
+      if (normalizedState.session && !normalizedState.session.finished) {
+        return {
+          ...normalizedState,
+          activeView: 'study',
+        };
+      }
+      return startSession(normalizedState, {
+        grade: normalizedState.grade,
+        mode: 'reading',
+        sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
+        splitFlipped: normalizedState.splitFlipped,
+        source: 'curriculum',
+        refreshForSameDay: true,
+        activeView: 'study',
+        nowIso,
+        todayDateKey,
+      });
+    }
+    case 'start_next_session': {
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
+      const hasKnownOrder =
+        isValidSessionOrder(payload.sessionOrder) ||
+        isLegacyChainedSessionOrder(payload.sessionOrder);
+      const requestedOrder = hasKnownOrder
+        ? sanitizeSessionOrder(payload.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER)
+        : DEFAULT_CHAINED_SESSION_ORDER;
+      const requestedMode = requestedOrder === 'writing_only' ? 'writing' : 'reading';
+      const activeCurriculum =
+        normalizedState.session &&
+        !normalizedState.session.finished &&
+        normalizedState.session.source === 'curriculum' &&
+        (hasActiveInProgressSession(normalizedState) || normalizedState.activeView === 'study')
+          ? normalizedState.session
+          : null;
+      return startSession(normalizedState, {
+        grade: payload.grade != null ? clampElementaryGrade(payload.grade) : normalizedState.grade,
+        mode: requestedMode,
+        sessionOrder: requestedOrder,
+        splitFlipped: normalizedState.splitFlipped,
+        source: 'curriculum',
+        refreshForSameDay: true,
+        excludeSignatures: activeCurriculum?.sessionSignature ? [activeCurriculum.sessionSignature] : [],
+        excludeSequenceSignatures: activeCurriculum?.sequenceSignature
+          ? [activeCurriculum.sequenceSignature]
+          : [],
+        preserveProgress: false,
+        activeView: 'study',
+        shuffle: Boolean(payload.shuffle),
+        shuffleSeed: typeof payload.shuffleSeed === 'string' ? payload.shuffleSeed : '',
+        nowIso,
+        todayDateKey,
+      });
+    }
     case 'select_grade': {
       if (!isValidElementaryGrade(payload.grade)) {
         const err = new Error('Grade must be an integer between 1 and 6 (middle school excluded for MVP).');
         err.statusCode = 400;
         throw err;
       }
-      return startSession(state, {
-        grade: Number(payload.grade),
-        mode: state.mode,
-        sessionOrder: state.sessionOrder,
-        splitFlipped: state.splitFlipped,
+      const nextGrade = Number(payload.grade);
+      if (isDailyLimitReached(dailyProgress, todayDateKey)) {
+        return {
+          ...normalizedState,
+          grade: nextGrade,
+        };
+      }
+      return startSession(normalizedState, {
+        grade: nextGrade,
+        mode: normalizedState.mode,
+        sessionOrder: normalizedState.sessionOrder,
+        splitFlipped: normalizedState.splitFlipped,
         source: 'curriculum',
         preserveProgress: true,
+        activeView: normalizedState.activeView === 'home' ? 'home' : 'study',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'set_mode': {
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       const mode = payload.mode === 'writing' ? 'writing' : 'reading';
       const singleOrder = mode === 'writing' ? 'writing_only' : 'reading_only';
       const keepReinforcement =
         payload.source === 'reinforcement' ||
         (payload.source == null &&
-          state.source === 'reinforcement' &&
-          getActiveBankEntries(state.learningBank, { mode }).length > 0);
-      return startSession(state, {
-        grade: state.grade,
+          normalizedState.source === 'reinforcement' &&
+          getActiveBankEntries(normalizedState.learningBank, { mode }).length > 0);
+      return startSession(normalizedState, {
+        grade: normalizedState.grade,
         mode,
         sessionOrder: singleOrder,
-        splitFlipped: state.splitFlipped,
+        splitFlipped: normalizedState.splitFlipped,
         source: keepReinforcement ? 'reinforcement' : 'curriculum',
         scope: payload.scope === 'grade' ? 'grade' : 'all',
         preserveProgress: !keepReinforcement,
+        activeView: 'study',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'set_session_order': {
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       if (
         !isValidSessionOrder(payload.sessionOrder) &&
         !isLegacyChainedSessionOrder(payload.sessionOrder)
@@ -81,33 +173,57 @@ export function applyCommand(state, command, rawPayload = {}) {
         throw err;
       }
       const keepPreviousReview =
-        state.source === 'previous_review' &&
-        Array.isArray(state.lastSessionFlagged?.steps) &&
-        state.lastSessionFlagged.steps.length > 0;
+        normalizedState.source === 'previous_review' &&
+        Array.isArray(normalizedState.lastSessionFlagged?.steps) &&
+        normalizedState.lastSessionFlagged.steps.length > 0;
       const nextOrder = keepPreviousReview
         ? DEFAULT_CHAINED_SESSION_ORDER
         : sanitizeSessionOrder(payload.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
       const nextSplitFlipped =
-        payload.splitFlipped !== undefined ? Boolean(payload.splitFlipped) : state.splitFlipped;
+        payload.splitFlipped !== undefined
+          ? Boolean(payload.splitFlipped)
+          : normalizedState.splitFlipped;
       const nextMode = nextOrder === 'writing_only' ? 'writing' : 'reading';
-      return startSession(state, {
-        grade: state.grade,
+      return startSession(normalizedState, {
+        grade: normalizedState.grade,
         mode: nextMode,
         sessionOrder: nextOrder,
         splitFlipped: nextSplitFlipped,
         source: keepPreviousReview ? 'previous_review' : 'curriculum',
+        activeView: 'study',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'toggle_split_flip': {
-      return startSession(state, {
-        grade: state.grade,
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
+      const nextSplitFlipped = !normalizedState.splitFlipped;
+      const activeCurriculum =
+        normalizedState.session &&
+        !normalizedState.session.finished &&
+        normalizedState.session.source === 'curriculum' &&
+        (hasActiveInProgressSession(normalizedState) || normalizedState.activeView === 'study')
+          ? normalizedState.session
+          : null;
+      return startSession(normalizedState, {
+        grade: normalizedState.grade,
         mode: 'reading',
         sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
-        splitFlipped: !state.splitFlipped,
+        splitFlipped: nextSplitFlipped,
+        preferredSplitFlipped: nextSplitFlipped,
+        excludeSignatures: activeCurriculum?.sessionSignature ? [activeCurriculum.sessionSignature] : [],
+        excludeSequenceSignatures: activeCurriculum?.sequenceSignature
+          ? [activeCurriculum.sequenceSignature]
+          : [],
         source: 'curriculum',
+        refreshForSameDay: true,
+        activeView: 'study',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'start_session': {
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       const hasKnownOrder =
         isValidSessionOrder(payload.sessionOrder) ||
         isLegacyChainedSessionOrder(payload.sessionOrder);
@@ -117,108 +233,141 @@ export function applyCommand(state, command, rawPayload = {}) {
           ? 'writing_only'
           : payload.mode === 'reading'
             ? 'reading_only'
-            : sanitizeSessionOrder(state.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
-      return startSession(state, {
-        grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
+            : sanitizeSessionOrder(normalizedState.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
+      const targetSource =
+        payload.source === 'reinforcement'
+          ? 'reinforcement'
+          : payload.source === 'previous_review'
+            ? 'previous_review'
+            : 'curriculum';
+      return startSession(normalizedState, {
+        grade: payload.grade != null ? clampElementaryGrade(payload.grade) : normalizedState.grade,
         mode:
           payload.mode === 'writing'
             ? 'writing'
             : payload.mode === 'reading'
               ? 'reading'
-              : state.mode,
+              : normalizedState.mode,
         sessionOrder: requestedOrder,
         splitFlipped:
-          payload.splitFlipped !== undefined ? Boolean(payload.splitFlipped) : state.splitFlipped,
-        source:
-          payload.source === 'reinforcement'
-            ? 'reinforcement'
-            : payload.source === 'previous_review'
-              ? 'previous_review'
-              : 'curriculum',
+          payload.splitFlipped !== undefined
+            ? Boolean(payload.splitFlipped)
+            : normalizedState.splitFlipped,
+        source: targetSource,
         scope: payload.scope === 'grade' ? 'grade' : 'all',
         chainedReinforcement: Boolean(payload.chained),
+        refreshForSameDay: targetSource === 'curriculum' && !payload.preserveProgress,
+        preserveProgress: Boolean(payload.preserveProgress),
+        activeView: 'study',
         shuffle: Boolean(payload.shuffle),
         shuffleSeed: typeof payload.shuffleSeed === 'string' ? payload.shuffleSeed : '',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'practice_bank_item': {
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       const targetMode = payload.mode === 'writing' ? 'writing' : 'reading';
       const itemId = typeof payload.itemId === 'string' ? payload.itemId.trim() : '';
-      return startSession(state, {
-        grade: state.grade,
+      return startSession(normalizedState, {
+        grade: normalizedState.grade,
         mode: targetMode,
         sessionOrder: targetMode === 'writing' ? 'writing_only' : 'reading_only',
-        splitFlipped: state.splitFlipped,
+        splitFlipped: normalizedState.splitFlipped,
         source: 'reinforcement',
         scope: 'all',
         focusItemId: itemId,
+        activeView: 'study',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'start_reinforcement': {
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       const chained = payload.mode === 'chained' || Boolean(payload.chained);
       const targetMode =
         payload.mode === 'writing'
           ? 'writing'
           : payload.mode === 'reading'
             ? 'reading'
-            : state.mode;
+            : normalizedState.mode;
       const targetOrder = chained
         ? DEFAULT_CHAINED_SESSION_ORDER
         : targetMode === 'writing'
           ? 'writing_only'
           : 'reading_only';
-      return startSession(state, {
-        grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
+      return startSession(normalizedState, {
+        grade: payload.grade != null ? clampElementaryGrade(payload.grade) : normalizedState.grade,
         mode: targetMode,
         sessionOrder: targetOrder,
-        splitFlipped: state.splitFlipped,
+        splitFlipped: normalizedState.splitFlipped,
         source: 'reinforcement',
         scope: payload.scope === 'grade' ? 'grade' : 'all',
         chainedReinforcement: chained,
+        activeView: 'study',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'start_previous_review': {
-      if (!Array.isArray(state.lastSessionFlagged?.steps) || state.lastSessionFlagged.steps.length === 0) {
-        return state;
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
+      if (
+        !Array.isArray(normalizedState.lastSessionFlagged?.steps) ||
+        normalizedState.lastSessionFlagged.steps.length === 0
+      ) {
+        return normalizedState;
       }
       const order =
         isValidSessionOrder(payload.sessionOrder) || isLegacyChainedSessionOrder(payload.sessionOrder)
           ? sanitizeSessionOrder(payload.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER)
           : DEFAULT_CHAINED_SESSION_ORDER;
-      return startSession(state, {
-        grade: state.grade,
-        mode: state.mode,
+      return startSession(normalizedState, {
+        grade: normalizedState.grade,
+        mode: normalizedState.mode,
         sessionOrder: order,
-        splitFlipped: state.splitFlipped,
+        splitFlipped: normalizedState.splitFlipped,
         source: 'previous_review',
+        activeView: 'study',
+        nowIso,
+        todayDateKey,
       });
     }
     case 'activate_hint':
-      return activateHint(state);
+      return activateHint(normalizedState, nowIso);
     case 'activate_choice_hint':
-      return activateChoiceHint(state);
+      return activateChoiceHint(normalizedState, nowIso);
     case 'submit_reading':
-      return submitReadingAnswer(state, typeof payload.answer === 'string' ? payload.answer : '');
+      return submitReadingAnswer(
+        normalizedState,
+        typeof payload.answer === 'string' ? payload.answer : '',
+        nowIso,
+        todayDateKey
+      );
     case 'submit_writing':
-      return submitWritingAttempt(state, {
-        boxStrokes: Array.isArray(payload.boxStrokes) ? payload.boxStrokes : [],
-        selfApproved: Boolean(payload.selfApproved),
-      });
+      return submitWritingAttempt(
+        normalizedState,
+        {
+          boxStrokes: Array.isArray(payload.boxStrokes) ? payload.boxStrokes : [],
+          selfApproved: Boolean(payload.selfApproved),
+        },
+        nowIso,
+        todayDateKey
+      );
     case 'give_up':
-      return giveUpCurrentItem(state);
+      return giveUpCurrentItem(normalizedState, nowIso, todayDateKey);
     case 'skip_item':
-      return skipCurrentItem(state);
+      return skipCurrentItem(normalizedState, nowIso, todayDateKey);
     case 'next_item':
-      return advanceToNextItem(state);
+      return advanceToNextItem(normalizedState, nowIso, todayDateKey);
     case 'redeem_reward':
       return {
-        ...state,
-        rewards: redeemParentReward(state.rewards, { rewardId: payload.rewardId }),
+        ...normalizedState,
+        rewards: redeemParentReward(normalizedState.rewards, { rewardId: payload.rewardId, nowIso }),
       };
     case 'add_parent_reward':
       return {
-        ...state,
-        rewards: addParentReward(state.rewards, {
+        ...normalizedState,
+        rewards: addParentReward(normalizedState.rewards, {
           titleJa: payload.titleJa,
           titleEn: payload.titleEn,
           icon: payload.icon,
@@ -227,39 +376,41 @@ export function applyCommand(state, command, rawPayload = {}) {
       };
     case 'remove_parent_reward':
       return {
-        ...state,
-        rewards: removeParentReward(state.rewards, { rewardId: payload.rewardId }),
+        ...normalizedState,
+        rewards: removeParentReward(normalizedState.rewards, { rewardId: payload.rewardId }),
       };
     case 'reset_parent_rewards':
       return {
-        ...state,
-        rewards: resetParentRewardsCatalog(state.rewards),
+        ...normalizedState,
+        rewards: resetParentRewardsCatalog(normalizedState.rewards),
       };
     case 'set_design_candidate': {
       const candidate = getCandidateBySlug(payload.designCandidate);
-      return { ...state, designCandidate: candidate.slug };
+      return { ...normalizedState, designCandidate: candidate.slug };
     }
     case 'set_hand_preference':
-      return { ...state, handPreference: payload.handPreference === 'left' ? 'left' : 'right' };
+      return { ...normalizedState, handPreference: payload.handPreference === 'left' ? 'left' : 'right' };
     case 'set_pencil_only':
-      return { ...state, pencilOnly: Boolean(payload.pencilOnly) };
+      return { ...normalizedState, pencilOnly: Boolean(payload.pencilOnly) };
     case 'set_companion_mode': {
       if (!isValidCompanionMode(payload.companionMode)) {
         const err = new Error('companionMode must be one of: none, cat, corgi');
         err.statusCode = 400;
         throw err;
       }
-      return { ...state, companionMode: payload.companionMode };
+      return { ...normalizedState, companionMode: payload.companionMode };
     }
     case 'reset_progress':
       return createInitialAppState({
-        grade: state.grade,
-        sessionOrder: state.sessionOrder,
-        splitFlipped: state.splitFlipped,
-        designCandidate: state.designCandidate,
-        handPreference: state.handPreference,
-        pencilOnly: state.pencilOnly,
-        companionMode: state.companionMode,
+        grade: normalizedState.grade,
+        sessionOrder: normalizedState.sessionOrder,
+        splitFlipped: false,
+        designCandidate: normalizedState.designCandidate,
+        handPreference: normalizedState.handPreference,
+        pencilOnly: normalizedState.pencilOnly,
+        companionMode: normalizedState.companionMode,
+        activeView: 'home',
+        todayDateKey,
       });
     default: {
       const err = new Error(`Unknown command: ${command}`);

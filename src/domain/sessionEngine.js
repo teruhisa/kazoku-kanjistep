@@ -30,13 +30,23 @@ import { romajiToHiragana } from './romajiConverter.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../data/designCandidates.js';
 import { sanitizeCompanionMode } from './companionPresenter.js';
 import {
-  buildCurriculumSessionSteps,
   buildPreviousReviewSteps,
   chainReadingAndWritingSteps,
   DEFAULT_CHAINED_SESSION_ORDER,
   isChainedSessionOrder,
   sanitizeSessionOrder,
+  selectFreshCurriculumPlan,
 } from './sessionPlanner.js';
+import {
+  assertDailySessionAllowed,
+  buildSessionSequenceSignature,
+  buildSessionSignature,
+  createEmptyDailyProgress,
+  ensureDailyProgressForDate,
+  formatSetLabelJa,
+  recordCompletedDailySession,
+  sanitizeDailyProgress,
+} from './dailySessionTracker.js';
 import {
   awardCoins,
   COIN_RULES,
@@ -118,6 +128,9 @@ export function createInitialAppState({
   studyHistory = {},
   lastSessionFlagged = null,
   savedSessions = {},
+  activeView = 'home',
+  dailyProgress = null,
+  todayDateKey = toLocalDateKey(),
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
 
@@ -135,6 +148,10 @@ export function createInitialAppState({
   }
 
   const safeMode = resolvedOrder === 'writing_only' ? 'writing' : 'reading';
+  const safeActiveView = activeView === 'study' ? 'study' : 'home';
+  const safeDailyProgress = dailyProgress
+    ? sanitizeDailyProgress(dailyProgress, { todayDateKey })
+    : createEmptyDailyProgress(todayDateKey);
 
   const base = {
     grade: safeGrade,
@@ -142,6 +159,7 @@ export function createInitialAppState({
     sessionOrder: resolvedOrder,
     splitFlipped: Boolean(splitFlipped),
     source: 'curriculum', // 'curriculum' | 'reinforcement' | 'previous_review'
+    activeView: safeActiveView,
     designCandidate,
     handPreference: handPreference === 'left' ? 'left' : 'right',
     pencilOnly: Boolean(pencilOnly),
@@ -152,6 +170,7 @@ export function createInitialAppState({
     studyHistory,
     lastSessionFlagged,
     savedSessions: savedSessions && typeof savedSessions === 'object' ? { ...savedSessions } : {},
+    dailyProgress: safeDailyProgress,
     session: null,
   };
   return startSession(base, {
@@ -160,7 +179,33 @@ export function createInitialAppState({
     mode: safeMode,
     sessionOrder: resolvedOrder,
     splitFlipped: Boolean(splitFlipped),
+    todayDateKey,
+    activeView: safeActiveView,
   });
+}
+
+/**
+ * Returns `true` when the learner has genuinely started (not just initialized) an
+ * unfinished session that can be resumed from the Home Screen.
+ */
+export function hasActiveInProgressSession(state) {
+  const session = state?.session;
+  if (!session || session.finished) return false;
+  if (session.currentIndex > 0) return true;
+  if ((session.answeredCount || 0) > 0 || (session.completedCount || 0) > 0) return true;
+  if ((session.hintedCount || 0) > 0 || (session.giveUpCount || 0) > 0 || (session.skipCount || 0) > 0) {
+    return true;
+  }
+  const attempt = session.attempt;
+  if (!attempt) return false;
+  return Boolean(
+    (attempt.status && attempt.status !== 'pending') ||
+      attempt.hintVisible ||
+      attempt.choiceHintVisible ||
+      attempt.usedHint ||
+      (attempt.readingFailedAttempts || 0) > 0 ||
+      (attempt.writingFailedAttempts || 0) > 0
+  );
 }
 
 function makeCurriculumResumeKey(grade, sessionOrder, splitFlipped) {
@@ -242,10 +287,17 @@ export function startSession(
     scope = 'all',
     chainedReinforcement = false,
     preserveProgress = false,
+    refreshForSameDay = false,
+    preferredSplitFlipped = null,
+    excludeSignatures = [],
+    excludeSequenceSignatures = [],
+    enforceDailyLimit = false,
+    activeView = null,
     shuffle = false,
     shuffleSeed = '',
     focusItemId = null,
     nowIso = new Date().toISOString(),
+    todayDateKey = toLocalDateKey(nowIso),
   } = {}
 ) {
   const safeGrade = clampElementaryGrade(grade);
@@ -253,6 +305,16 @@ export function startSession(
   const safeSplitFlipped = Boolean(splitFlipped);
   const explicitMode = mode === 'writing' ? 'writing' : mode === 'reading' ? 'reading' : null;
   const singleMode = explicitMode || (state.mode === 'writing' ? 'writing' : 'reading');
+  const nextDailyProgress = ensureDailyProgressForDate(state.dailyProgress, todayDateKey);
+  if (enforceDailyLimit) {
+    assertDailySessionAllowed(nextDailyProgress, { todayDateKey });
+  }
+  const nextActiveView =
+    activeView === 'home' || activeView === 'study'
+      ? activeView
+      : state.activeView === 'home' || state.activeView === 'study'
+        ? state.activeView
+        : 'study';
 
   let safeOrder;
   if (sessionOrder != null) {
@@ -299,6 +361,7 @@ export function startSession(
     preserveProgress &&
     source === 'curriculum' &&
     !shuffle &&
+    !refreshForSameDay &&
     nextSavedSessions[targetResumeKey] &&
     !nextSavedSessions[targetResumeKey].finished &&
     Array.isArray(nextSavedSessions[targetResumeKey].queueSteps) &&
@@ -318,6 +381,8 @@ export function startSession(
       sessionOrder: safeOrder,
       splitFlipped: safeSplitFlipped,
       source: 'curriculum',
+      activeView: nextActiveView,
+      dailyProgress: nextDailyProgress,
       lastSessionFlagged: preservedLastFlagged,
       savedSessions: nextSavedSessions,
       session: {
@@ -333,6 +398,9 @@ export function startSession(
 
   let queueSteps = [];
   let effectiveSource = source;
+  let effectiveSplitFlipped = safeSplitFlipped;
+  let setVariant = null;
+  let setLabelJa = null;
 
   if (source === 'previous_review') {
     const flaggedSteps = state.lastSessionFlagged?.steps || [];
@@ -402,13 +470,26 @@ export function startSession(
   }
 
   if (effectiveSource === 'curriculum') {
-    queueSteps = buildCurriculumSessionSteps({
+    const shouldRefresh = Boolean(
+      refreshForSameDay || (nextDailyProgress.completedSignatures.length > 0 && !preserveProgress)
+    );
+    const plan = selectFreshCurriculumPlan({
       grade: safeGrade,
       sessionOrder: safeOrder,
       splitFlipped: safeSplitFlipped,
+      preferredSplitFlipped,
+      dailyProgress: nextDailyProgress,
+      excludeSignatures,
+      excludeSequenceSignatures,
+      todayDateKey,
+      forceRefresh: shouldRefresh,
       shuffle: Boolean(shuffle),
       shuffleSeed: shuffleSeed || nowIso,
     });
+    queueSteps = plan.queueSteps;
+    effectiveSplitFlipped = Boolean(plan.splitFlipped);
+    setVariant = plan.variant;
+    setLabelJa = plan.setLabelJa || formatSetLabelJa(plan.variant);
   }
 
   const activeStepMode = queueSteps[0]?.mode || singleMode;
@@ -423,14 +504,21 @@ export function startSession(
     grade: safeGrade,
     mode: activeStepMode,
     sessionOrder: effectiveSessionOrder,
-    splitFlipped: safeSplitFlipped,
+    splitFlipped: effectiveSplitFlipped,
     source: effectiveSource,
+    activeView: nextActiveView,
+    dailyProgress: nextDailyProgress,
     lastSessionFlagged: preservedLastFlagged,
     savedSessions: nextSavedSessions,
     session: {
       source: effectiveSource,
+      grade: safeGrade,
       sessionOrder: effectiveSessionOrder,
-      splitFlipped: safeSplitFlipped,
+      splitFlipped: effectiveSplitFlipped,
+      setVariant,
+      setLabelJa,
+      sessionSignature: buildSessionSignature(queueSteps),
+      sequenceSignature: buildSessionSequenceSignature(queueSteps),
       queueSteps,
       queueItemIds,
       currentIndex: 0,
@@ -1338,6 +1426,8 @@ function finalizeCompletedSession(state, nextSession, nowIso, todayDateKey) {
   let nextRewards = state.rewards;
   let nextHistory = state.studyHistory;
 
+  let nextDailyProgress = ensureDailyProgressForDate(state.dailyProgress, todayDateKey);
+
   if (answeredCount > 0) {
     const isFullChained =
       isChainedSessionOrder(nextSession.sessionOrder) &&
@@ -1364,6 +1454,12 @@ function finalizeCompletedSession(state, nextSession, nowIso, todayDateKey) {
       dateKey: todayDateKey,
       completedSession: true,
       coinsDelta: completionBonus,
+    });
+
+    nextDailyProgress = recordCompletedDailySession(nextDailyProgress, {
+      queueSteps: nextSession.queueSteps,
+      nowIso,
+      todayDateKey,
     });
   }
 
@@ -1400,6 +1496,7 @@ function finalizeCompletedSession(state, nextSession, nowIso, todayDateKey) {
     ...state,
     rewards: nextRewards,
     studyHistory: nextHistory,
+    dailyProgress: nextDailyProgress,
     lastSessionFlagged: nextLastFlagged,
     savedSessions: nextSavedSessions,
     session: {

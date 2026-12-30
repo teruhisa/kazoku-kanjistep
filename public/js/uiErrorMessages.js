@@ -22,6 +22,13 @@ export function localizeErrorMessageJa(rawMsg) {
   if (/^Unknown command:/i.test(msg)) {
     return 'この操作はできません。';
   }
+  const dailyLimit = msg.match(/^Daily session limit reached \((\d+)\/(\d+)\)/i);
+  if (dailyLimit) {
+    return `きょうの れんしゅう（${dailyLimit[2]}かい）は ぜんぶ おわったよ！また あした がんばろう！`;
+  }
+  if (/^Daily session limit reached/i.test(msg)) {
+    return 'きょうの れんしゅうは ぜんぶ おわったよ！また あした がんばろう！';
+  }
   if (/^Selected reward was not found/i.test(msg)) {
     return 'えらんだごほうびが見つかりませんでした。';
   }

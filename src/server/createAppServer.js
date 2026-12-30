@@ -23,6 +23,7 @@ import { createInitialAppState, startSession } from '../domain/sessionEngine.js'
 import { hydrateLearnerState } from '../domain/stateHydrator.js';
 import { applyCommand } from '../domain/commandDispatcher.js';
 import { buildSduiPayload } from '../domain/sduiPresenter.js';
+import { toLocalDateKey } from '../domain/streakCalendar.js';
 import {
   DEFAULT_DESIGN_CANDIDATE_SLUG,
   DESIGN_CANDIDATES,
@@ -483,18 +484,23 @@ export function createAppServer({
         const previewDesign = url.searchParams.get('design');
         const previewGrade = url.searchParams.get('grade');
         const previewMode = url.searchParams.get('mode');
-        if (previewDesign || previewGrade || previewMode) {
+        const previewView = url.searchParams.get('view');
+        if (previewDesign || previewGrade || previewMode || previewView) {
           state = { ...state };
           if (previewDesign) {
             state.designCandidate = isFinalistSlug(previewDesign)
               ? previewDesign
               : getDefaultDesignSlug();
           }
+          if (previewView === 'study' || previewView === 'home') {
+            state.activeView = previewView;
+          }
           if (previewGrade || previewMode) {
             state = startSession(state, {
               grade: previewGrade ? clampElementaryGrade(previewGrade) : state.grade,
               mode: previewMode === 'writing' ? 'writing' : previewMode === 'reading' ? 'reading' : state.mode,
               source: 'curriculum',
+              activeView: previewView === 'home' ? 'home' : previewView === 'study' ? 'study' : state.activeView,
             });
           }
         }
@@ -513,12 +519,16 @@ export function createAppServer({
         if (body.payload !== undefined && !isPlainObject(body.payload)) {
           return sendJson(res, 400, { error: 'Invalid command payload: must be a plain object' });
         }
+        const todayDateKey = toLocalDateKey();
         const baseState = hydrateLearnerState(body.state, {
           defaultDesignCandidate: getDefaultDesignSlug(),
+          todayDateKey,
         });
-        const nextState = applyCommand(baseState, body.command, body.payload ?? {});
+        const nextState = applyCommand(baseState, body.command, body.payload ?? {}, {
+          todayDateKey,
+        });
         return sendJson(res, 200, {
-          ...buildSduiPayload(nextState),
+          ...buildSduiPayload(nextState, { todayDateKey }),
           clientState: nextState,
         });
       }
@@ -740,7 +750,11 @@ export function createAppServer({
       sendJson(
         res,
         code,
-        { ok: false, error: err?.message || 'Internal Server Error' },
+        {
+          ok: false,
+          error: err?.message || 'Internal Server Error',
+          ...(typeof err?.code === 'string' && err.code ? { code: err.code } : {}),
+        },
         extraHeaders
       );
     }

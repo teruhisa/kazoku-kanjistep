@@ -43,6 +43,7 @@ export function buildCardSessionKey(payload) {
   const totalItems = Number.isInteger(sp.totalItems) ? sp.totalItems : '';
   const sessionId = sp.sessionId ?? '';
   const reinforcementScope = sp.reinforcementScope ?? '';
+  const setVariant = sp.setVariant ?? '';
 
   return [
     source,
@@ -55,6 +56,7 @@ export function buildCardSessionKey(payload) {
     totalItems,
     sessionId,
     reinforcementScope,
+    setVariant,
   ].join('|');
 }
 

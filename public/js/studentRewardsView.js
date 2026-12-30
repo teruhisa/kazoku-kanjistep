@@ -23,6 +23,7 @@ function renderJa(annotatedText, grade) {
 }
 
 function buildReviewCtaMarkup(payload) {
+  if (payload?.dailySessions?.dailyLimitReached) return '';
   const grade = payload.preferences?.grade || 1;
   const prevReview = payload.previousReview;
   if (prevReview?.available) {

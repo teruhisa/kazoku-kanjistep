@@ -82,6 +82,18 @@ async function selectGradeViaParentHub(browser, grade, { close = true } = {}) {
   }
 }
 
+async function enterStudyFromHome(browser) {
+  await browser.waitForSelector(
+    '[data-testid="home-screen"], [data-testid="reading-card"], [data-testid="writing-canvas-pane"], [data-testid="session-complete-card"]'
+  );
+  await browser.evaluate(`(() => {
+    const resumeBtn = document.querySelector('[data-testid="home-resume-session-btn"]');
+    const startBtn = document.querySelector('[data-testid="home-start-session-btn"]');
+    const target = resumeBtn && !resumeBtn.disabled ? resumeBtn : startBtn && !startBtn.disabled ? startBtn : null;
+    if (target) target.click();
+  })()`);
+}
+
 async function launchChromeCdp() {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-chrome-'));
   const chrome = spawn(
@@ -246,8 +258,11 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
   const browser = await launchChromeCdp();
 
   try {
-    // 1. Open Main App (QA-008: fresh startup defaults to chosen finalist Design B — Pencil Workbench, Grade 1 Reading)
+    // 1. Open Main App (FB-015: fresh `/` lands on Home Screen -> click Start Session to enter Study;
+    //    QA-008: default theme is chosen finalist Design B — Pencil Workbench, Grade 1 Reading)
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await browser.waitForSelector('[data-testid="home-screen"]');
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     // Select standalone Reading tab for consecutive Reading-card assertions (steps 1-2c)
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
@@ -1530,6 +1545,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 7. QA-008: Fresh browser visit (empty localStorage) seeds design from server design-selection.json (currently kokugo-notebook)
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     const seededFreshVisitDesign = await browser.evaluate(`document.body.dataset.design`);
     assert.equal(
@@ -1786,6 +1802,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //    mode toggling during Reinforcement, graduation explainer, and mode-specific Session Complete buttons
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // Seed cross-grade Learning Bank via real user clicks:
@@ -1990,6 +2007,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //     and feedback banners match the active sentence target on g2-04 (春 / 春・夏) and g2-06 (友)
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     // Enter standalone Reading mode so skipping 3 items in Grade 2 lands on g2-04 (春)
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
@@ -2061,6 +2079,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       mobile: false,
     });
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await sleep(150);
 
@@ -2571,6 +2590,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //     while still allowing exit from Reinforcement or restart from a finished session!
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
@@ -3390,6 +3410,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="current-grade-indicator"]');
     await sleep(150);
 
@@ -3723,6 +3744,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.waitForSelector('[data-testid="learning-bank-toggle"]');
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await sleep(120);
 
@@ -3984,6 +4006,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 21. QA-041: Valid ARIA tablist semantics, progressbar attributes, aria-pressed toggles, and live-region status roles
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await sleep(100);
 
@@ -4399,7 +4422,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       document.querySelector('[data-testid="trace-ghost-toggle"]').click();
     })()`);
-    const tab2WritingReset = createInitialAppState({ grade: 1, mode: 'writing' });
+    const tab2WritingReset = createInitialAppState({ grade: 1, mode: 'writing', activeView: 'study' });
     const qa043WritingAfterReset = await browser.evaluate(`((rawReset) => {
       const STATE_KEY = 'jyouyou_kanji_learner.state.v1';
       window.localStorage.setItem(STATE_KEY, rawReset);
@@ -4533,9 +4556,14 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         newValue: null,
         storageArea: window.localStorage,
       }));
+      // Re-enter Study from the reset Home screen to verify stale reading draft was cleared
+      const startAfterClear = document.querySelector('[data-testid="home-start-session-btn"]');
+      const resetToHome = Boolean(document.querySelector('[data-testid="home-screen"]'));
+      if (startAfterClear && !startAfterClear.disabled) startAfterClear.click();
       const state = window.__KANJI_APP__.getState();
       return {
         draftBeforeClear,
+        resetToHome,
         source: state.sessionProgress.source,
         itemId: state.card.itemId,
         status: state.card.attempt.status,
@@ -4544,6 +4572,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       };
     })()`);
     assert.equal(qa043ReadingAfterClear.draftBeforeClear, 'draft-before-clear');
+    assert.equal(qa043ReadingAfterClear.resetToHome, true);
     assert.equal(qa043ReadingAfterClear.source, 'curriculum');
     assert.equal(qa043ReadingAfterClear.itemId, qa043ReadingBeforeSync.itemId);
     assert.equal(qa043ReadingAfterClear.status, 'pending');
@@ -5097,9 +5126,11 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 25. QA-047: Disable Check button until Reading input is non-empty, show non-penalizing bilingual
     //     validation guidance with focus return on blank/whitespace submit, and preserve IME + Enter-to-advance.
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
@@ -5603,6 +5634,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`(() => {
       window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' });
       window.__KANJI_APP__.dispatchCommand('reset_progress', {});
+      window.__KANJI_APP__.dispatchCommand('start_session', { source: 'curriculum', mode: 'reading' });
     })()`);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await sleep(60);
@@ -5768,6 +5800,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`(() => {
       window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' });
       window.__KANJI_APP__.dispatchCommand('reset_progress', {});
+      window.__KANJI_APP__.dispatchCommand('start_session', { source: 'curriculum', mode: 'reading' });
     })()`);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await browser.evaluate(`(() => {
@@ -5887,7 +5920,10 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(readingSelectAudit.selectStartPrevented, false);
 
     // 27e. Verify Give Up & Skip clear input fields (Reading) and drawing canvases (Writing) cleanly
-    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('reset_progress', {})`);
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('reset_progress', {});
+      window.__KANJI_APP__.dispatchCommand('start_session', { source: 'curriculum', mode: 'reading' });
+    })()`);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await browser.evaluate(`(() => {
       const input = document.querySelector('[data-testid="reading-text-input"]');
@@ -5978,6 +6014,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 28. Gamification (Coins + Parent Reward Shop), Always-Alternating Non-Overlapping Sessions (FB-014), Flip, 復習, and Parent Streak Calendar
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="session-order-bar"]');
 
     // 28a. Fresh visit defaults to alternating (interleaved) with 0 kanji overlap (6 Reading + 6 Writing = 12)
@@ -6301,6 +6338,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
 
   try {
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 1. Incorrect reading must NOT show auto-advance bar
@@ -6325,6 +6363,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
       window.localStorage.clear();
     })()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
@@ -6802,6 +6841,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
 
   try {
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
@@ -7164,6 +7204,7 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
 
   try {
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await sleep(40);
@@ -7318,6 +7359,7 @@ test('Track 2 Kid-First Mode & L01 Layout: ?builder=1 gate, masked Listen, 2-tap
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await sleep(150);
 
@@ -7490,9 +7532,11 @@ test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repea
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
 
     // Advance to g1-04 (山川) in Reading mode
@@ -7654,6 +7698,7 @@ test('FB-006: morpheme-tiles label and chips align cleanly without staggered wra
       mobile,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="current-grade-indicator"]');
     await browser.evaluate(`(async () => {
       window.localStorage.clear();
@@ -7919,6 +7964,7 @@ test('FB-007: section transition notice is consolidated into the session progres
           { itemId: 'g1-05', mode: 'reading' },
           { itemId: 'g1-06', mode: 'reading' },
         ];
+    legacyState.activeView = 'study';
     legacyState.mode = isReadingToWriting ? 'writing' : 'reading';
     legacyState.sessionOrder = isReadingToWriting ? 'reading_first' : 'writing_first';
     legacyState.session = {
@@ -7958,6 +8004,7 @@ test('FB-007: section transition notice is consolidated into the session progres
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="current-grade-indicator"]');
 
     // Under FB-014 alternating mode, legacy reading_first / writing_first normalize to interleaved and emit NO transition banners
@@ -8471,6 +8518,7 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="current-grade-indicator"]');
     await sleep(100);
 
@@ -8504,6 +8552,7 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
 
     // Also verify builder mode (`/?builder=1`) keeps grade tabs out of .curriculum-bar across all 3 designs
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="current-grade-indicator"]');
     for (const key of ['B', 'A', 'C']) {
       await browser.evaluate(`document.querySelector('[data-testid="design-switch-${key}"]').click()`);
@@ -8528,6 +8577,7 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
 
     // 2. Open Parent Hub via parent-hub-grade-toggle -> starts LOCKED, hides G1-G6 selector, focuses Close
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="parent-hub-grade-toggle"]');
     await browser.evaluate(`document.querySelector('[data-testid="parent-hub-grade-toggle"]').click()`);
     await browser.waitForSelector('[data-testid="parent-grade-locked-note"]');
@@ -9189,6 +9239,7 @@ test('FB-011: Rendered app UI uses Japanese across reading, companion, writing, 
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await assertNoEnglishUi('initial reading');
 
@@ -9217,6 +9268,7 @@ test('FB-011: Rendered app UI uses Japanese across reading, companion, writing, 
 
     // Reset fresh, test Cat & Corgi companion modes + correct answer with auto-advance bar
     await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('reset_progress', {})`);
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
     await browser.evaluate(`document.querySelector('[data-testid="companion-btn-corgi"]').click()`);
     await browser.waitForSelector('[data-testid="companion-buddy"]');
@@ -9425,6 +9477,7 @@ test('FB-012: toned-down stats, two-decision complete card, gate-free student re
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // Finish Grade 1 reading_only with 1 give_up (so previousReview is available + coins earned cleanly)
@@ -9908,6 +9961,7 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
       mobile: false,
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await enterStudyFromHome(browser);
     await browser.waitForSelector('[data-testid="design-switch-B"]');
     await browser.evaluate(`(() => {
       document.querySelector('[data-testid="design-switch-B"]').click();
@@ -10012,6 +10066,7 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
       });
 
       await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+      await enterStudyFromHome(browser);
       await browser.waitForSelector('[data-testid="mode-btn-reading"]');
       await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
       await browser.waitForSelector('[data-testid="reading-card"] [data-testid="furigana-rule-badge"]');
@@ -10050,6 +10105,362 @@ test('FB-001 (UI text size): furigana-rule-badge and furigana-rule-pill render l
         `${vp.label} (${vp.width}x${vp.height}): writing h=${vpWriting.height}px w=${vpWriting.width}px (scrollW=${vpWriting.scrollWidth}/${vpWriting.innerWidth}) | reading h=${vpReading.height}px w=${vpReading.width}px (scrollW=${vpReading.scrollWidth}/${vpReading.innerWidth}) | embed h=${vpEmbed.height}px w=${vpEmbed.width}px (scrollW=${vpEmbed.scrollWidth}/${vpEmbed.innerWidth})`
       );
     }
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('FB-015: Home Screen default landing, Resume draft preservation, refreshed non-repeating daily sets 1..4, 4-session daily limit UI & responsive layout', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb015-'));
+  const { server } = createAppServer({ dataDir: tmpDir, buildId: 'e2e-fb015' });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  const FORBIDDEN_EN =
+    '\\b(Session Complete|Start Session|Start Next Session|Resume Session|Daily Limit|Come back tomorrow|Reading|Writing|Practice List|Parent Hub|Parent Mode|Select Grade)\\b';
+
+  try {
+    // 1. Fresh `/` lands on Home Screen with 0/4 slots, zero unlocked grade tabs (FB-009), Japanese-only UI (FB-011), and >=44px targets
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="home-screen"]');
+
+    const homeInitial = await browser.evaluate(`(() => {
+      const home = document.querySelector('[data-testid="home-screen"]');
+      const startBtn = document.querySelector('[data-testid="home-start-session-btn"]');
+      const startRect = startBtn.getBoundingClientRect();
+      const gradeBtn = document.querySelector('[data-testid="home-change-grade-btn"]');
+      const gradeRect = gradeBtn.getBoundingClientRect();
+      return {
+        view: document.body.dataset.view,
+        dailyCountText: document.querySelector('[data-testid="home-daily-count"]')?.textContent?.trim(),
+        slotCount: document.querySelectorAll('[data-testid^="home-daily-slot-"]').length,
+        slot1Status: document.querySelector('[data-testid="home-daily-slot-1"]')?.dataset?.slotStatus,
+        gradeTabsCount: document.querySelectorAll('[data-testid^="grade-tab-"], [data-action="select-grade"]').length,
+        hasForbiddenEn: new RegExp(${JSON.stringify(FORBIDDEN_EN)}, 'i').test(home.innerText),
+        startOk: startRect.width >= 44 && startRect.height >= 44 && !startBtn.disabled,
+        gradeOk: gradeRect.width >= 44 && gradeRect.height >= 44,
+        startLabel: startBtn.textContent.trim(),
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        state: window.__KANJI_APP__.getState().dailySessions,
+      };
+    })()`);
+    assert.equal(homeInitial.view, 'home');
+    assert.equal(homeInitial.dailyCountText, '0 / 4 かい');
+    assert.equal(homeInitial.slotCount, 4);
+    assert.equal(homeInitial.slot1Status, 'next');
+    assert.equal(homeInitial.gradeTabsCount, 0, 'FB-009: Home screen must NOT expose unlocked grade-tab buttons');
+    assert.equal(homeInitial.hasForbiddenEn, false, 'FB-011: Home screen must use natural Japanese UI copy');
+    assert.equal(homeInitial.startOk, true);
+    assert.equal(homeInitial.gradeOk, true);
+    assert.match(homeInitial.startLabel, /セット1/);
+    assert.equal(homeInitial.overflowX, false);
+    assert.equal(homeInitial.state.sessionsCompletedToday, 0);
+
+    // 2. Responsive check across all 3 designs & 390x844 mobile viewport (zero overflow + >=44px targets)
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    for (const slug of ['kokugo-notebook', 'pencil-workbench', 'bento-garden']) {
+      await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: '${slug}' })`);
+      await sleep(50);
+      const mobileHome = await browser.evaluate(`(() => {
+        const startRect = document.querySelector('[data-testid="home-start-session-btn"]').getBoundingClientRect();
+        const kpiRects = [...document.querySelectorAll('.home-kpi-btn')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { w: r.width, h: r.height };
+        });
+        return {
+          overflowX: document.documentElement.scrollWidth > window.innerWidth,
+          startOk: startRect.width >= 44 && startRect.height >= 44,
+          kpisOk: kpiRects.every((k) => k.w >= 44 && k.h >= 44),
+        };
+      })()`);
+      assert.equal(mobileHome.overflowX, false, `${slug} mobile Home screen must not overflow`);
+      assert.equal(mobileHome.startOk, true, `${slug} mobile Start CTA must be >= 44x44px`);
+      assert.equal(mobileHome.kpisOk, true, `${slug} mobile KPI buttons must be >= 44x44px`);
+    }
+
+    // Back to desktop pencil-workbench
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: 'pencil-workbench' })`);
+    await sleep(50);
+
+    // 3. Start Session 1 from Home -> type draft -> return Home -> Resume preserves draft!
+    await browser.evaluate(`document.querySelector('[data-testid="home-start-session-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    const session1Sig = await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="reading-text-input"]');
+      inp.value = 'がっ';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      const sig = window.__KANJI_APP__.getState().sessionProgress.setVariant;
+      document.querySelector('[data-testid="home-nav-btn"]').click();
+      return sig;
+    })()`);
+    assert.equal(session1Sig, 0);
+    await browser.waitForSelector('[data-testid="home-resume-session-btn"]');
+    const inProgHome = await browser.evaluate(`({
+      slot1: document.querySelector('[data-testid="home-daily-slot-1"]')?.dataset?.slotStatus,
+      hasResume: Boolean(document.querySelector('[data-testid="home-resume-session-btn"]')),
+    })`);
+    assert.equal(inProgHome.slot1, 'in_progress');
+    assert.equal(inProgHome.hasResume, true);
+
+    await browser.evaluate(`document.querySelector('[data-testid="home-resume-session-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    const resumedDraft = await browser.evaluate(`document.querySelector('[data-testid="reading-text-input"]').value`);
+    assert.equal(resumedDraft, 'がっ', 'FB-015: Returning Home and resuming must preserve typed reading draft');
+
+    // 3b. EGM: Writing canvas strokes survive Study -> Home -> Resume, and Enter on Home does NOT advance a resolved reading card!
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('submit_reading', { answer: app.getState().card.readingExercise.expectedReading });
+      document.querySelector('[data-testid="home-nav-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="home-screen"]');
+    const enterOnHomeCheck = await browser.evaluate(`(() => {
+      const beforeIdx = window.__KANJI_APP__.getState().sessionProgress.currentIndex;
+      const beforeView = window.__KANJI_APP__.getState().activeView;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      const afterIdx = window.__KANJI_APP__.getState().sessionProgress.currentIndex;
+      const afterView = window.__KANJI_APP__.getState().activeView;
+      return { beforeIdx, afterIdx, beforeView, afterView };
+    })()`);
+    assert.equal(enterOnHomeCheck.beforeView, 'home');
+    assert.equal(enterOnHomeCheck.afterView, 'home');
+    assert.equal(enterOnHomeCheck.afterIdx, enterOnHomeCheck.beforeIdx, 'Enter on Home must NOT advance resolved reading card in background');
+
+    // Closing drawers opened from Home restores focus cleanly to the triggering home-* button
+    await browser.evaluate(`document.querySelector('[data-testid="home-change-grade-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="rewards-hub-drawer"]');
+    await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+    const focusAfterGradeDrawer = await browser.evaluate(`document.activeElement?.dataset?.testid || null`);
+    assert.equal(focusAfterGradeDrawer, 'home-change-grade-btn', 'Closing Parent Hub opened from Home must restore focus to home-change-grade-btn');
+
+    await browser.evaluate(`document.querySelector('[data-testid="home-stat-coins"]').click()`);
+    await browser.waitForSelector('[data-testid="student-rewards-drawer"]');
+    await browser.evaluate(`document.querySelector('[data-testid="close-student-rewards-btn"]').click()`);
+    const focusAfterRewardsDrawer = await browser.evaluate(`document.activeElement?.dataset?.testid || null`);
+    assert.equal(focusAfterRewardsDrawer, 'home-stat-coins', 'Closing Student Rewards opened from Home must restore focus to home-stat-coins');
+
+    await browser.evaluate(`document.querySelector('[data-testid="home-stat-bank"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    await browser.evaluate(`document.querySelector('[data-testid="close-learning-bank-btn"]').click()`);
+    const focusAfterBankDrawer = await browser.evaluate(`document.activeElement?.dataset?.testid || null`);
+    assert.equal(focusAfterBankDrawer, 'home-stat-bank', 'Closing Learning Bank opened from Home must restore focus to home-stat-bank');
+
+    // Resume into Session 1, advance to Writing step (card 1), draw strokes, go Home, Resume -> strokes preserved!
+    await browser.evaluate(`document.querySelector('[data-testid="home-resume-session-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="next-item-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    const beforeHomeStrokes = await browser.evaluate(`(() => {
+      const c0 = document.querySelector('[data-testid="kanji-canvas-0"]');
+      const rect = c0.getBoundingClientRect();
+      const mk = (type, pt) => new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 1, pointerType: 'pen', pressure: 0.65, button: 0,
+        clientX: rect.left + (pt.x / 100) * rect.width,
+        clientY: rect.top + (pt.y / 100) * rect.height,
+      });
+      c0.dispatchEvent(mk('pointerdown', { x: 20, y: 20 }));
+      c0.dispatchEvent(mk('pointermove', { x: 80, y: 80 }));
+      c0.dispatchEvent(mk('pointerup', { x: 80, y: 80 }));
+      const count = window.__KANJI_APP__.getPads()[0].getStrokeCount();
+      document.querySelector('[data-testid="home-nav-btn"]').click();
+      return count;
+    })()`);
+    assert.equal(beforeHomeStrokes, 1);
+    await browser.waitForSelector('[data-testid="home-resume-session-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="home-resume-session-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    const afterResumeStrokes = await browser.evaluate(`window.__KANJI_APP__.getPads()[0].getStrokeCount()`);
+    assert.equal(afterResumeStrokes, 1, 'FB-015: Writing canvas strokes must be preserved across Study -> Home -> Resume');
+
+    // Also verify mobile Home nav button renders cleanly without horizontal overflow in Study view at 390px
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(80);
+    const mobileStudyNav = await browser.evaluate(`(() => {
+      const btn = document.querySelector('[data-testid="home-nav-btn-mobile"]');
+      const r = btn?.getBoundingClientRect();
+      return {
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        btnOk: Boolean(r && r.width >= 44 && r.height >= 44),
+      };
+    })()`);
+    assert.equal(mobileStudyNav.overflowX, false, 'FB-015: mobile Study view with Home button must not overflow at 390px');
+    assert.equal(mobileStudyNav.btnOk, true, 'FB-015: mobile Home nav button must be >= 44x44px');
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(50);
+
+    // 4. Complete Sessions 1, 2, 3, and 4 -> verify refreshed sets & 4/4 daily limit state on BOTH Complete & Home screens!
+    const seenVariants = [];
+    const seenFirstItemPairs = [];
+    for (let s = 1; s <= 4; s += 1) {
+      const stepInfo = await browser.evaluate(`(() => {
+        const app = window.__KANJI_APP__;
+        const st = app.getState();
+        const variant = st.sessionProgress.setVariant;
+        const firstStep = st.sessionProgress.stepsOverview[0];
+        if (st.card?.attempt?.status === 'pending') {
+          app.dispatchCommand('give_up', {});
+        }
+        while (!app.getState().sessionProgress?.finished) {
+          const cur = app.getState();
+          if (cur.card?.attempt?.status === 'pending') {
+            app.dispatchCommand('skip_item', {});
+          } else {
+            app.dispatchCommand('next_item', {});
+          }
+        }
+        return {
+          variant,
+          firstPair: firstStep ? firstStep.mode + ':' + firstStep.itemId : '',
+          completed: app.getState().dailySessions.sessionsCompletedToday,
+          limitReached: app.getState().dailySessions.dailyLimitReached,
+        };
+      })()`);
+      seenVariants.push(stepInfo.variant);
+      seenFirstItemPairs.push(stepInfo.firstPair);
+      assert.equal(stepInfo.completed, s);
+
+      await browser.waitForSelector('[data-testid="session-complete-card"]');
+      const completeAudit = await browser.evaluate(`({
+        dailyText: document.querySelector('[data-testid="complete-daily-progress"]')?.textContent?.trim(),
+        hasLimitBanner: Boolean(document.querySelector('[data-testid="daily-limit-complete-banner"]')),
+        restartDisabled: Boolean(document.querySelector('[data-testid="restart-session-btn"]')?.disabled),
+        hasFlipBtn: Boolean(document.querySelector('[data-testid="flip-and-replay-btn"]')),
+        hasPrevRevBtn: Boolean(document.querySelector('[data-testid="start-previous-review-from-complete"]')),
+        hasHomeBtn: Boolean(document.querySelector('[data-testid="complete-home-btn"]')),
+      })`);
+      assert.match(completeAudit.dailyText, new RegExp(`${s}\\s*/\\s*4`));
+      assert.equal(completeAudit.hasHomeBtn, true);
+
+      if (s < 4) {
+        assert.equal(completeAudit.hasLimitBanner, false);
+        assert.equal(completeAudit.restartDisabled, false);
+        await browser.evaluate(`document.querySelector('[data-testid="restart-session-btn"]').click()`);
+        await browser.waitForSelector('[data-testid="reading-card"], [data-testid="writing-canvas-pane"]');
+        // EGM: Clicking flip-split-btn during Session 2 must switch to a genuinely different set (not wipe/reload same set)
+        if (s === 1) {
+          const flipCheck = await browser.evaluate(`(() => {
+            const before = window.__KANJI_APP__.getState().sessionProgress.setVariant;
+            document.querySelector('[data-testid="flip-split-btn"]').click();
+            const after = window.__KANJI_APP__.getState().sessionProgress.setVariant;
+            // Flip back to the unseen Session 2 set so loop completes distinct variants
+            document.querySelector('[data-testid="flip-split-btn"]').click();
+            const afterSecond = window.__KANJI_APP__.getState().sessionProgress.setVariant;
+            return { before, after, afterSecond };
+          })()`);
+          assert.notEqual(flipCheck.after, flipCheck.before, 'FB-015 EGM: flip-split-btn in Session 2 must move to a different set');
+          assert.notEqual(flipCheck.afterSecond, flipCheck.after, 'FB-015 EGM: flipping again must switch to another distinct set');
+        }
+      } else {
+        assert.equal(stepInfo.limitReached, true);
+        assert.equal(completeAudit.hasLimitBanner, true);
+        assert.equal(completeAudit.restartDisabled, true);
+        assert.equal(completeAudit.hasFlipBtn, false);
+        assert.equal(completeAudit.hasPrevRevBtn, false);
+
+        // EGM MAJOR 2: At 4/4 on Session Complete, header mode tabs, flip-split-btn, start-previous-review-btn, and Learning Bank launches must be disabled/hidden
+        const capControls = await browser.evaluate(`(() => {
+          const rBtn = document.querySelector('[data-testid="mode-btn-reading"]');
+          const wBtn = document.querySelector('[data-testid="mode-btn-writing"]');
+          const fBtn = document.querySelector('[data-testid="flip-split-btn"]');
+          const pBtn = document.querySelector('[data-testid="start-previous-review-btn"]');
+          const hBtn = document.querySelector('[data-testid="home-nav-btn"]');
+          const gBtn = document.querySelector('[data-testid="parent-hub-grade-toggle"]');
+          document.querySelector('[data-testid="learning-bank-toggle"]').click();
+          const bankLaunchBtns = document.querySelectorAll(
+            '[data-testid="practice-previous-review-drawer-btn"], [data-testid="practice-chained-bank-btn"], [data-testid="practice-reading-bank-btn"], [data-testid="practice-writing-bank-btn"]'
+          ).length;
+          const bankEntriesAllDisabled = [...document.querySelectorAll('[data-testid^="bank-entry-"]')].every(
+            (el) => el.disabled
+          );
+          document.querySelector('[data-testid="close-learning-bank-btn"]').click();
+          return {
+            readingDisabled: Boolean(rBtn?.disabled),
+            writingDisabled: Boolean(wBtn?.disabled),
+            flipDisabled: Boolean(fBtn?.disabled),
+            hasPrevRevHeaderBtn: Boolean(pBtn),
+            homeEnabled: Boolean(hBtn && !hBtn.disabled),
+            parentGradeEnabled: Boolean(gBtn && !gBtn.disabled),
+            bankLaunchBtns,
+            bankEntriesAllDisabled,
+          };
+        })()`);
+        assert.equal(capControls.readingDisabled, true);
+        assert.equal(capControls.writingDisabled, true);
+        assert.equal(capControls.flipDisabled, true);
+        assert.equal(capControls.hasPrevRevHeaderBtn, false);
+        assert.equal(capControls.homeEnabled, true);
+        assert.equal(capControls.parentGradeEnabled, true);
+        assert.equal(capControls.bankLaunchBtns, 0);
+        assert.equal(capControls.bankEntriesAllDisabled, true);
+      }
+    }
+
+    assert.equal(new Set(seenVariants).size, 4, 'FB-015: Sessions 1..4 on the same day must use 4 distinct set variants');
+    assert.notEqual(seenFirstItemPairs[0], seenFirstItemPairs[1], 'FB-015: Session 2 must refresh kanji away from Session 1');
+
+    // Return Home at 4/4 -> verify disabled CTA, encouraging daily-complete banner, and domain refusal on 5th session!
+    await browser.evaluate(`document.querySelector('[data-testid="complete-home-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="home-screen"]');
+    const homeAtCap = await browser.evaluate(`(() => {
+      const startBtn = document.querySelector('[data-testid="home-start-session-btn"]');
+      const acceptedFifth = window.__KANJI_APP__.dispatchCommand('start_next_session', {});
+      return {
+        dailyCountText: document.querySelector('[data-testid="home-daily-count"]')?.textContent?.trim(),
+        hasLimitBanner: Boolean(document.querySelector('[data-testid="daily-limit-complete-banner"]')),
+        startDisabled: Boolean(startBtn?.disabled),
+        allCompleted: [...document.querySelectorAll('[data-testid^="home-daily-slot-"]')].every(
+          (el) => el.dataset.slotStatus === 'completed'
+        ),
+        acceptedFifth,
+        inlineError: document.querySelector('[data-testid="inline-error-text"]')?.textContent?.trim() || '',
+      };
+    })()`);
+    assert.equal(homeAtCap.dailyCountText, '4 / 4 かい');
+    assert.equal(homeAtCap.hasLimitBanner, true);
+    assert.equal(homeAtCap.startDisabled, true);
+    assert.equal(homeAtCap.allCompleted, true);
+    assert.equal(homeAtCap.acceptedFifth, false, 'FB-015: 5th session on same day must be rejected by command layer');
+    assert.match(homeAtCap.inlineError, /4かい/);
+    assert.match(homeAtCap.inlineError, /また あした/);
 
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

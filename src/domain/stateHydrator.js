@@ -16,6 +16,13 @@ import {
   isReadingNearMissFeedback,
   startSession,
 } from './sessionEngine.js';
+import {
+  buildSessionSequenceSignature,
+  buildSessionSignature,
+  formatSetLabelJa,
+  isDailyLimitReached,
+  sanitizeDailyProgress,
+} from './dailySessionTracker.js';
 import { sanitizeCompanionMode } from './companionPresenter.js';
 import {
   DEFAULT_CHAINED_SESSION_ORDER,
@@ -24,7 +31,7 @@ import {
   sanitizeSessionOrder,
 } from './sessionPlanner.js';
 import { sanitizeCoinBreakdown, sanitizeRewardsState } from './rewardEngine.js';
-import { sanitizeStudyHistory } from './streakCalendar.js';
+import { sanitizeStudyHistory, toLocalDateKey } from './streakCalendar.js';
 import {
   DEFAULT_DESIGN_CANDIDATE_SLUG,
   getCandidateBySlug,
@@ -342,6 +349,24 @@ function sanitizeQueueSteps(rawSession, { sessionSource, grade, fallbackMode }) 
   return steps;
 }
 
+function sanitizeSessionSetMeta(rawSess, { sessionSource, resolvedSplitFlipped }) {
+  if (sessionSource !== 'curriculum') {
+    return { setVariant: null, setLabelJa: null };
+  }
+  const rawSetVariant = rawSess?.setVariant;
+  const setVariant =
+    Number.isInteger(rawSetVariant) && rawSetVariant >= 0 && rawSetVariant <= 99
+      ? rawSetVariant
+      : resolvedSplitFlipped
+        ? 1
+        : 0;
+  const setLabelJa =
+    typeof rawSess?.setLabelJa === 'string' && rawSess.setLabelJa.trim()
+      ? rawSess.setLabelJa.trim().slice(0, 20)
+      : formatSetLabelJa(setVariant);
+  return { setVariant, setLabelJa };
+}
+
 function sanitizeSavedSessions(rawSaved) {
   const out = {};
   if (!isPlainObject(rawSaved)) return out;
@@ -379,10 +404,20 @@ function sanitizeSavedSessions(rawSaved) {
     if (queueSteps.length === 0 || rawSess.finished) return;
     const currentIndex = Math.min(toNonNegativeInt(rawSess.currentIndex, 0), queueSteps.length - 1);
     if (currentIndex <= 0) return;
+    const resolvedSplitFlipped = splitSuffix === 'B';
+    const { setVariant, setLabelJa } = sanitizeSessionSetMeta(rawSess, {
+      sessionSource: 'curriculum',
+      resolvedSplitFlipped,
+    });
     out[normalizedKey] = {
       source: 'curriculum',
+      grade,
       sessionOrder: order,
-      splitFlipped: splitSuffix === 'B',
+      splitFlipped: resolvedSplitFlipped,
+      setVariant,
+      setLabelJa,
+      sessionSignature: buildSessionSignature(queueSteps),
+      sequenceSignature: buildSessionSequenceSignature(queueSteps),
       queueSteps,
       queueItemIds: queueSteps.map((s) => s.itemId),
       currentIndex,
@@ -416,12 +451,12 @@ function sanitizeSavedSessions(rawSaved) {
  */
 export function hydrateLearnerState(
   rawState,
-  { defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG } = {}
+  { defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG, todayDateKey = toLocalDateKey() } = {}
 ) {
   const resolvedDefaultDesign = getCandidateBySlug(defaultDesignCandidate).slug;
 
   if (!isPlainObject(rawState)) {
-    return createInitialAppState({ designCandidate: resolvedDefaultDesign });
+    return createInitialAppState({ designCandidate: resolvedDefaultDesign, todayDateKey });
   }
 
   const grade = clampElementaryGrade(rawState.grade);
@@ -445,6 +480,33 @@ export function hydrateLearnerState(
   const studyHistory = sanitizeStudyHistory(rawState.studyHistory);
   const lastSessionFlagged = sanitizeLastSessionFlagged(rawState.lastSessionFlagged);
   const savedSessions = sanitizeSavedSessions(rawState.savedSessions);
+  const dailyProgress = sanitizeDailyProgress(rawState.dailyProgress, { todayDateKey });
+
+  const hasExplicitActiveView =
+    rawState.activeView === 'home' || rawState.activeView === 'study';
+  const rawSess = isPlainObject(rawState.session) ? rawState.session : null;
+  const rawLooksInProgress = Boolean(
+    rawSess &&
+      !rawSess.finished &&
+      (toNonNegativeInt(rawSess.currentIndex, 0) > 0 ||
+        toNonNegativeInt(rawSess.answeredCount, 0) > 0 ||
+        toNonNegativeInt(rawSess.completedCount, 0) > 0 ||
+        toNonNegativeInt(rawSess.hintedCount, 0) > 0 ||
+        toNonNegativeInt(rawSess.giveUpCount, 0) > 0 ||
+        toNonNegativeInt(rawSess.skipCount, 0) > 0 ||
+        (isPlainObject(rawSess.attempt) &&
+          ((typeof rawSess.attempt.status === 'string' && rawSess.attempt.status !== 'pending') ||
+            rawSess.attempt.hintVisible ||
+            rawSess.attempt.choiceHintVisible ||
+            rawSess.attempt.usedHint ||
+            toNonNegativeInt(rawSess.attempt.readingFailedAttempts, 0) > 0 ||
+            toNonNegativeInt(rawSess.attempt.writingFailedAttempts, 0) > 0)))
+  );
+  const activeView = hasExplicitActiveView
+    ? rawState.activeView
+    : rawLooksInProgress
+      ? 'study'
+      : 'home';
 
   const baseState = {
     grade,
@@ -452,6 +514,7 @@ export function hydrateLearnerState(
     sessionOrder,
     splitFlipped,
     source,
+    activeView,
     designCandidate,
     handPreference,
     pencilOnly,
@@ -462,27 +525,100 @@ export function hydrateLearnerState(
     studyHistory,
     lastSessionFlagged,
     savedSessions,
+    dailyProgress,
     session: null,
+  };
+
+  const dailyLimitReached = isDailyLimitReached(dailyProgress, todayDateKey);
+  const buildFinishedCapState = (rawSess = null, { resolvedSource = source, resolvedGrade = grade } = {}) => {
+    const resolvedOrder = sanitizeSessionOrder(rawSess?.sessionOrder, sessionOrder);
+    const resolvedFlipped =
+      rawSess?.splitFlipped !== undefined ? Boolean(rawSess.splitFlipped) : splitFlipped;
+    const { setVariant, setLabelJa } = sanitizeSessionSetMeta(rawSess, {
+      sessionSource: resolvedSource,
+      resolvedSplitFlipped: resolvedFlipped,
+    });
+    return {
+      ...baseState,
+      activeView: 'home',
+      source: resolvedSource,
+      sessionOrder: resolvedOrder,
+      session: {
+        source: resolvedSource,
+        grade: resolvedGrade,
+        sessionOrder: resolvedOrder,
+        splitFlipped: resolvedFlipped,
+        setVariant,
+        setLabelJa,
+        sessionSignature: '',
+        sequenceSignature: '',
+        queueSteps: [],
+        queueItemIds: [],
+        currentIndex: 0,
+        completedCount: toNonNegativeInt(rawSess?.completedCount),
+        answeredCount: toNonNegativeInt(rawSess?.answeredCount),
+        cleanCorrectCount: toNonNegativeInt(rawSess?.cleanCorrectCount),
+        hintedCount: toNonNegativeInt(rawSess?.hintedCount),
+        giveUpCount: toNonNegativeInt(rawSess?.giveUpCount),
+        skipCount: toNonNegativeInt(rawSess?.skipCount),
+        comboStreak: 0,
+        coinsEarnedThisSession: toNonNegativeInt(rawSess?.coinsEarnedThisSession),
+        completionBonusCoins: toNonNegativeInt(rawSess?.completionBonusCoins),
+        flaggedSteps: sanitizeFlaggedSteps(rawSess?.flaggedSteps),
+        sectionTransitionBanner: null,
+        finished: true,
+        attempt: sanitizeAttempt(rawSess?.attempt),
+      },
+    };
   };
 
   if (
     !isPlainObject(rawState.session) ||
     (!Array.isArray(rawState.session.queueSteps) && !Array.isArray(rawState.session.queueItemIds))
   ) {
-    return startSession(baseState, { grade, mode, source, sessionOrder, splitFlipped });
+    if (dailyLimitReached) {
+      return buildFinishedCapState(isPlainObject(rawState.session) ? rawState.session : null);
+    }
+    return startSession(baseState, {
+      grade,
+      mode,
+      source,
+      sessionOrder,
+      splitFlipped,
+      todayDateKey,
+      activeView,
+    });
   }
 
   const sessionSource = VALID_SOURCES.has(rawState.session.source)
     ? rawState.session.source
     : source;
+  const sessionGrade =
+    sessionSource === 'curriculum' && Number.isInteger(rawState.session.grade)
+      ? clampElementaryGrade(rawState.session.grade)
+      : grade;
   const queueSteps = sanitizeQueueSteps(rawState.session, {
     sessionSource,
-    grade,
+    grade: sessionGrade,
     fallbackMode: mode,
   });
 
   if (queueSteps.length === 0) {
-    return startSession(baseState, { grade, mode, source: 'curriculum', sessionOrder, splitFlipped });
+    if (dailyLimitReached) {
+      return buildFinishedCapState(rawState.session, {
+        resolvedSource: sessionSource,
+        resolvedGrade: sessionGrade,
+      });
+    }
+    return startSession(baseState, {
+      grade,
+      mode,
+      source: 'curriculum',
+      sessionOrder,
+      splitFlipped,
+      todayDateKey,
+      activeView,
+    });
   }
 
   const rawIndex = toNonNegativeInt(rawState.session.currentIndex, 0);
@@ -506,6 +642,7 @@ export function hydrateLearnerState(
   // If a persisted truly untouched curriculum session used a legacy non-alternating order,
   // rebuild it immediately into the alternating queue without discarding hinted/flagged work.
   if (
+    !dailyLimitReached &&
     sessionSource === 'curriculum' &&
     isLegacyChainedSessionOrder(effectiveRawSessionOrder) &&
     currentIndex === 0 &&
@@ -530,10 +667,16 @@ export function hydrateLearnerState(
       source: 'curriculum',
       sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
       splitFlipped: resolvedSplitFlipped,
+      todayDateKey,
+      activeView,
     });
   }
 
   const activeMode = queueSteps[currentIndex]?.mode || mode;
+  const { setVariant, setLabelJa } = sanitizeSessionSetMeta(rawState.session, {
+    sessionSource,
+    resolvedSplitFlipped,
+  });
 
   return {
     ...baseState,
@@ -542,8 +685,13 @@ export function hydrateLearnerState(
     sessionOrder: resolvedSessionOrder,
     session: {
       source: sessionSource,
+      grade: sessionGrade,
       sessionOrder: resolvedSessionOrder,
       splitFlipped: resolvedSplitFlipped,
+      setVariant,
+      setLabelJa,
+      sessionSignature: buildSessionSignature(queueSteps),
+      sequenceSignature: buildSessionSequenceSignature(queueSteps),
       queueSteps,
       queueItemIds: queueSteps.map((s) => s.itemId),
       currentIndex,

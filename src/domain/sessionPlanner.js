@@ -12,6 +12,13 @@
  */
 
 import { clampElementaryGrade, getItemById, getItemsForGrade } from './curriculum.js';
+import {
+  buildSessionSequenceSignature,
+  buildSessionSignature,
+  ensureDailyProgressForDate,
+  formatSetLabelJa,
+} from './dailySessionTracker.js';
+import { toLocalDateKey } from './streakCalendar.js';
 
 export const DEFAULT_CHAINED_SESSION_ORDER = 'interleaved';
 
@@ -80,21 +87,10 @@ function getItemAllTargetKanji(item) {
   return [...chars];
 }
 
-/**
- * Deterministically partitions a grade's curriculum items into two balanced halves
- * (`setA` and `setB`) that share ZERO target kanji characters.
- *
- * Uses connected components over shared target kanji so any items sharing a kanji
- * (e.g. Grade 3 `運動`/`動物` sharing 動, Grade 4 `努力`/`協力` sharing 力) are always
- * kept in the same half, guaranteeing strict zero-overlap between Reading and Writing.
- */
-export function partitionGradeItemsDisjoint(grade, { splitFlipped = false } = {}) {
-  const safeGrade = clampElementaryGrade(grade);
-  const items = getItemsForGrade(safeGrade);
+function buildKanjiComponents(items) {
   const n = items.length;
   const itemKanji = items.map((it) => getItemAllTargetKanji(it));
 
-  // Build connected components of items sharing any target kanji
   const parent = Array.from({ length: n }, (_, i) => i);
   const find = (x) => {
     while (parent[x] !== x) {
@@ -123,16 +119,62 @@ export function partitionGradeItemsDisjoint(grade, { splitFlipped = false } = {}
     }
   }
 
-  // Group item indices by root component, preserving original curriculum order
   const compMap = new Map();
   for (let i = 0; i < n; i += 1) {
     const r = find(i);
     if (!compMap.has(r)) compMap.set(r, []);
     compMap.get(r).push(i);
   }
-  const components = [...compMap.values()];
+  return [...compMap.values()];
+}
 
-  // Fill setA up to targetHalf preserving curriculum order (keeps g1-01..g1-06 in setA)
+function orderComponentsForVariant(components, variantBase) {
+  if (variantBase === 0 || components.length <= 2) {
+    return components;
+  }
+  if (variantBase === 1) {
+    const evens = [];
+    const odds = [];
+    for (let i = 0; i < components.length; i += 1) {
+      if (i % 2 === 0) evens.push(components[i]);
+      else odds.push(components[i]);
+    }
+    return [...evens, ...odds];
+  }
+  const offset = (variantBase * 2 + 1) % components.length;
+  const rotated = [...components.slice(offset), ...components.slice(0, offset)];
+  if (variantBase % 2 === 1) {
+    const evens = [];
+    const odds = [];
+    for (let i = 0; i < rotated.length; i += 1) {
+      if (i % 2 === 0) evens.push(rotated[i]);
+      else odds.push(rotated[i]);
+    }
+    return [...evens, ...odds];
+  }
+  return rotated;
+}
+
+/**
+ * Deterministically partitions a grade's curriculum items into two balanced halves
+ * (`setA` and `setB`) that share ZERO target kanji characters for the given `variant`.
+ *
+ * Variant 0 = standard A/B, Variant 1 = flipped B/A (0 step-key overlap with Variant 0),
+ * Variant 2 = mixed C/D, Variant 3 = flipped D/C (0 step-key overlap with Variant 2).
+ */
+export function partitionGradeItemsVariant(
+  grade,
+  { variant = 0, splitFlipped = false } = {}
+) {
+  const safeGrade = clampElementaryGrade(grade);
+  const safeVariant = Number.isInteger(variant) && variant >= 0 ? variant : 0;
+  const variantBase = Math.floor(safeVariant / 2);
+  const effectiveFlipped = safeVariant % 2 === 1 ? !splitFlipped : Boolean(splitFlipped);
+
+  const items = getItemsForGrade(safeGrade);
+  const n = items.length;
+  const components = orderComponentsForVariant(buildKanjiComponents(items), variantBase);
+
   const targetHalf = Math.ceil(n / 2);
   const setAIndices = [];
   const setBIndices = [];
@@ -152,8 +194,8 @@ export function partitionGradeItemsDisjoint(grade, { splitFlipped = false } = {}
   const setA = setAIndices.map((i) => items[i]);
   const setB = setBIndices.map((i) => items[i]);
 
-  const readingItems = splitFlipped ? setB : setA;
-  const writingItems = splitFlipped ? setA : setB;
+  const readingItems = effectiveFlipped ? setB : setA;
+  const writingItems = effectiveFlipped ? setA : setB;
 
   const readingKanjiSet = new Set();
   for (const it of readingItems) {
@@ -167,13 +209,29 @@ export function partitionGradeItemsDisjoint(grade, { splitFlipped = false } = {}
 
   return {
     grade: safeGrade,
-    splitFlipped: Boolean(splitFlipped),
+    variant: safeVariant,
+    splitFlipped: effectiveFlipped,
     readingItems,
     writingItems,
     readingKanji: [...readingKanjiSet],
     writingKanji: [...writingKanjiSet],
     overlapKanji,
   };
+}
+
+/**
+ * Deterministically partitions a grade's curriculum items into two balanced halves
+ * (`setA` and `setB`) that share ZERO target kanji characters.
+ *
+ * Uses connected components over shared target kanji so any items sharing a kanji
+ * (e.g. Grade 3 `運動`/`動物` sharing 動, Grade 4 `努力`/`協力` sharing 力) are always
+ * kept in the same half, guaranteeing strict zero-overlap between Reading and Writing.
+ */
+export function partitionGradeItemsDisjoint(grade, { splitFlipped = false } = {}) {
+  return partitionGradeItemsVariant(grade, {
+    variant: splitFlipped ? 1 : 0,
+    splitFlipped: false,
+  });
 }
 
 /**
@@ -212,6 +270,91 @@ function seededShuffleList(list, seedInput) {
   return arr;
 }
 
+function buildRefreshedSingleModePlan({
+  items,
+  mode,
+  variant = 0,
+  sessionSize = null,
+  excludeStepKeys = [],
+  avoidSignatures = [],
+  avoidSequenceSignatures = [],
+  shuffle = false,
+  shuffleSeed = '',
+} = {}) {
+  const safeMode = mode === 'writing' ? 'writing' : 'reading';
+  const pool = Array.isArray(items) ? items : [];
+  if (pool.length === 0) {
+    return { steps: [], variant: 0, hasAlternative: false };
+  }
+
+  const targetSize =
+    Number.isInteger(sessionSize) && sessionSize > 0
+      ? Math.min(sessionSize, pool.length)
+      : pool.length;
+
+  const excluded = new Set(Array.isArray(excludeStepKeys) ? excludeStepKeys : []);
+  const avoidSigs = new Set(Array.isArray(avoidSignatures) ? avoidSignatures : []);
+  const avoidSeqSigs = new Set(Array.isArray(avoidSequenceSignatures) ? avoidSequenceSignatures : []);
+
+  const unpracticed = pool.filter((it) => !excluded.has(`${safeMode}:${it.id}`));
+  const practiced = pool.filter((it) => excluded.has(`${safeMode}:${it.id}`));
+
+  const makeSteps = (orderedItems) => orderedItems.map((item) => ({ itemId: item.id, mode: safeMode }));
+
+  if (unpracticed.length >= targetSize && targetSize < pool.length) {
+    const baseVar = Number.isInteger(variant) && variant >= 0 ? variant : 0;
+    const startOffset = (baseVar * targetSize) % unpracticed.length;
+    const rotated = [...unpracticed.slice(startOffset), ...unpracticed.slice(0, startOffset)];
+    let candidate = makeSteps(rotated.slice(0, targetSize));
+    if (shuffle) {
+      candidate = seededShuffleList(candidate, `${safeMode}:u:${shuffleSeed}`);
+    }
+    return { steps: candidate, variant: baseVar, hasAlternative: true };
+  }
+
+  const baseOrdered = [...unpracticed, ...practiced];
+  const maxAttempts = Math.max(12, baseOrdered.length * 2);
+  const safeBaseVariant = Number.isInteger(variant) && variant >= 0 ? variant : 0;
+  let fallbackSteps = makeSteps(baseOrdered.slice(0, targetSize));
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const rot = (safeBaseVariant * 3 + attempt) % baseOrdered.length;
+    let sliceItems;
+    if (attempt === 0 && safeBaseVariant === 0 && !shuffle) {
+      sliceItems = baseOrdered.slice(0, targetSize);
+    } else if (targetSize < baseOrdered.length) {
+      const shifted = [...baseOrdered.slice(rot), ...baseOrdered.slice(0, rot)];
+      sliceItems = shifted.slice(0, targetSize);
+    } else {
+      const shifted = [...baseOrdered.slice(rot), ...baseOrdered.slice(0, rot)];
+      sliceItems = shifted;
+    }
+    let steps = makeSteps(sliceItems);
+    if (shuffle || attempt >= baseOrdered.length) {
+      steps = seededShuffleList(steps, `${safeMode}:${safeBaseVariant}:${attempt}:${shuffleSeed}`);
+    }
+    if (attempt === 0) fallbackSteps = steps;
+    const sig = buildSessionSignature(steps);
+    const seqSig = buildSessionSequenceSignature(steps);
+    const sigFree = targetSize < baseOrdered.length ? !avoidSigs.has(sig) : true;
+    const seqFree = !avoidSeqSigs.has(seqSig);
+    if (sigFree && seqFree) {
+      return { steps, variant: safeBaseVariant + attempt, hasAlternative: true };
+    }
+  }
+
+  return { steps: fallbackSteps, variant: safeBaseVariant, hasAlternative: false };
+}
+
+/**
+ * Builds a single-mode step list, excluding already-practiced step keys first
+ * when a pool is larger than `sessionSize`, and rotating/avoiding previously
+ * completed sequence signatures so same-day sessions never repeat verbatim.
+ */
+export function buildRefreshedSingleModeSteps(options = {}) {
+  return buildRefreshedSingleModePlan(options).steps;
+}
+
 /**
  * Builds the step queue `Array<{ itemId: string, mode: 'reading' | 'writing' }>` for a
  * curriculum session in the selected grade and order.
@@ -220,29 +363,222 @@ export function buildCurriculumSessionSteps({
   grade,
   sessionOrder = DEFAULT_CHAINED_SESSION_ORDER,
   splitFlipped = false,
+  variant = null,
+  sessionSize = null,
+  excludeStepKeys = [],
+  avoidSignatures = [],
+  avoidSequenceSignatures = [],
   shuffle = false,
   shuffleSeed = '',
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
   const safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
+  const safeVariant =
+    Number.isInteger(variant) && variant >= 0 ? variant : splitFlipped ? 1 : 0;
 
-  if (safeOrder === 'reading_only') {
-    const steps = getItemsForGrade(safeGrade).map((item) => ({ itemId: item.id, mode: 'reading' }));
-    return shuffle ? seededShuffleList(steps, `${safeGrade}:r:${shuffleSeed}`) : steps;
-  }
-  if (safeOrder === 'writing_only') {
-    const steps = getItemsForGrade(safeGrade).map((item) => ({ itemId: item.id, mode: 'writing' }));
-    return shuffle ? seededShuffleList(steps, `${safeGrade}:w:${shuffleSeed}`) : steps;
+  if (safeOrder === 'reading_only' || safeOrder === 'writing_only') {
+    const mode = safeOrder === 'writing_only' ? 'writing' : 'reading';
+    const items = getItemsForGrade(safeGrade);
+    if (
+      safeVariant === 0 &&
+      !sessionSize &&
+      (!excludeStepKeys || excludeStepKeys.length === 0) &&
+      (!avoidSequenceSignatures || avoidSequenceSignatures.length === 0)
+    ) {
+      const steps = items.map((item) => ({ itemId: item.id, mode }));
+      return shuffle ? seededShuffleList(steps, `${safeGrade}:${mode[0]}:${shuffleSeed}`) : steps;
+    }
+    return buildRefreshedSingleModeSteps({
+      items,
+      mode,
+      variant: safeVariant,
+      sessionSize,
+      excludeStepKeys,
+      avoidSignatures,
+      avoidSequenceSignatures,
+      shuffle,
+      shuffleSeed: `${safeGrade}:${mode[0]}:${shuffleSeed}`,
+    });
   }
 
-  const split = partitionGradeItemsDisjoint(safeGrade, { splitFlipped });
+  const split = partitionGradeItemsVariant(safeGrade, {
+    variant: safeVariant,
+    splitFlipped: false,
+  });
   let readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
   let writingSteps = split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
   if (shuffle) {
-    readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:${splitFlipped}:${shuffleSeed}`);
-    writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:${splitFlipped}:${shuffleSeed}`);
+    readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:${safeVariant}:${shuffleSeed}`);
+    writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:${safeVariant}:${shuffleSeed}`);
   }
   return chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
+}
+
+/**
+ * Selects a fresh, non-repeating curriculum session plan for the given day and grade.
+ *
+ * For chained alternating (`interleaved`) sessions:
+ *  - Evaluates deterministic zero-overlap 6R + 6W partitions (`variant` 0..11).
+ *  - Strictly skips any unordered `(mode, itemId)` signature already completed today.
+ *  - Among unused signatures, selects the one with the fewest overlapping `(mode, itemId)`
+ *    step keys compared to today's practiced items (so Session 2 is always the flipped Set B/A
+ *    with 0 step-key overlap against Session 1, and Sessions 3 & 4 are distinct Sets C/D & D/C).
+ *
+ * For standalone `reading_only` / `writing_only` sessions:
+ *  - Excludes already-practiced items first when a subset is requested, and rotates/shuffles
+ *    deterministically so the sequence signature never repeats on the same day.
+ */
+export function selectFreshCurriculumPlan({
+  grade,
+  sessionOrder = DEFAULT_CHAINED_SESSION_ORDER,
+  splitFlipped = false,
+  preferredSplitFlipped = null,
+  dailyProgress = null,
+  excludeSignatures = [],
+  excludeSequenceSignatures = [],
+  todayDateKey = toLocalDateKey(),
+  forceRefresh = false,
+  shuffle = false,
+  shuffleSeed = '',
+} = {}) {
+  const safeGrade = clampElementaryGrade(grade);
+  const safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
+  const daily = ensureDailyProgressForDate(dailyProgress, todayDateKey);
+  const completedSigSet = new Set(daily.completedSignatures);
+  const blockedSigSet = new Set([
+    ...daily.completedSignatures,
+    ...(Array.isArray(excludeSignatures) ? excludeSignatures.filter((s) => typeof s === 'string' && s) : []),
+  ]);
+  const blockedSeqSigSet = new Set([
+    ...daily.completedSequenceSignatures,
+    ...(Array.isArray(excludeSequenceSignatures)
+      ? excludeSequenceSignatures.filter((s) => typeof s === 'string' && s)
+      : []),
+  ]);
+  const practicedStepSet = new Set(daily.practicedStepKeys);
+
+  if (safeOrder === 'reading_only' || safeOrder === 'writing_only') {
+    const mode = safeOrder === 'writing_only' ? 'writing' : 'reading';
+    const baseVariant = forceRefresh ? daily.setIndex : 0;
+    const plan = buildRefreshedSingleModePlan({
+      items: getItemsForGrade(safeGrade),
+      mode,
+      variant: baseVariant,
+      excludeStepKeys: daily.practicedStepKeys,
+      avoidSignatures: [...blockedSigSet],
+      avoidSequenceSignatures: [...blockedSeqSigSet],
+      shuffle,
+      shuffleSeed: shuffleSeed || `${todayDateKey}:${daily.setIndex}`,
+    });
+    return {
+      variant: plan.variant,
+      setLabelJa: formatSetLabelJa(plan.variant),
+      splitFlipped: false,
+      queueSteps: plan.steps,
+      sessionSignature: buildSessionSignature(plan.steps),
+      sequenceSignature: buildSessionSequenceSignature(plan.steps),
+      overlapKanji: [],
+      hasAlternative: plan.hasAlternative,
+      mode,
+    };
+  }
+
+  // Prefer deterministic exact variant when no refresh requested and nothing completed/excluded yet
+  if (!forceRefresh && blockedSigSet.size === 0) {
+    const variant = splitFlipped ? 1 : 0;
+    const split = partitionGradeItemsVariant(safeGrade, { variant, splitFlipped: false });
+    let readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
+    let writingSteps = split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
+    if (shuffle) {
+      readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:${variant}:${shuffleSeed}`);
+      writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:${variant}:${shuffleSeed}`);
+    }
+    const queueSteps = chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
+    return {
+      variant,
+      setLabelJa: formatSetLabelJa(variant),
+      splitFlipped: split.splitFlipped,
+      queueSteps,
+      sessionSignature: buildSessionSignature(queueSteps),
+      sequenceSignature: buildSessionSequenceSignature(queueSteps),
+      overlapKanji: split.overlapKanji,
+      hasAlternative: true,
+    };
+  }
+
+  // Search deterministic zero-overlap variants for an unseen signature with minimal overlap
+  // (and matching `preferredSplitFlipped` when caller explicitly flipped Set A/B).
+  const MAX_VARIANTS = 12;
+  const hasPreferredFlip = typeof preferredSplitFlipped === 'boolean';
+  let best = null;
+  const seenLocal = new Set();
+
+  for (let v = 0; v < MAX_VARIANTS; v += 1) {
+    const split = partitionGradeItemsVariant(safeGrade, { variant: v, splitFlipped: false });
+    const rawSteps = [
+      ...split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' })),
+      ...split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' })),
+    ];
+    const sig = buildSessionSignature(rawSteps);
+    if (seenLocal.has(sig)) continue;
+    seenLocal.add(sig);
+    if (blockedSigSet.has(sig)) continue;
+
+    let stepOverlap = 0;
+    for (const st of rawSteps) {
+      if (practicedStepSet.has(`${st.mode}:${st.itemId}`)) {
+        stepOverlap += 1;
+      }
+    }
+    const flipMatches = hasPreferredFlip && split.splitFlipped === preferredSplitFlipped;
+
+    const isBetter =
+      !best ||
+      (flipMatches && !best.flipMatches && stepOverlap <= best.stepOverlap) ||
+      (flipMatches === best.flipMatches && stepOverlap < best.stepOverlap);
+
+    if (isBetter) {
+      best = { variant: v, split, sig, stepOverlap, flipMatches };
+      if (
+        stepOverlap === 0 &&
+        (!hasPreferredFlip || flipMatches) &&
+        (completedSigSet.size === 0 || v === 1 || hasPreferredFlip)
+      ) {
+        break;
+      }
+    }
+  }
+
+  const chosenVariant = best ? best.variant : daily.setIndex % 4;
+  const chosenSplit = best
+    ? best.split
+    : partitionGradeItemsVariant(safeGrade, { variant: chosenVariant, splitFlipped: false });
+  let readingSteps = chosenSplit.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
+  let writingSteps = chosenSplit.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
+
+  if (shuffle) {
+    readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:${chosenVariant}:${shuffleSeed}`);
+    writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:${chosenVariant}:${shuffleSeed}`);
+  }
+  let queueSteps = chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
+  let seqSig = buildSessionSequenceSignature(queueSteps);
+  if (!best && blockedSeqSigSet.has(seqSig)) {
+    readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:fb:${daily.setIndex}:${shuffleSeed}`);
+    writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:fb:${daily.setIndex}:${shuffleSeed}`);
+    queueSteps = chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
+    seqSig = buildSessionSequenceSignature(queueSteps);
+  }
+
+  return {
+    variant: chosenVariant,
+    setLabelJa: formatSetLabelJa(chosenVariant),
+    splitFlipped: chosenSplit.splitFlipped,
+    queueSteps,
+    sessionSignature: buildSessionSignature(queueSteps),
+    sequenceSignature: seqSig,
+    overlapKanji: chosenSplit.overlapKanji,
+    hasAlternative: Boolean(best),
+  };
 }
 
 /**

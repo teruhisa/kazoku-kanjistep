@@ -69,6 +69,7 @@ let feedbackOverlay = null;
 let feedbackBadgeState = { activeCount: 0, totalCount: 0, hasUpdateReady: false, isOpen: false };
 let currentPayload = null;
 let bankDrawerOpen = false;
+let bankDrawerReturnFocus = 'learning-bank-toggle';
 let rewardsHubOpen = false;
 let rewardsHubTab = 'rewards';
 let rewardsHubReturnFocus = 'rewards-hub-toggle';
@@ -147,7 +148,8 @@ audioPlayer.subscribe(({ soundEnabled, isSpeaking }) => {
 
 function isAutoAdvanceBlocked() {
   return Boolean(
-    bankDrawerOpen ||
+    currentPayload?.activeView === 'home' ||
+      bankDrawerOpen ||
       rewardsHubOpen ||
       studentRewardsOpen ||
       feedbackOverlay?.isOpen() ||
@@ -177,6 +179,7 @@ const SESSION_RESET_COMMANDS = new Set([
   'set_session_order',
   'toggle_split_flip',
   'start_session',
+  'start_next_session',
   'start_reinforcement',
   'practice_bank_item',
   'start_previous_review',
@@ -246,9 +249,11 @@ function escapeHtml(str) {
 
 async function initStateStore() {
   if (ISOLATED_MODE) {
+    const viewParam = urlParams.get('view');
     const initialState = createInitialAppState({
       grade: INITIAL_GRADE_OVERRIDE ? clampElementaryGrade(INITIAL_GRADE_OVERRIDE) : 1,
       mode: INITIAL_MODE_OVERRIDE === 'writing' ? 'writing' : 'reading',
+      activeView: viewParam === 'home' ? 'home' : 'study',
       designCandidate: LOCKED_DESIGN
         ? getCandidateBySlug(LOCKED_DESIGN).slug
         : DEFAULT_DESIGN_CANDIDATE_SLUG,
@@ -503,7 +508,7 @@ function resetParentHubTransientState() {
   rewardErrorMessage = null;
 }
 
-function openLearningBankDrawer() {
+function openLearningBankDrawer(returnFocus = 'learning-bank-toggle') {
   if (bankDrawerOpen) return;
   snapshotCurrentPadStrokes();
   snapshotReadingDraft();
@@ -514,6 +519,8 @@ function openLearningBankDrawer() {
   studentRewardsOpen = false;
   selectedStudentRewardId = null;
   bankDrawerOpen = true;
+  bankDrawerReturnFocus =
+    typeof returnFocus === 'string' && returnFocus ? returnFocus : 'learning-bank-toggle';
   if (currentPayload) {
     render(currentPayload, { focusTarget: 'learning-bank-drawer' });
   } else {
@@ -531,7 +538,7 @@ function closeLearningBankDrawer({ restoreFocus = true } = {}) {
   bankDrawerOpen = false;
   if (currentPayload) {
     render(currentPayload, {
-      focusTarget: restoreFocus ? 'learning-bank-toggle' : null,
+      focusTarget: restoreFocus ? bankDrawerReturnFocus : null,
     });
   } else {
     syncLearningBankModalState();
@@ -1058,6 +1065,7 @@ function renderTopbar(payload, designSlug) {
 function renderCurriculumBar(payload) {
   const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
   const progressShort = formatSessionCardPosition(payload);
+  const dailyLimitReached = Boolean(payload.dailySessions?.dailyLimitReached);
   const countText = BUILDER_MODE
     ? `${activeGradeObj.grade}年 (${activeGradeObj.mextKanjiCount}字)`
     : progressShort;
@@ -1068,6 +1076,19 @@ function renderCurriculumBar(payload) {
   return `
     <section class="curriculum-bar" aria-label="モードと なかまの せってい">
       <div class="curriculum-grade-group">
+        ${
+          EMBED_MODE
+            ? ''
+            : `<button type="button"
+                 class="home-nav-btn"
+                 data-action="go-home"
+                 data-testid="home-nav-btn"
+                 aria-label="ホームへ もどる"
+                 title="ホーム画面へ もどる（とちゅうの きろくは のこるよ）">
+                 <span aria-hidden="true">🏠</span>
+                 <span class="home-nav-label">ホーム</span>
+               </button>`
+        }
         <div class="current-grade-pill"
           role="status"
           data-testid="current-grade-indicator"
@@ -1092,6 +1113,17 @@ function renderCurriculumBar(payload) {
         }
       </div>
       <div class="mode-bank-group">
+        ${
+          EMBED_MODE
+            ? ''
+            : `<button type="button"
+                 class="home-nav-btn home-nav-btn-mobile"
+                 data-action="go-home"
+                 data-testid="home-nav-btn-mobile"
+                 aria-label="ホームへ もどる">
+                 <span aria-hidden="true">🏠</span>
+               </button>`
+        }
         <div class="mode-segment" role="tablist" aria-label="がくしゅうモード">
           <button type="button"
             class="mode-btn ${payload.preferences.mode === 'reading' ? 'active' : ''}"
@@ -1099,7 +1131,8 @@ function renderCurriculumBar(payload) {
             aria-selected="${payload.preferences.mode === 'reading' ? 'true' : 'false'}"
             data-action="set-mode"
             data-mode="reading"
-            data-testid="mode-btn-reading">
+            data-testid="mode-btn-reading"
+            ${dailyLimitReached ? 'disabled aria-disabled="true"' : ''}>
             📖 ${renderUiJa('{読|よ}み', payload.preferences.grade)}
           </button>
           <button type="button"
@@ -1108,7 +1141,8 @@ function renderCurriculumBar(payload) {
             aria-selected="${payload.preferences.mode === 'writing' ? 'true' : 'false'}"
             data-action="set-mode"
             data-mode="writing"
-            data-testid="mode-btn-writing">
+            data-testid="mode-btn-writing"
+            ${dailyLimitReached ? 'disabled aria-disabled="true"' : ''}>
             ✏️ ${renderUiJa('{書|か}き', payload.preferences.grade)}
           </button>
         </div>
@@ -1225,6 +1259,14 @@ function renderSessionStrip(payload) {
     sp.comboStreak >= 2
       ? `<span class="combo-pill" data-testid="combo-streak-pill">🔥 ${sp.comboStreak}れんぞく</span>`
       : '';
+  const setPill =
+    !isReinf && !isPrevReview && sp.setLabelJa
+      ? `<span class="session-set-pill" data-testid="session-set-badge">${escapeHtml(sp.setLabelJa)}</span>`
+      : '';
+  const dailyMeta = payload.dailySessions;
+  const dailyBadge = dailyMeta
+    ? `<span class="session-daily-pill" data-testid="session-daily-badge">きょう ${dailyMeta.sessionsCompletedToday}/${dailyMeta.limit}</span>`
+    : '';
   const transitionBanner = !sp.finished ? sp.sectionTransitionBanner || null : null;
   const hasTransition = Boolean(transitionBanner && transitionBanner.messageJa);
   const transitionNoticeHtml = hasTransition
@@ -1238,9 +1280,11 @@ function renderSessionStrip(payload) {
           <span class="${badgeClass}" data-testid="session-source-badge">
             ${badgeLabel}
           </span>
+          ${setPill}
+          ${dailyBadge}
           <span>もんだい <strong>${Math.min(sp.currentIndex + 1, sp.totalItems)} / ${sp.totalItems}</strong></span>
           ${comboBadge}
-          ${isReinf || isPrevReview ? `<button type="button" class="mini-btn" data-action="back-to-curriculum">${payload.preferences.grade}年生に もどる</button>` : ''}
+          ${isReinf || isPrevReview ? `<button type="button" class="mini-btn" data-action="back-to-curriculum"${dailyMeta?.dailyLimitReached ? ' disabled aria-disabled="true"' : ''}>${payload.preferences.grade}年生に もどる</button>` : ''}
         </div>
         <div class="progress-track"
           role="progressbar"
@@ -1262,6 +1306,8 @@ function renderSessionOrderBar(payload) {
   const splitFlipped = Boolean(payload.preferences.splitFlipped);
   const splitInfo = payload.splitInfo;
   const prevReview = payload.previousReview;
+  const dailyLimitReached = Boolean(payload.dailySessions?.dailyLimitReached);
+  const flipDisabled = dailyLimitReached || sp.hasAlternativeSet === false;
 
   return `
     <div id="session-order-bar"
@@ -1273,6 +1319,7 @@ function renderSessionOrderBar(payload) {
           data-action="toggle-split-flip"
           data-testid="flip-split-btn"
           aria-pressed="${splitFlipped ? 'true' : 'false'}"
+          ${flipDisabled ? 'disabled aria-disabled="true"' : ''}
           title="読みと 書きの セットを いれかえる（かんじ かさなり 0）">
           🔄 ${splitFlipped ? 'セットB/A' : 'セット入替'}
         </button>
@@ -1286,7 +1333,7 @@ function renderSessionOrderBar(payload) {
             : ''
         }
         ${
-          prevReview?.available
+          !dailyLimitReached && prevReview?.available
             ? `<button type="button"
                  class="prev-review-pill-btn"
                  data-action="start-previous-review"
@@ -1980,8 +2027,281 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
     </main>`;
 }
 
+function renderDailySlotsMarkup(daily, { compact = false } = {}) {
+  const slots = Array.isArray(daily?.slots) ? daily.slots : [];
+  return `
+    <div class="daily-slots ${compact ? 'is-compact' : ''}" data-testid="${compact ? 'complete-daily-slots' : 'home-daily-slots'}" role="list" aria-label="きょうの れんしゅう ${daily?.sessionsCompletedToday || 0} / ${daily?.limit || 4} かい">
+      ${slots
+        .map((slot) => {
+          const icon =
+            slot.status === 'completed'
+              ? '✓'
+              : slot.status === 'in_progress'
+                ? '▶'
+                : String(slot.number);
+          const stateLabel =
+            slot.status === 'completed'
+              ? 'かんりょう'
+              : slot.status === 'in_progress'
+                ? 'れんしゅう中'
+                : slot.status === 'next'
+                  ? 'つぎ'
+                  : 'まだ';
+          return `
+            <div class="daily-slot is-${escapeHtml(slot.status)}"
+              role="listitem"
+              data-slot-status="${escapeHtml(slot.status)}"
+              data-testid="${compact ? 'complete' : 'home'}-daily-slot-${slot.number}"
+              aria-label="${slot.number}かいめ：${stateLabel}">
+              <span class="daily-slot-circle" aria-hidden="true">${escapeHtml(icon)}</span>
+              ${compact ? '' : `<span class="daily-slot-label">${slot.number}かいめ</span>`}
+            </div>`;
+        })
+        .join('')}
+    </div>`;
+}
+
+function renderHomeScreen(payload) {
+  const daily = payload.dailySessions || {
+    limit: 4,
+    sessionsCompletedToday: 0,
+    remainingSessionsToday: 4,
+    dailyLimitReached: false,
+    nextSetLabelJa: 'セット1',
+    slots: [],
+    statusMessageJaAnnotated: 'きょうは あと 4かい れんしゅう できるよ！',
+  };
+  const home = payload.homeScreen || {};
+  const grade = payload.preferences?.grade || 1;
+  const activeGrade = home.activeGrade || payload.activeGradeMeta || { grade: 1, shortJa: '小1', labelJa: '小学1年生', mextKanjiCount: 80, practiceItemCount: 12, bankActiveCount: 0 };
+  const quick = home.quickSummary || { currentStreak: 0, coins: 0, bankActiveCount: 0, previousReviewCount: 0 };
+  const hasLocalDraft =
+    Boolean(cachedReadingDraft && cachedReadingDraft.trim()) ||
+    cachedBoxStrokes.some((strokes) => Array.isArray(strokes) && strokes.length > 0);
+  const hasInProgress = Boolean((home.hasInProgressSession || hasLocalDraft) && !daily.dailyLimitReached);
+  const inProgress =
+    home.inProgressSummary ||
+    (hasLocalDraft && payload.sessionProgress
+      ? {
+          source: payload.sessionProgress.source,
+          currentIndex: payload.sessionProgress.currentIndex,
+          totalItems: payload.sessionProgress.totalItems,
+          remainingItems: Math.max(
+            0,
+            payload.sessionProgress.totalItems - payload.sessionProgress.currentIndex
+          ),
+          mode: payload.preferences.mode,
+          setLabelJa: payload.sessionProgress.setLabelJa,
+        }
+      : null);
+  const displayDaily =
+    hasInProgress && !home.hasInProgressSession && Array.isArray(daily.slots)
+      ? {
+          ...daily,
+          slots: daily.slots.map((slot, idx) =>
+            idx === daily.sessionsCompletedToday ? { ...slot, status: 'in_progress' } : slot
+          ),
+        }
+      : daily;
+  const prevReview = payload.previousReview;
+
+  const gradeChipsHtml = (payload.grades || [])
+    .map(
+      (g) => `
+      <span class="home-grade-chip ${g.active ? 'is-active' : ''}" data-grade-chip="${g.grade}">
+        <span>${escapeHtml(g.shortJa)}</span>
+        ${g.bankActiveCount > 0 ? `<span class="home-grade-bank-dot" aria-label="れんしゅう ${g.bankActiveCount}もん">${g.bankActiveCount}</span>` : ''}
+      </span>`
+    )
+    .join('');
+
+  let ctaHtml = '';
+  if (daily.dailyLimitReached) {
+    ctaHtml = `
+      <div class="home-limit-card" data-testid="daily-limit-complete-banner" role="status">
+        <div class="home-limit-icon" aria-hidden="true">💮</div>
+        <strong class="home-limit-title">${renderUiJa(daily.statusMessageJaAnnotated || daily.statusMessageJa, grade)}</strong>
+      </div>
+      <div class="home-cta-group">
+        <button type="button"
+          class="btn btn-primary home-primary-cta"
+          data-testid="home-start-session-btn"
+          disabled
+          aria-disabled="true">
+          きょうの ${daily.limit}かい おわり（また あした）
+        </button>
+        <div class="home-cta-secondary-row">
+          <button type="button"
+            class="btn btn-success home-secondary-cta"
+            data-action="open-student-rewards"
+            data-testid="home-open-rewards-btn">
+            🎁 ごほうびを みる（${quick.coins} 🪙）
+          </button>
+          <button type="button"
+            class="btn home-secondary-cta"
+            data-action="open-rewards-hub"
+            data-hub-tab="calendar"
+            data-testid="home-open-calendar-btn">
+            📅 カレンダーを みる
+          </button>
+        </div>
+      </div>`;
+  } else if (hasInProgress && inProgress) {
+    const pos = Math.min((inProgress.currentIndex || 0) + 1, inProgress.totalItems || 1);
+    const secondaryLabel =
+      home.nextSetHasAlternative === false || (hasLocalDraft && !home.hasInProgressSession)
+        ? '🔄 はじめから やりなおす'
+        : `🔄 あたらしい ${escapeHtml(daily.nextSetLabelJa)}で はじめる`;
+    ctaHtml = `
+      <div class="home-cta-group">
+        <button type="button"
+          class="btn btn-primary home-primary-cta"
+          data-action="resume-session"
+          data-testid="home-resume-session-btn">
+          ▶ つづきから やる（${pos}/${inProgress.totalItems}もんめ）
+        </button>
+        <button type="button"
+          class="btn home-secondary-cta"
+          data-action="start-next-session"
+          data-testid="home-start-session-btn">
+          ${secondaryLabel}
+        </button>
+      </div>`;
+  } else {
+    const labelHtml =
+      daily.sessionsCompletedToday > 0
+        ? `▶ つぎの セットを はじめる（${escapeHtml(daily.nextSetLabelJa)}）`
+        : `▶ れんしゅうを はじめる（${escapeHtml(daily.nextSetLabelJa)}）`;
+    ctaHtml = `
+      <div class="home-cta-group">
+        <button type="button"
+          class="btn btn-primary home-primary-cta"
+          data-action="start-next-session"
+          data-testid="home-start-session-btn">
+          ${labelHtml}
+        </button>
+        ${
+          prevReview?.available
+            ? `<button type="button"
+                 class="btn btn-hint home-secondary-cta"
+                 data-action="start-previous-review"
+                 data-testid="home-previous-review-btn">
+                 🔁 まえの れんしゅう（${prevReview.count}もん）
+               </button>`
+            : quick.bankActiveCount > 0
+              ? `<button type="button"
+                   class="btn btn-hint home-secondary-cta"
+                   data-action="toggle-bank"
+                   data-testid="home-practice-bank-btn">
+                   ★ れんしゅうリストから やる（${quick.bankActiveCount}もん）
+                 </button>`
+              : ''
+        }
+      </div>`;
+  }
+
+  return `
+    <main class="home-screen" data-testid="home-screen" tabindex="-1">
+      <section class="card home-hero-card">
+        <div class="home-hero-head">
+          <div class="home-hero-copy">
+            <h2 class="home-title">${renderUiJa('きょうの かんじ れんしゅう', grade)}</h2>
+            <p class="home-mode-note" data-testid="home-mode-note">
+              ${renderUiJa(home.modeNoteJaAnnotated || '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）', grade)}
+            </p>
+          </div>
+          ${renderCompanionSwitcher(payload)}
+        </div>
+
+        ${renderCompanionBuddy(payload.companion, grade)}
+
+        <div class="home-daily-card ${daily.dailyLimitReached ? 'is-complete' : ''}" data-testid="home-daily-progress">
+          <div class="home-daily-head">
+            <span class="home-daily-title">📅 きょうの れんしゅう</span>
+            <strong class="home-daily-count" data-testid="home-daily-count">${daily.sessionsCompletedToday} / ${daily.limit} かい</strong>
+          </div>
+          ${renderDailySlotsMarkup(displayDaily, { compact: false })}
+          <p class="home-daily-message" data-testid="home-daily-status-message">
+            ${renderUiJa(daily.statusMessageJaAnnotated || daily.statusMessageJa, grade)}
+          </p>
+        </div>
+
+        <div class="home-cta-area" data-testid="home-primary-cta-area">
+          ${ctaHtml}
+        </div>
+      </section>
+
+      <section class="home-summary-grid" aria-label="がくしゅうの まとめ">
+        <div class="card home-summary-card" data-testid="home-grade-card">
+          <div class="home-card-head">
+            <h3 class="home-card-title">🎒 いまの ${renderUiJa('{学年|がくねん}', grade)}</h3>
+            <strong class="home-grade-badge">${escapeHtml(activeGrade.labelJa)}</strong>
+          </div>
+          <p class="home-card-meta">
+            ${renderUiJa(`かんじ ${activeGrade.mextKanjiCount}{字|じ}・1セット ${activeGrade.practiceItemCount}もん`, grade)}
+          </p>
+          <div class="home-grade-chips" aria-label="小学1〜6年生 いちらん">
+            ${gradeChipsHtml}
+          </div>
+          <button type="button"
+            class="btn home-card-action-btn"
+            data-action="open-rewards-hub"
+            data-hub-tab="grade"
+            data-testid="home-change-grade-btn"
+            aria-label="おとな — おとなページを ひらいて 学年を かえる">
+            <span aria-hidden="true">🔒</span>
+            <span>おとな（学年を かえる）</span>
+          </button>
+        </div>
+
+        <div class="card home-summary-card" data-testid="home-stats-card">
+          <div class="home-card-head">
+            <h3 class="home-card-title">✨ きょうの きろく</h3>
+          </div>
+          <div class="home-kpi-row">
+            <button type="button"
+              class="home-kpi-btn"
+              data-action="open-rewards-hub"
+              data-hub-tab="calendar"
+              data-testid="home-stat-streak">
+              <span aria-hidden="true">🔥</span>
+              <strong>${quick.currentStreak}日</strong>
+              <small>れんぞく</small>
+            </button>
+            <button type="button"
+              class="home-kpi-btn"
+              data-action="open-student-rewards"
+              data-testid="home-stat-coins">
+              <span aria-hidden="true">🪙</span>
+              <strong>${quick.coins}</strong>
+              <small>コイン</small>
+            </button>
+            <button type="button"
+              class="home-kpi-btn"
+              data-action="toggle-bank"
+              data-testid="home-stat-bank">
+              <span aria-hidden="true">★</span>
+              <strong>${quick.bankActiveCount}</strong>
+              <small>れんしゅう</small>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>`;
+}
+
 function renderSessionComplete(payload) {
   const sp = payload.sessionProgress;
+  const daily = payload.dailySessions || {
+    limit: 4,
+    sessionsCompletedToday: 0,
+    remainingSessionsToday: 4,
+    dailyLimitReached: false,
+    nextSetLabelJa: 'セット1',
+    slots: [],
+    statusMessageJaAnnotated: '',
+  };
+  const dailyLimitReached = Boolean(daily.dailyLimitReached);
   const tier = sp?.completionTier || 'hanamaru';
   const isSkippedAll = tier === 'skipped_all';
   const isReinf = sp?.source === 'reinforcement' || Boolean(sp?.isReinforcement);
@@ -2002,11 +2322,13 @@ function renderSessionComplete(payload) {
       ? `れんしゅうリスト（${payload.preferences.mode === 'writing' ? '{書|か}き' : '{読|よ}み'}）{全|ぜん}${sp.totalItems}もん かんりょう！`
       : `${payload.preferences.grade}年生の${payload.preferences.mode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${sp.totalItems}もん かんりょう！`);
 
-  const headingHtml = isSkippedAll
-    ? 'つぎは いっしょに やってみよう！'
-    : tier === 'effort'
-      ? 'よく がんばったね！'
-      : 'おつかれさま！';
+  const headingHtml = dailyLimitReached
+    ? `きょうの ${daily.limit}かい おわり！すごい！`
+    : isSkippedAll
+      ? 'つぎは いっしょに やってみよう！'
+      : tier === 'effort'
+        ? 'よく がんばったね！'
+        : 'おつかれさま！';
 
   const completionHeroHtml = isSkippedAll
     ? '<div class="complete-nudge-icon" aria-hidden="true">🌱</div>'
@@ -2036,7 +2358,23 @@ function renderSessionComplete(payload) {
     }`;
 
   let reviewDecisionHtml = '';
-  if (hasPrevReview) {
+  if (dailyLimitReached) {
+    reviewDecisionHtml = `
+      <div class="complete-decision-card is-daily-limit" data-testid="daily-limit-complete-banner" role="status">
+        <div class="complete-decision-copy">
+          <span class="complete-decision-badge is-done">💮 きょう ${daily.sessionsCompletedToday} / ${daily.limit} かい</span>
+          <h3 class="complete-decision-title">きょうは おしまい！</h3>
+          <p class="complete-decision-desc">${renderUiJa(daily.statusMessageJaAnnotated || daily.statusMessageJa, payload.preferences.grade)}</p>
+        </div>
+        <button type="button"
+          class="btn complete-decision-btn"
+          data-testid="restart-session-btn"
+          disabled
+          aria-disabled="true">
+          また あした れんしゅうしよう
+        </button>
+      </div>`;
+  } else if (hasPrevReview) {
     reviewDecisionHtml = `
       <div class="complete-decision-card is-review" data-testid="complete-decision-review">
         <div class="complete-decision-copy">
@@ -2069,13 +2407,13 @@ function renderSessionComplete(payload) {
         <div class="complete-decision-copy">
           <span class="complete-decision-badge">✨ まちがえ ゼロ！</span>
           <h3 class="complete-decision-title">もう1かい チャレンジ</h3>
-          <p class="complete-decision-desc">つづけて れんしゅうすると さらに コインが もらえるよ！</p>
+          <p class="complete-decision-desc">あたらしい ${escapeHtml(daily.nextSetLabelJa)}で さらに コインが もらえるよ！</p>
         </div>
         <button type="button"
           class="btn btn-primary complete-decision-btn"
-          data-action="restart-curriculum"
+          data-action="start-next-session"
           data-testid="restart-session-btn">
-          🔀 ${payload.preferences.grade}年生を もう1回（まぜる）
+          🔀 つぎの ${escapeHtml(daily.nextSetLabelJa)}を はじめる
         </button>
       </div>`;
   }
@@ -2099,11 +2437,18 @@ function renderSessionComplete(payload) {
       </div>`
     : '';
 
-  const showRestartInSecondary = hasPrevReview || hasBankItems;
+  const showRestartInSecondary = !dailyLimitReached && (hasPrevReview || hasBankItems);
   const secondaryActionsHtml = `
     <div class="complete-secondary-actions" data-testid="complete-secondary-actions">
       ${
         !EMBED_MODE
+          ? `<button type="button" class="btn complete-secondary-btn" data-action="go-home" data-testid="complete-home-btn">
+               🏠 ホームへ もどる
+             </button>`
+          : ''
+      }
+      ${
+        !EMBED_MODE && !dailyLimitReached
           ? `<button type="button" class="btn complete-secondary-btn" data-action="toggle-split-flip" data-testid="flip-and-replay-btn">
                🔄 読み書き入替でもう1回
              </button>`
@@ -2111,18 +2456,27 @@ function renderSessionComplete(payload) {
       }
       ${
         showRestartInSecondary
-          ? `<button type="button" class="btn complete-secondary-btn" data-action="restart-curriculum" data-testid="restart-session-btn">
-               🔀 ${payload.preferences.grade}年生を もう1回（まぜる）
+          ? `<button type="button" class="btn complete-secondary-btn" data-action="start-next-session" data-testid="restart-session-btn">
+               🔀 つぎの ${escapeHtml(daily.nextSetLabelJa)}を はじめる
              </button>`
           : ''
       }
-      ${hasPrevReview && hasBankItems ? bankButtonsMarkup('btn complete-secondary-btn') : ''}
+      ${!dailyLimitReached && hasPrevReview && hasBankItems ? bankButtonsMarkup('btn complete-secondary-btn') : ''}
     </div>`;
+
+  const completeDailyHtml = !EMBED_MODE
+    ? `
+      <div class="complete-daily-progress" data-testid="complete-daily-progress">
+        <span class="complete-daily-label">きょうの れんしゅう：<strong>${daily.sessionsCompletedToday} / ${daily.limit} かい</strong></span>
+        ${renderDailySlotsMarkup(daily, { compact: true })}
+      </div>`
+    : '';
 
   return `
     <section class="card complete-card tier-${escapeHtml(tier)}" data-testid="session-complete-card" data-completion-tier="${escapeHtml(tier)}" tabindex="-1">
       ${completionHeroHtml}
       <h2>${headingHtml}</h2>
+      ${completeDailyHtml}
       ${renderCompanionBuddy(payload.companion, payload.preferences.grade)}
       <p class="complete-summary-text" data-testid="session-complete-summary">
         ${renderUiJa(summaryJaAnnotated, payload.preferences.grade)}
@@ -2163,6 +2517,7 @@ function renderLearningBankDrawer(payload) {
   if (!bankDrawerOpen) return '';
   const bank = payload.learningBank;
   const entries = bank.entries;
+  const dailyLimitReached = Boolean(payload.dailySessions?.dailyLimitReached);
 
   const itemsHtml =
     entries.length === 0
@@ -2183,6 +2538,7 @@ function renderLearningBankDrawer(payload) {
                   data-item-id="${escapeHtml(e.itemId)}"
                   data-mode="${escapeHtml(e.mode)}"
                   data-testid="bank-entry-${escapeHtml(e.key)}"
+                  ${dailyLimitReached ? 'disabled aria-disabled="true"' : ''}
                   title="おして「${escapeHtml(e.vocab)}」を れんしゅうする">
                   <div class="bank-item-top">
                     <span class="bank-item-vocab">${escapeHtml(e.vocab)} <small class="bank-item-reading">(${escapeHtml(e.reading)})</small></span>
@@ -2193,7 +2549,7 @@ function renderLearningBankDrawer(payload) {
                   </div>
                   <div class="bank-tag-row">
                     ${tags.join('')}
-                    <span class="bank-tag bank-tap-cta">やってみる →</span>
+                    <span class="bank-tag bank-tap-cta">${dailyLimitReached ? 'また あした' : 'やってみる →'}</span>
                   </div>
                 </button>`;
             })
@@ -2216,35 +2572,35 @@ function renderLearningBankDrawer(payload) {
                 あと：<strong>${bank.allGrades.activeCount}</strong>もん（読み ${bank.allGrades.readingCount}・書き ${bank.allGrades.writingCount}）・マスター：<strong>${bank.allGrades.graduatedCount}</strong>もん
               </span>
               <p class="bank-graduation-note" data-testid="bank-graduation-explainer" style="font-size:12px;color:var(--ink-muted);margin:4px 0 0;">
-                2かい れんぞくで ヒントなしせいかいすると ★★ マスター！ことばを おすと すぐ れんしゅう できるよ！
+                ${dailyLimitReached ? `きょうの ${payload.dailySessions.limit}かいは おわったよ！また あした れんしゅうしよう！` : '2かい れんぞくで ヒントなしせいかいすると ★★ マスター！ことばを おすと すぐ れんしゅう できるよ！'}
               </p>
             </div>
             <button type="button" class="mini-btn bank-close-x" data-action="toggle-bank" data-testid="close-learning-bank-btn" aria-label="れんしゅうリストを とじる">✕</button>
           </div>
           <div class="action-group bank-drawer-actions">
             ${
-              payload.previousReview?.available
+              !dailyLimitReached && payload.previousReview?.available
                 ? `<button type="button" class="btn btn-success" data-action="start-previous-review" data-testid="practice-previous-review-drawer-btn">
                      🔁 まえの れんしゅう (${payload.previousReview.count})
                    </button>`
                 : ''
             }
             ${
-              bank.allGrades.readingCount > 0 && bank.allGrades.writingCount > 0
+              !dailyLimitReached && bank.allGrades.readingCount > 0 && bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="chained" data-scope="all" data-testid="practice-chained-bank-btn">
                      ⚡ 読み＋書き (${bank.allGrades.activeCount})
                    </button>`
                 : ''
             }
             ${
-              bank.allGrades.readingCount > 0
+              !dailyLimitReached && bank.allGrades.readingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
                      📖 読みを れんしゅう (${bank.allGrades.readingCount})
                    </button>`
                 : ''
             }
             ${
-              bank.allGrades.writingCount > 0
+              !dailyLimitReached && bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="practice-writing-bank-btn">
                      ✏️ 書きを れんしゅう (${bank.allGrades.writingCount})
                    </button>`
@@ -2353,6 +2709,40 @@ function wireEvents(payload) {
       if (currentPayload?.card?.audio) {
         void audioPlayer.speakCardAudio(currentPayload.card.audio);
       }
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="go-home"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      autoAdvanceController.pause('overlay');
+      audioPlayer.stop();
+      snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
+      bankDrawerOpen = false;
+      studentRewardsOpen = false;
+      if (rewardsHubOpen) {
+        rewardsHubOpen = false;
+        resetParentHubTransientState();
+      }
+      dispatchCommand('go_home', {}, { focusTarget: 'home-screen' });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="resume-session"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dispatchCommand('resume_session', {}, { focusTarget: 'practice-stage' });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="start-next-session"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      resetWritingCardState();
+      clearReadingDraft();
+      dispatchCommand(
+        'start_next_session',
+        { shuffleSeed: String(Date.now()) },
+        { focusTarget: 'practice-stage' }
+      );
     });
   });
 
@@ -2497,7 +2887,7 @@ function wireEvents(payload) {
       if (bankDrawerOpen) {
         closeLearningBankDrawer();
       } else {
-        openLearningBankDrawer();
+        openLearningBankDrawer(btn.dataset.testid || 'learning-bank-toggle');
       }
     });
   });
@@ -3120,6 +3510,27 @@ function applyPostRenderFocus(payload, focusTarget) {
 
   if (!focusTarget) return;
 
+  if (focusTarget === 'home-screen') {
+    const homeEl = rootEl.querySelector('[data-testid="home-screen"]');
+    if (homeEl) {
+      homeEl.focus({ preventScroll: true });
+    }
+    return;
+  }
+
+  if (typeof focusTarget === 'string' && focusTarget.startsWith('home-')) {
+    const homeBtn = findByTestId(rootEl, focusTarget);
+    if (homeBtn && !homeBtn.disabled && isElementVisible(homeBtn)) {
+      homeBtn.focus({ preventScroll: true });
+      return;
+    }
+    const homeFallback = rootEl.querySelector('[data-testid="home-screen"]');
+    if (homeFallback) {
+      homeFallback.focus({ preventScroll: true });
+    }
+    return;
+  }
+
   if (focusTarget === 'learning-bank-toggle') {
     const toggleBtn = rootEl.querySelector('[data-testid="learning-bank-toggle"]');
     if (toggleBtn) {
@@ -3239,6 +3650,7 @@ function handleGlobalKeydown(e) {
   if (e.key !== 'Enter') return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (bankDrawerOpen || rewardsHubOpen || studentRewardsOpen) return;
+  if (!EMBED_MODE && currentPayload?.activeView === 'home') return;
 
   const card = currentPayload?.card;
   if (!card || card.mode !== 'reading' || !card.attempt?.canAdvance) return;
@@ -3341,11 +3753,14 @@ function render(
     isRendering = false;
   }
 
+  const isHomeView = !EMBED_MODE && payload.activeView === 'home';
   const nextCardKey = buildCardSessionKey(payload);
   const isWritingCard =
     Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'writing';
   let preserveWritingStrokes = false;
-  if (!isWritingCard) {
+  if (isHomeView) {
+    // Keep writing strokes & reading draft intact across Home <-> Resume transitions
+  } else if (!isWritingCard) {
     resetWritingCardState();
   } else if (clearDrafts || !nextCardKey || padSessionKey !== nextCardKey) {
     padSessionKey = nextCardKey;
@@ -3363,7 +3778,9 @@ function render(
 
   const isReadingCard =
     Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'reading';
-  if (!isReadingCard) {
+  if (isHomeView) {
+    // Keep reading draft intact across Home <-> Resume transitions
+  } else if (!isReadingCard) {
     clearReadingDraft();
   } else if (clearDrafts || !nextCardKey || readingDraftKey !== nextCardKey) {
     readingDraftKey = nextCardKey;
@@ -3376,9 +3793,10 @@ function render(
   const activeMode = payload.preferences.mode === 'writing' ? 'writing' : 'reading';
   document.body.dataset.design = designSlug;
   document.body.dataset.hand = payload.preferences.handPreference || 'right';
-  document.body.dataset.mode = activeMode;
+  document.body.dataset.mode = isHomeView ? 'home' : activeMode;
+  document.body.dataset.view = isHomeView ? 'home' : 'study';
   document.body.dataset.companion = EMBED_MODE ? 'none' : payload.companion?.mode || 'none';
-  if (activeMode === 'writing') {
+  if (!isHomeView && activeMode === 'writing') {
     try {
       window.getSelection?.()?.removeAllRanges?.();
     } catch {
@@ -3386,8 +3804,9 @@ function render(
     }
   }
 
-  const mainStageHtml =
-    !payload.card || payload.sessionProgress?.finished
+  const mainStageHtml = isHomeView
+    ? renderHomeScreen(payload)
+    : !payload.card || payload.sessionProgress?.finished
       ? renderSessionComplete(payload)
       : payload.preferences.mode === 'writing'
         ? renderWritingStage(payload, designSlug, autoAdvanceSnapshot)
@@ -3396,7 +3815,7 @@ function render(
   rootEl.innerHTML = `
     ${renderInlineErrorBanner()}
     ${renderTopbar(payload, designSlug)}
-    ${renderCurriculumBar(payload)}
+    ${isHomeView ? '' : renderCurriculumBar(payload)}
     ${renderLearningBankDrawer(payload)}
     ${renderRewardsHubDrawer(payload, {
       open: rewardsHubOpen,
@@ -3413,9 +3832,9 @@ function render(
       open: studentRewardsOpen,
       selectedRewardId: selectedStudentRewardId,
     })}
-    ${renderGardenRibbon(payload)}
-    ${renderSessionStrip(payload)}
-    ${renderSessionOrderBar(payload)}
+    ${isHomeView ? '' : renderGardenRibbon(payload)}
+    ${isHomeView ? '' : renderSessionStrip(payload)}
+    ${isHomeView ? '' : renderSessionOrderBar(payload)}
     ${mainStageHtml}
     ${
       EMBED_MODE || !BUILDER_MODE
@@ -3430,7 +3849,9 @@ function render(
   syncFeedbackTriggerBadge();
   applyCoinEarnAnimation(rootEl, coinEarnSnapshot);
   applyHanamaruAnimation(rootEl, hanamaruSnapshot);
-  mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
+  if (!isHomeView) {
+    mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
+  }
   wireEvents(payload);
   applyPostRenderFocus(payload, focusTarget);
 }

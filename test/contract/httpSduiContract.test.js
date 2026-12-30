@@ -1926,3 +1926,165 @@ test('FB-014 HTTP/SDUI contract: chained sessions default to interleaved and nor
     await srv.close();
   }
 });
+
+test('FB-015 HTTP/SDUI contract: Home Screen default, 4 distinct non-repeating sessions per day, HTTP 400 cap on session 5, and stale-date reset', async () => {
+  const srv = await startTempServer();
+  try {
+    const postCmd = async (state, command, payload = {}) => {
+      const res = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state, command, payload }),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+
+    // 1. Fresh GET /api/state defaults to Home Screen with 0/4 daily sessions
+    const initial = await (await fetch(`${srv.baseUrl}/api/state`)).json();
+    assert.equal(initial.activeView, 'home');
+    assert.equal(initial.homeScreen.active, true);
+    assert.equal(initial.homeScreen.hasInProgressSession, false);
+    assert.equal(initial.homeScreen.primaryCta.action, 'start_session');
+    assert.equal(initial.dailySessions.limit, 4);
+    assert.equal(initial.dailySessions.sessionsCompletedToday, 0);
+    assert.equal(initial.dailySessions.remainingSessionsToday, 4);
+    assert.equal(initial.dailySessions.dailyLimitReached, false);
+
+    // Optional ?view=study query param opens directly into study view (used by prototype embeds)
+    const studyPreview = await (await fetch(`${srv.baseUrl}/api/state?view=study&design=pencil-workbench&grade=1&mode=reading`)).json();
+    assert.equal(studyPreview.activeView, 'study');
+    assert.equal(studyPreview.homeScreen.active, false);
+
+    // 2. Start Session 1 -> activeView='study', navigate home & resume without losing state
+    let res = await postCmd(initial.clientState, 'start_next_session');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.activeView, 'study');
+    assert.equal(res.body.sessionProgress.setVariant, 0);
+
+    res = await postCmd(res.body.clientState, 'give_up');
+    assert.equal(res.status, 200);
+    const homeRes = await postCmd(res.body.clientState, 'go_home');
+    assert.equal(homeRes.status, 200);
+    assert.equal(homeRes.body.activeView, 'home');
+    assert.equal(homeRes.body.homeScreen.hasInProgressSession, true);
+    assert.equal(homeRes.body.homeScreen.primaryCta.action, 'resume_session');
+
+    res = await postCmd(homeRes.body.clientState, 'resume_session');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.activeView, 'study');
+    assert.equal(res.body.card.attempt.status, 'gave_up');
+
+    // 3. Complete 4 sessions on the same day -> strictly 4 distinct non-repeating signatures!
+    const signatures = [];
+    let state = res.body.clientState;
+    for (let s = 1; s <= 4; s += 1) {
+      signatures.push(state.session.sessionSignature);
+      if (state.session.attempt.status === 'pending') {
+        const g = await postCmd(state, 'give_up');
+        assert.equal(g.status, 200);
+        state = g.body.clientState;
+      }
+      while (!state.session.finished) {
+        const nx = await postCmd(state, state.session.attempt.status === 'pending' ? 'skip_item' : 'next_item');
+        assert.equal(nx.status, 200);
+        res = nx;
+        state = nx.body.clientState;
+      }
+      assert.equal(res.body.dailySessions.sessionsCompletedToday, s);
+      assert.equal(res.body.dailySessions.remainingSessionsToday, 4 - s);
+
+      if (s < 4) {
+        const nextSess = await postCmd(state, 'start_next_session');
+        assert.equal(nextSess.status, 200);
+        assert.equal(nextSess.body.activeView, 'study');
+        state = nextSess.body.clientState;
+      } else {
+        assert.equal(res.body.dailySessions.dailyLimitReached, true);
+        assert.equal(res.body.homeScreen.primaryCta.disabled, true);
+      }
+    }
+    assert.equal(new Set(signatures).size, 4, 'All 4 same-day sessions must have unique set signatures');
+
+    // 4. Attempting a 5th session on the same day returns HTTP 400 with code DAILY_LIMIT_REACHED
+    const refused = await postCmd(state, 'start_next_session');
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.ok, false);
+    assert.equal(refused.body.code, 'DAILY_LIMIT_REACHED');
+    assert.match(refused.body.error, /Daily session limit reached/i);
+
+    const refusedStart = await postCmd(state, 'start_session', { source: 'curriculum' });
+    assert.equal(refusedStart.status, 400);
+    assert.equal(refusedStart.body.code, 'DAILY_LIMIT_REACHED');
+
+    // Additional session-launching commands must also return HTTP 400 DAILY_LIMIT_REACHED
+    for (const [cmd, payload] of [
+      ['toggle_split_flip', {}],
+      ['practice_bank_item', { itemId: 'g1-01', mode: 'reading' }],
+      ['set_mode', { mode: 'writing' }],
+      ['start_previous_review', {}],
+      ['set_session_order', { sessionOrder: 'interleaved' }],
+      ['resume_session', {}],
+      ['start_reinforcement', { mode: 'reading' }],
+    ]) {
+      const extraRefused = await postCmd(state, cmd, payload);
+      assert.equal(extraRefused.status, 400, `Expected 400 for ${cmd} at 4/4`);
+      assert.equal(extraRefused.body.code, 'DAILY_LIMIT_REACHED', `Expected DAILY_LIMIT_REACHED for ${cmd}`);
+    }
+
+    // Client-supplied todayDateKey / dateKey inside payload MUST NOT bypass the server-authoritative daily cap
+    const spoofAttempt = await postCmd(state, 'start_next_session', {
+      todayDateKey: '2099-01-01',
+      dateKey: '2099-01-01',
+    });
+    assert.equal(spoofAttempt.status, 400);
+    assert.equal(spoofAttempt.body.code, 'DAILY_LIMIT_REACHED');
+
+    // EGM Round 2 BLOCKER regression: parent switches Grade 1 -> Grade 5 at 4/4;
+    // subsequent POST /api/command (go_home / set_companion_mode) & rehydration MUST preserve the finished Grade 1 session!
+    const switchGradeCap = await postCmd(state, 'select_grade', { grade: 5 });
+    assert.equal(switchGradeCap.status, 200);
+    assert.equal(switchGradeCap.body.preferences.grade, 5);
+    assert.equal(switchGradeCap.body.sessionProgress.finished, true);
+    assert.equal(switchGradeCap.body.dailySessions.dailyLimitReached, true);
+    assert.match(switchGradeCap.body.sessionProgress.completionSummaryJa, /^1年生のもんだい/);
+
+    const afterGoHomeCap = await postCmd(switchGradeCap.body.clientState, 'go_home');
+    assert.equal(afterGoHomeCap.status, 200);
+    assert.equal(afterGoHomeCap.body.preferences.grade, 5);
+    assert.equal(afterGoHomeCap.body.sessionProgress.finished, true);
+    assert.equal(afterGoHomeCap.body.clientState.session.grade, 1);
+    assert.equal(afterGoHomeCap.body.clientState.session.queueSteps.length, 12);
+    assert.ok(afterGoHomeCap.body.clientState.session.queueSteps.every((s) => s.itemId.startsWith('g1-')));
+    assert.equal(afterGoHomeCap.body.dailySessions.dailyLimitReached, true);
+    assert.match(afterGoHomeCap.body.sessionProgress.completionSummaryJa, /^1年生のもんだい/);
+    assert.match(afterGoHomeCap.body.sessionProgress.completionSummaryEn, /for Grade 1\./);
+
+    const afterCompanionCap = await postCmd(afterGoHomeCap.body.clientState, 'set_companion_mode', {
+      companionMode: 'cat',
+    });
+    assert.equal(afterCompanionCap.status, 200);
+    assert.equal(afterCompanionCap.body.sessionProgress.finished, true);
+    assert.equal(afterCompanionCap.body.dailySessions.dailyLimitReached, true);
+    assert.match(afterCompanionCap.body.sessionProgress.completionSummaryJa, /^1年生のもんだい/);
+
+    const freshGetState = await (await fetch(`${srv.baseUrl}/api/state`)).json();
+    assert.equal(freshGetState.activeView, 'home');
+
+    // 5. Stale prior-day dailyProgress resets automatically on server command dispatch (simulating day rollover)
+    const staleState = {
+      ...state,
+      dailyProgress: {
+        ...state.dailyProgress,
+        dateKey: '2020-01-01',
+      },
+    };
+    const nextDayRes = await postCmd(staleState, 'start_next_session');
+    assert.equal(nextDayRes.status, 200);
+    assert.equal(nextDayRes.body.dailySessions.sessionsCompletedToday, 0);
+    assert.equal(nextDayRes.body.dailySessions.remainingSessionsToday, 4);
+    assert.equal(nextDayRes.body.dailySessions.dailyLimitReached, false);
+    assert.equal(nextDayRes.body.sessionProgress.setVariant, 0);
+  } finally {
+    await srv.close();
+  }
+});

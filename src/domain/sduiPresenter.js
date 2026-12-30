@@ -16,7 +16,11 @@ import {
 } from './curriculum.js';
 import { getActiveTargetForItem, tokenizeSentenceForGrade } from './furiganaTokenizer.js';
 import { summarizeLearningBank } from './reinforcementEngine.js';
-import { buildReadingChoices, getCurrentSessionStep } from './sessionEngine.js';
+import {
+  buildReadingChoices,
+  getCurrentSessionStep,
+  hasActiveInProgressSession,
+} from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
 import { buildCompanionPayload, resolveCompletionTier } from './companionPresenter.js';
 import { stripFuriganaAnnotations, toPureKanaReading } from './uiFurigana.js';
@@ -25,7 +29,13 @@ import {
   DEFAULT_CHAINED_SESSION_ORDER,
   isChainedSessionOrder,
   partitionGradeItemsDisjoint,
+  selectFreshCurriculumPlan,
 } from './sessionPlanner.js';
+import {
+  ensureDailyProgressForDate,
+  formatSetLabelJa,
+  getDailySessionStatus,
+} from './dailySessionTracker.js';
 import { COIN_RULES, sanitizeRewardsState } from './rewardEngine.js';
 import {
   buildMonthCalendar,
@@ -309,6 +319,121 @@ export function buildSduiPayload(
   const completionTier = resolveCompletionTier(session);
   const completionStamp = buildCompletionStamp(session, completionTier, companion);
 
+  const dailyProgress = ensureDailyProgressForDate(state.dailyProgress, todayDateKey);
+  const sessionInProgressRaw = hasActiveInProgressSession(state);
+  const activeCurriculum =
+    session &&
+    !session.finished &&
+    session.source === 'curriculum' &&
+    (sessionInProgressRaw || state.activeView === 'study')
+      ? session
+      : null;
+  const excludeActiveSigs = activeCurriculum?.sessionSignature
+    ? [activeCurriculum.sessionSignature]
+    : [];
+  const excludeActiveSeqSigs = activeCurriculum?.sequenceSignature
+    ? [activeCurriculum.sequenceSignature]
+    : [];
+  const nextCurriculumPlan = selectFreshCurriculumPlan({
+    grade: state.grade,
+    sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
+    splitFlipped: state.splitFlipped,
+    dailyProgress,
+    excludeSignatures: excludeActiveSigs,
+    excludeSequenceSignatures: excludeActiveSeqSigs,
+    todayDateKey,
+    forceRefresh: true,
+  });
+  const provisionalDailyStatus = getDailySessionStatus(dailyProgress, {
+    todayDateKey,
+    hasInProgressSession: sessionInProgressRaw,
+    nextSetVariant: nextCurriculumPlan.variant,
+  });
+  const hasInProgressSession = sessionInProgressRaw && !provisionalDailyStatus.dailyLimitReached;
+  const dailySessions = hasInProgressSession === sessionInProgressRaw
+    ? provisionalDailyStatus
+    : getDailySessionStatus(dailyProgress, {
+        todayDateKey,
+        hasInProgressSession: false,
+        nextSetVariant: nextCurriculumPlan.variant,
+      });
+
+  const activeView = state.activeView === 'study' ? 'study' : 'home';
+  const sessionSetVariant =
+    session?.source === 'curriculum'
+      ? Number.isInteger(session.setVariant) && session.setVariant >= 0
+        ? session.setVariant
+        : splitFlipped
+          ? 1
+          : 0
+      : null;
+  const sessionSetLabelJa =
+    session?.source === 'curriculum'
+      ? session.setLabelJa || formatSetLabelJa(sessionSetVariant ?? 0)
+      : null;
+
+  let ctaAction;
+  let ctaLabelJaAnnotated;
+  let ctaLabelEn;
+  if (dailySessions.dailyLimitReached) {
+    ctaAction = 'daily_limit_reached';
+    ctaLabelJaAnnotated = `きょうの ${dailySessions.limit}かい おわり（また あした）`;
+    ctaLabelEn = `Daily limit reached (${dailySessions.limit}/${dailySessions.limit}) — come back tomorrow!`;
+  } else if (hasInProgressSession) {
+    ctaAction = 'resume_session';
+    ctaLabelJaAnnotated = `つづきから やる（${Math.min((session?.currentIndex || 0) + 1, queueSteps.length)}/${queueSteps.length}もんめ）`;
+    ctaLabelEn = `Resume Session (${Math.min((session?.currentIndex || 0) + 1, queueSteps.length)}/${queueSteps.length})`;
+  } else if (dailySessions.sessionsCompletedToday > 0) {
+    ctaAction = 'start_next_session';
+    ctaLabelJaAnnotated = `つぎの セットを はじめる（${dailySessions.nextSetLabelJa}）`;
+    ctaLabelEn = `Start Next Session (${dailySessions.nextSetLabelJa})`;
+  } else {
+    ctaAction = 'start_session';
+    ctaLabelJaAnnotated = `れんしゅうを はじめる（${dailySessions.nextSetLabelJa}）`;
+    ctaLabelEn = `Start Session (${dailySessions.nextSetLabelJa})`;
+  }
+
+  const modeNoteJaAnnotated = '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）';
+  const homeScreen = {
+    active: activeView === 'home',
+    hasInProgressSession,
+    nextSetHasAlternative: Boolean(nextCurriculumPlan.hasAlternative),
+    inProgressSummary: hasInProgressSession
+      ? {
+          source: session.source,
+          currentIndex: session.currentIndex,
+          totalItems: queueSteps.length,
+          remainingItems: Math.max(0, queueSteps.length - session.currentIndex),
+          mode: activeMode,
+          setLabelJa: sessionSetLabelJa,
+        }
+      : null,
+    primaryCta: {
+      action: ctaAction,
+      disabled: dailySessions.dailyLimitReached,
+      labelJa: stripFuriganaAnnotations(ctaLabelJaAnnotated),
+      labelJaAnnotated: ctaLabelJaAnnotated,
+      labelEn: ctaLabelEn,
+    },
+    modeNoteJa: stripFuriganaAnnotations(modeNoteJaAnnotated),
+    modeNoteJaAnnotated,
+    modeNoteEn: 'Alternates Reading and Writing with 0 shared kanji in each session.',
+    activeGrade: {
+      grade: gradeMeta.grade,
+      shortJa: gradeMeta.shortJa,
+      labelJa: gradeMeta.labelJa,
+      mextKanjiCount: gradeMeta.mextKanjiCount,
+      practiceItemCount: gradeMeta.practiceItemCount,
+      bankActiveCount: bankSummaryGrade.activeCount,
+    },
+    quickSummary: {
+      currentStreak: streakStats.currentStreak,
+      coins: rewards.coins,
+      bankActiveCount: bankSummaryAll.activeCount,
+      previousReviewCount: enrichedPrevItems.length,
+    },
+  };
+
   let completionSummaryEn = '';
   let completionSummaryJaAnnotated = '';
   if (session) {
@@ -325,12 +450,24 @@ export function buildSduiPayload(
           ? `れんしゅうリスト {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん）かんりょう！`
           : `れんしゅうリスト（${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}）{全|ぜん}${queueSteps.length}もん かんりょう！`;
     } else if (isChained && readingTotal > 0 && writingTotal > 0) {
-      const overlapCount = splitMeta.overlapKanji.length;
-      completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, ${overlapCount} kanji overlap) for ${gradeMeta.labelEn}.`;
-      completionSummaryJaAnnotated = `${gradeMeta.grade}年生のもんだい {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん・かんじ かさなり ${overlapCount}{字|じ}）かんりょう！`;
+      const finishedGradeMeta =
+        session.source === 'curriculum' && Number.isInteger(session.grade)
+          ? getGradeSummary(session.grade)
+          : gradeMeta;
+      const finishedSplitMeta =
+        finishedGradeMeta.grade === splitMeta.grade
+          ? splitMeta
+          : partitionGradeItemsDisjoint(finishedGradeMeta.grade, { splitFlipped });
+      const overlapCount = finishedSplitMeta.overlapKanji.length;
+      completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, ${overlapCount} kanji overlap) for ${finishedGradeMeta.labelEn}.`;
+      completionSummaryJaAnnotated = `${finishedGradeMeta.grade}年生のもんだい {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん・かんじ かさなり ${overlapCount}{字|じ}）かんりょう！`;
     } else {
-      completionSummaryEn = `Finished ${queueSteps.length} ${activeMode} items for ${gradeMeta.labelEn}.`;
-      completionSummaryJaAnnotated = `${gradeMeta.grade}年生の${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${queueSteps.length}もん かんりょう！`;
+      const finishedGradeMeta =
+        session.source === 'curriculum' && Number.isInteger(session.grade)
+          ? getGradeSummary(session.grade)
+          : gradeMeta;
+      completionSummaryEn = `Finished ${queueSteps.length} ${activeMode} items for ${finishedGradeMeta.labelEn}.`;
+      completionSummaryJaAnnotated = `${finishedGradeMeta.grade}年生の${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${queueSteps.length}もん かんりょう！`;
     }
   }
   const completionSummaryJa = stripFuriganaAnnotations(completionSummaryJaAnnotated);
@@ -353,6 +490,9 @@ export function buildSduiPayload(
       weightedScore: c.weightedScore,
     })),
     availableSessionOrders: AVAILABLE_SESSION_ORDERS,
+    activeView,
+    dailySessions,
+    homeScreen,
     datasetMeta: getMextDatasetMeta(),
     preferences: {
       grade: state.grade,
@@ -383,6 +523,9 @@ export function buildSduiPayload(
           sessionOrder,
           isChained,
           splitFlipped,
+          setVariant: sessionSetVariant,
+          setLabelJa: sessionSetLabelJa,
+          hasAlternativeSet: Boolean(nextCurriculumPlan.hasAlternative),
           isReinforcement: session.source === 'reinforcement',
           isPreviousReview: session.source === 'previous_review',
           currentIndex: session.currentIndex,
