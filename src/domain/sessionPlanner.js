@@ -3,11 +3,9 @@
  *
  * Guarantees:
  *  1. For every elementary grade (1–6), Reading and Writing item halves share ZERO target kanji.
- *  2. Chained learning sessions combine both halves into a single continuous step queue
- *     supporting 3 selectable orders:
- *       - `reading_first`  : Reading section → Writing section
- *       - `writing_first`  : Writing section → Reading section
- *       - `interleaved`    : Alternating R, W, R, W…
+ *  2. Chained learning sessions always combine both halves into a single continuous
+ *     alternating step queue (`interleaved`: R, W, R, W…). Legacy chained values
+ *     (`reading_first`, `writing_first`) normalize to `interleaved`.
  *  3. Optional `splitFlipped` swaps Set A / Set B so learners can practice every kanji
  *     in both modes across replays without ever overlapping inside a session.
  *  4. Preserves standalone `reading_only` and `writing_only` quick options.
@@ -15,38 +13,23 @@
 
 import { clampElementaryGrade, getItemById, getItemsForGrade } from './curriculum.js';
 
+export const DEFAULT_CHAINED_SESSION_ORDER = 'interleaved';
+
 export const SESSION_ORDERS = Object.freeze([
-  'reading_first',
-  'writing_first',
   'interleaved',
   'reading_only',
   'writing_only',
 ]);
 
 export const CHAINED_SESSION_ORDERS = Object.freeze([
-  'reading_first',
-  'writing_first',
   'interleaved',
 ]);
 
 const SESSION_ORDER_SET = new Set(SESSION_ORDERS);
 const CHAINED_ORDER_SET = new Set(CHAINED_SESSION_ORDERS);
+const LEGACY_CHAINED_ORDER_SET = new Set(['reading_first', 'writing_first']);
 
 export const AVAILABLE_SESSION_ORDERS = Object.freeze([
-  Object.freeze({
-    id: 'reading_first',
-    labelJa: '読み→書き',
-    labelEn: 'Read → Write',
-    icon: '📖→✍️',
-    chained: true,
-  }),
-  Object.freeze({
-    id: 'writing_first',
-    labelJa: '書き→読み',
-    labelEn: 'Write → Read',
-    icon: '✍️→📖',
-    chained: true,
-  }),
   Object.freeze({
     id: 'interleaved',
     labelJa: 'こうご',
@@ -60,8 +43,21 @@ export function isValidSessionOrder(value) {
   return typeof value === 'string' && SESSION_ORDER_SET.has(value);
 }
 
-export function sanitizeSessionOrder(value, fallback = 'reading_first') {
-  return isValidSessionOrder(value) ? value : fallback;
+export function isLegacyChainedSessionOrder(value) {
+  return typeof value === 'string' && LEGACY_CHAINED_ORDER_SET.has(value);
+}
+
+export function sanitizeSessionOrder(value, fallback = DEFAULT_CHAINED_SESSION_ORDER) {
+  if (value === 'reading_only' || value === 'writing_only') {
+    return value;
+  }
+  if (value === 'interleaved' || isLegacyChainedSessionOrder(value)) {
+    return DEFAULT_CHAINED_SESSION_ORDER;
+  }
+  if (fallback === 'reading_only' || fallback === 'writing_only') {
+    return fallback;
+  }
+  return DEFAULT_CHAINED_SESSION_ORDER;
 }
 
 export function isChainedSessionOrder(order) {
@@ -181,24 +177,17 @@ export function partitionGradeItemsDisjoint(grade, { splitFlipped = false } = {}
 }
 
 /**
- * Orders a list of reading steps and writing steps according to the requested session order.
+ * Orders a list of reading steps and writing steps by strictly alternating R, W, R, W….
+ * Any legacy `sessionOrder` argument is ignored so chained sessions always alternate.
  */
-export function chainReadingAndWritingSteps(readingSteps, writingSteps, sessionOrder = 'reading_first') {
-  const safeOrder = sanitizeSessionOrder(sessionOrder, 'reading_first');
-  if (safeOrder === 'writing_first') {
-    return [...writingSteps, ...readingSteps];
+export function chainReadingAndWritingSteps(readingSteps, writingSteps, _sessionOrder = DEFAULT_CHAINED_SESSION_ORDER) {
+  const combined = [];
+  const maxLen = Math.max(readingSteps.length, writingSteps.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    if (i < readingSteps.length) combined.push(readingSteps[i]);
+    if (i < writingSteps.length) combined.push(writingSteps[i]);
   }
-  if (safeOrder === 'interleaved') {
-    const combined = [];
-    const maxLen = Math.max(readingSteps.length, writingSteps.length);
-    for (let i = 0; i < maxLen; i += 1) {
-      if (i < readingSteps.length) combined.push(readingSteps[i]);
-      if (i < writingSteps.length) combined.push(writingSteps[i]);
-    }
-    return combined;
-  }
-  // Default (`reading_first`, or fallback for chained review when single-mode was selected)
-  return [...readingSteps, ...writingSteps];
+  return combined;
 }
 
 function seededShuffleList(list, seedInput) {
@@ -229,13 +218,13 @@ function seededShuffleList(list, seedInput) {
  */
 export function buildCurriculumSessionSteps({
   grade,
-  sessionOrder = 'reading_first',
+  sessionOrder = DEFAULT_CHAINED_SESSION_ORDER,
   splitFlipped = false,
   shuffle = false,
   shuffleSeed = '',
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
-  const safeOrder = sanitizeSessionOrder(sessionOrder, 'reading_first');
+  const safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
 
   if (safeOrder === 'reading_only') {
     const steps = getItemsForGrade(safeGrade).map((item) => ({ itemId: item.id, mode: 'reading' }));
@@ -258,9 +247,9 @@ export function buildCurriculumSessionSteps({
 
 /**
  * Builds a chained step queue for a Previous-Session Review (復習) session from
- * flagged `{ itemId, mode }` entries, deduplicated and ordered according to `sessionOrder`.
+ * flagged `{ itemId, mode }` entries, deduplicated and strictly alternating R, W, R, W….
  */
-export function buildPreviousReviewSteps(flaggedSteps, sessionOrder = 'reading_first') {
+export function buildPreviousReviewSteps(flaggedSteps, _sessionOrder = DEFAULT_CHAINED_SESSION_ORDER) {
   if (!Array.isArray(flaggedSteps) || flaggedSteps.length === 0) return [];
   const seen = new Set();
   const readingSteps = [];
@@ -281,6 +270,5 @@ export function buildPreviousReviewSteps(flaggedSteps, sessionOrder = 'reading_f
     }
   }
 
-  const effectiveOrder = isChainedSessionOrder(sessionOrder) ? sessionOrder : 'reading_first';
-  return chainReadingAndWritingSteps(readingSteps, writingSteps, effectiveOrder);
+  return chainReadingAndWritingSteps(readingSteps, writingSteps, DEFAULT_CHAINED_SESSION_ORDER);
 }

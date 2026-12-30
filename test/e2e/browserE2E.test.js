@@ -249,6 +249,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     // 1. Open Main App (QA-008: fresh startup defaults to chosen finalist Design B — Pencil Workbench, Grade 1 Reading)
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="reading-card"]');
+    // Select standalone Reading tab for consecutive Reading-card assertions (steps 1-2c)
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
 
     // Verify out-of-grade kanji have <ruby><rt> furigana (毎日, 元気, 行 are G2 in G1!) while target 学校 has NO furigana
     // QA-001: Also verify Reading Mode is typing-first with NO upfront multiple-choice options!
@@ -1534,6 +1537,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       'kokugo-notebook',
       'QA-008: Fresh browser visit must seed active design from server design-selection.json'
     );
+    // Enter standalone Reading mode for consecutive Reading-card assertions (g1-01 -> g1-02)
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 8. QA-010: Romaji-to-Hiragana typing, live preview, focus preservation on retry & hints, and Enter-to-advance
     const pressEnter = async () => {
@@ -1984,6 +1990,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //     and feedback banners match the active sentence target on g2-04 (春 / 春・夏) and g2-06 (友)
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    // Enter standalone Reading mode so skipping 3 items in Grade 2 lands on g2-04 (春)
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // Switch to Grade 2 Reading via Parent Hub, skip 3 items to land on g2-04 (春), open English Hint
@@ -2562,6 +2571,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //     while still allowing exit from Reinforcement or restart from a finished session!
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 13a. Reading Mode on Card 2: advance cleanly from Card 1 -> Card 2, type draft, then click active Reading & 小1 buttons
@@ -5090,6 +5101,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
     await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
     await sleep(100);
 
     // 25a. Fresh Reading card -> Check starts disabled & aria-disabled="true"
@@ -5962,14 +5975,18 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.ok(writingSkipClear.padCounts.every((n) => n === 0), 'Writing Skip must clear drawn strokes on next card');
     assert.equal(writingSkipClear.checkDisabled, true);
 
-    // 28. Gamification (Coins + Parent Reward Shop), Non-Overlapping Chained Sessions (R->W, W->R, Interleaved, Flip), 復習, and Parent Streak Calendar
+    // 28. Gamification (Coins + Parent Reward Shop), Always-Alternating Non-Overlapping Sessions (FB-014), Flip, 復習, and Parent Streak Calendar
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
     await browser.waitForSelector('[data-testid="session-order-bar"]');
 
-    // 28a. Fresh visit defaults to chained Reading->Writing with 0 kanji overlap (6 Reading + 6 Writing = 12)
+    // 28a. Fresh visit defaults to alternating (interleaved) with 0 kanji overlap (6 Reading + 6 Writing = 12)
+    //      and drops the sequencing selection UI (`order-btn-*`, `.order-bar-label`, `じゅんばん:` / `読み→書き` / `書き→読み` / `こうご`)
     const chainedDefault = await browser.evaluate(`(() => {
       const s = window.__KANJI_APP__.getState();
+      const bar = document.querySelector('[data-testid="session-order-bar"]');
+      const flipBtn = bar?.querySelector('[data-testid="flip-split-btn"]');
+      const flipRect = flipBtn?.getBoundingClientRect();
       return {
         order: s.preferences.sessionOrder,
         isChained: s.preferences.isChained,
@@ -5978,18 +5995,42 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         writingCount: s.sessionProgress.writingTotal,
         totalItems: s.sessionProgress.totalItems,
         coins: s.rewards.coins,
+        stepModes: s.sessionProgress.stepsOverview.map((step) => step.mode),
+        orderPickerBtnCount: bar ? bar.querySelectorAll('[data-testid^="order-btn-"]').length : -1,
+        orderBarLabelCount: bar ? bar.querySelectorAll('.order-bar-label').length : -1,
+        barText: bar?.textContent?.replace(/\\s+/g, ' ').trim() || '',
+        flipOk: Boolean(flipRect && flipRect.width >= 44 && flipRect.height >= 44),
+        hasOverlapBadge: Boolean(bar?.querySelector('[data-testid="disjoint-split-badge"]')),
       };
     })()`);
-    assert.equal(chainedDefault.order, 'reading_first');
+    assert.equal(chainedDefault.order, 'interleaved');
     assert.equal(chainedDefault.isChained, true);
     assert.equal(chainedDefault.overlapCount, 0);
     assert.equal(chainedDefault.readingCount, 6);
     assert.equal(chainedDefault.writingCount, 6);
     assert.equal(chainedDefault.totalItems, 12);
     assert.equal(chainedDefault.coins, 0);
+    assert.deepEqual(chainedDefault.stepModes, [
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+    ]);
+    assert.equal(chainedDefault.orderPickerBtnCount, 0, 'FB-014: sequencing picker buttons must be removed');
+    assert.equal(chainedDefault.orderBarLabelCount, 0, 'FB-014: order-bar-label must be removed');
+    assert.equal(/じゅんばん:|読み→書き|書き→読み|こうご/.test(chainedDefault.barText), false, `FB-014: sequencing selector text leaked: "${chainedDefault.barText}"`);
+    assert.equal(chainedDefault.flipOk, true, 'FB-014: flip-split-btn must remain >= 44x44px');
+    assert.equal(chainedDefault.hasOverlapBadge, true, 'FB-014: disjoint-split-badge must remain visible');
 
-    // Switch to Interleaved -> Step 0 is Reading (g1-01), answer cleanly (+10 coins), Next -> Step 1 is Writing (g1-07, non-overlapping!)
-    await browser.evaluate(`document.querySelector('[data-testid="order-btn-interleaved"]').click()`);
+    // Step 0 is Reading (g1-01), answer cleanly (+10 coins), Next -> Step 1 is Writing (g1-07, non-overlapping!)
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await browser.evaluate(`(() => {
       const input = document.querySelector('[data-testid="reading-text-input"]');
@@ -6000,10 +6041,12 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.waitForSelector('[data-testid="coin-award-badge"]');
     const afterFirstCoin = await browser.evaluate(`({
       coinBadgeText: document.querySelector('[data-testid="coin-award-badge"]')?.textContent || '',
+      autoAdvanceLabel: document.querySelector('[data-testid="auto-advance-label"]')?.textContent?.trim() || '',
       topbarCoins: document.querySelector('[data-testid="topbar-coin-count"]')?.textContent?.trim(),
       topbarStreak: document.querySelector('[data-testid="topbar-streak-count"]')?.textContent?.trim(),
     })`);
     assert.match(afterFirstCoin.coinBadgeText, /\+10/);
+    assert.equal(afterFirstCoin.autoAdvanceLabel, 'つぎの書き問題まで');
     assert.equal(afterFirstCoin.topbarCoins, '10');
     assert.equal(afterFirstCoin.topbarStreak, '1日');
 
@@ -6018,15 +6061,31 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(interleavedStep1.mode, 'writing');
     assert.equal(interleavedStep1.itemId, 'g1-07', 'Interleaved Writing step must draw from non-overlapping Writing half');
 
-    // Flag this Writing item via Give Up -> switch to Writing-First -> 復習 (Previous Review) button appears!
+    // Flag this Writing item via Give Up -> swap Set A/B via flip-split-btn -> 復習 (Previous Review) button appears!
     await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
-    await browser.evaluate(`document.querySelector('[data-testid="order-btn-writing_first"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="flip-split-btn"]').click()`);
     await browser.waitForSelector('[data-testid="start-previous-review-btn"]');
     const prevReviewBtnText = await browser.evaluate(
       `document.querySelector('[data-testid="start-previous-review-btn"]')?.textContent?.trim()`
     );
     assert.match(prevReviewBtnText, /前回の復習 \(1\)/);
+    const flippedCheck = await browser.evaluate(`(() => {
+      const s = window.__KANJI_APP__.getState();
+      const flipBtn = document.querySelector('[data-testid="flip-split-btn"]');
+      const reviewBtn = document.querySelector('[data-testid="start-previous-review-btn"]');
+      const rr = reviewBtn?.getBoundingClientRect();
+      return {
+        order: s.preferences.sessionOrder,
+        splitFlipped: s.preferences.splitFlipped,
+        flipText: flipBtn?.textContent?.trim() || '',
+        reviewBtnOk: Boolean(rr && rr.width >= 44 && rr.height >= 44),
+      };
+    })()`);
+    assert.equal(flippedCheck.order, 'interleaved');
+    assert.equal(flippedCheck.splitFlipped, true);
+    assert.match(flippedCheck.flipText, /セットB\/A/);
+    assert.equal(flippedCheck.reviewBtnOk, true, 'FB-014: start-previous-review-btn must be >= 44x44px');
 
     // Launch 復習 session -> queues exactly the flagged Writing item (g1-07)
     await browser.evaluate(`document.querySelector('[data-testid="start-previous-review-btn"]').click()`);
@@ -6165,13 +6224,39 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
     await sleep(40);
 
-    // Verify clicking Writing tab from reading_first enters standalone writing_only, and clicking Reading tab from writing_only enters standalone reading_only
-    await browser.evaluate(`document.querySelector('[data-testid="order-btn-reading_first"]').click()`);
+    // Verify clicking Reading/Writing tabs from interleaved enters standalone reading_only / writing_only
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_session_order', { sessionOrder: 'reading_first' })`);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`),
+      'interleaved',
+      'Legacy reading_first command must normalize to interleaved'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`),
+      'reading_only',
+      'Clicking Reading tab from interleaved step 0 must switch to standalone reading_only'
+    );
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`),
+      'reading_only',
+      'Standalone reading_only must persist across page reload'
+    );
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
     await browser.waitForSelector('canvas[data-canvas-index="0"]');
     const afterStandaloneWrite = await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`);
-    assert.equal(afterStandaloneWrite, 'writing_only', 'Clicking Writing tab from reading_first must switch to standalone writing_only');
+    assert.equal(afterStandaloneWrite, 'writing_only', 'Clicking Writing tab from reading_only must switch to standalone writing_only');
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`),
+      'writing_only',
+      'Standalone writing_only must persist across page reload'
+    );
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     const afterStandaloneRead = await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`);
@@ -6235,11 +6320,13 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     const giveUpHasBar = await browser.evaluate(`Boolean(document.querySelector('[data-testid="auto-advance-bar"]'))`);
     assert.equal(giveUpHasBar, false, 'Give-Up feedback must not show auto-advance bar');
 
-    // Reset to fresh g1-01 Reading for clean correct-answer auto-advance journey
+    // Reset to fresh g1-01 standalone Reading for consecutive Reading-card auto-advance journey
     await browser.evaluate(`(() => {
       window.localStorage.clear();
     })()`);
     await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 3. Submit correct reading on g1-01 ("がっこう") -> bar renders inside attempt-feedback with >=44px targets & AA contrast
@@ -6715,6 +6802,8 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
 
   try {
     await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 1. Reading pending: single Check button in .reading-input-row, no next-item-btn, 1 action-group in .action-bar
@@ -7798,23 +7887,70 @@ test('FB-007: section transition notice is consolidated into the session progres
     return (hi + 0.05) / (lo + 0.05);
   }
 
-  async function completeFirstSectionToTransition(sessionOrder) {
-    await browser.evaluate(`(async () => {
-      window.localStorage.clear();
-      const app = window.__KANJI_APP__;
-      app.dispatchCommand('select_grade', { grade: 1 });
-      app.dispatchCommand('set_session_order', { sessionOrder: ${JSON.stringify(sessionOrder)} });
-      let guard = 0;
-      while (!app.getState().sessionProgress?.sectionTransitionBanner && guard++ < 10) {
-        app.dispatchCommand('skip_item', {});
-      }
-    })()`);
+  async function seedLegacyTransitionState(direction) {
+    const isReadingToWriting = direction === 'reading_to_writing';
+    const legacyState = createInitialAppState({ grade: 1, sessionOrder: 'interleaved' });
+    const legacySteps = isReadingToWriting
+      ? [
+          { itemId: 'g1-01', mode: 'reading' },
+          { itemId: 'g1-02', mode: 'reading' },
+          { itemId: 'g1-03', mode: 'reading' },
+          { itemId: 'g1-04', mode: 'reading' },
+          { itemId: 'g1-05', mode: 'reading' },
+          { itemId: 'g1-06', mode: 'reading' },
+          { itemId: 'g1-07', mode: 'writing' },
+          { itemId: 'g1-08', mode: 'writing' },
+          { itemId: 'g1-09', mode: 'writing' },
+          { itemId: 'g1-10', mode: 'writing' },
+          { itemId: 'g1-11', mode: 'writing' },
+          { itemId: 'g1-12', mode: 'writing' },
+        ]
+      : [
+          { itemId: 'g1-07', mode: 'writing' },
+          { itemId: 'g1-08', mode: 'writing' },
+          { itemId: 'g1-09', mode: 'writing' },
+          { itemId: 'g1-10', mode: 'writing' },
+          { itemId: 'g1-11', mode: 'writing' },
+          { itemId: 'g1-12', mode: 'writing' },
+          { itemId: 'g1-01', mode: 'reading' },
+          { itemId: 'g1-02', mode: 'reading' },
+          { itemId: 'g1-03', mode: 'reading' },
+          { itemId: 'g1-04', mode: 'reading' },
+          { itemId: 'g1-05', mode: 'reading' },
+          { itemId: 'g1-06', mode: 'reading' },
+        ];
+    legacyState.mode = isReadingToWriting ? 'writing' : 'reading';
+    legacyState.sessionOrder = isReadingToWriting ? 'reading_first' : 'writing_first';
+    legacyState.session = {
+      ...legacyState.session,
+      sessionOrder: isReadingToWriting ? 'reading_first' : 'writing_first',
+      queueSteps: legacySteps,
+      queueItemIds: legacySteps.map((s) => s.itemId),
+      currentIndex: 6,
+      completedCount: 6,
+      answeredCount: 0,
+      skipCount: 6,
+      sectionTransitionBanner: {
+        fromMode: isReadingToWriting ? 'reading' : 'writing',
+        toMode: isReadingToWriting ? 'writing' : 'reading',
+        messageJa: isReadingToWriting
+          ? '読みセクション クリア！つぎは 書きチャレンジだよ！'
+          : '書きセクション クリア！つぎは 読みチャレンジだよ！',
+        messageEn: isReadingToWriting
+          ? 'Reading section complete! Now time for the Writing section!'
+          : 'Writing section complete! Now time for the Reading section!',
+      },
+    };
+    await browser.evaluate(
+      `window.localStorage.setItem('jyouyou_kanji_learner.state.v1', ${JSON.stringify(JSON.stringify(legacyState))})`
+    );
+    await browser.send('Page.reload', { ignoreCache: true });
     await browser.waitForSelector('[data-testid="session-transition-notice"]');
     await sleep(100);
   }
 
   try {
-    // 1. Exact FB-007 repro: 1407x1083 pencil-workbench reading_first -> g1-07 (森林) correct
+    // 1. Exact FB-007 repro (hydrated legacy mid-session transition banner): 1407x1083 pencil-workbench -> g1-07 (森林) correct
     await browser.send('Emulation.setDeviceMetricsOverride', {
       width: 1407,
       height: 1083,
@@ -7823,7 +7959,26 @@ test('FB-007: section transition notice is consolidated into the session progres
     });
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
     await browser.waitForSelector('[data-testid="current-grade-indicator"]');
-    await completeFirstSectionToTransition('reading_first');
+
+    // Under FB-014 alternating mode, legacy reading_first / writing_first normalize to interleaved and emit NO transition banners
+    const alternatingCheck = await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('set_session_order', { sessionOrder: 'reading_first' });
+      const rOrder = app.getState().preferences.sessionOrder;
+      app.dispatchCommand('skip_item', {});
+      const rBanner = app.getState().sessionProgress?.sectionTransitionBanner || null;
+      app.dispatchCommand('set_session_order', { sessionOrder: 'writing_first' });
+      const wOrder = app.getState().preferences.sessionOrder;
+      app.dispatchCommand('skip_item', {});
+      const wBanner = app.getState().sessionProgress?.sectionTransitionBanner || null;
+      return { rOrder, rBanner, wOrder, wBanner };
+    })()`);
+    assert.equal(alternatingCheck.rOrder, 'interleaved');
+    assert.equal(alternatingCheck.rBanner, null);
+    assert.equal(alternatingCheck.wOrder, 'interleaved');
+    assert.equal(alternatingCheck.wBanner, null);
+
+    await seedLegacyTransitionState('reading_to_writing');
 
     await browser.evaluate(`(async () => {
       const { parseSvgPathToPoints } = await import('/src/domain/strokeMatcher.js');
@@ -7940,14 +8095,14 @@ test('FB-007: section transition notice is consolidated into the session progres
     assert.equal(nextCardMobile.noticeExists, false);
     assert.equal(nextCardMobile.stripDisplay, 'none', 'Non-transition card must keep mobile session-strip hidden');
 
-    // 7. Reverse chained order (writing_first) consolidates W->R transition into session-strip, not reading-card
+    // 7. Reverse legacy hydrated transition (W->R) consolidates into session-strip, not reading-card
     await browser.send('Emulation.setDeviceMetricsOverride', {
       width: 1407,
       height: 1083,
       deviceScaleFactor: 2,
       mobile: false,
     });
-    await completeFirstSectionToTransition('writing_first');
+    await seedLegacyTransitionState('writing_to_reading');
     const reverseTransition = await measureTransitionStrip();
     assert.equal(reverseTransition.mode, 'reading');
     assert.equal(reverseTransition.legacyBannerCount, 0);
@@ -8066,7 +8221,7 @@ test('FB-008: coin wallet animates with unclipped +N delta badge on every earn, 
     // Seed saved learner state with 40 coins BEFORE first load to prove hydration does NOT animate
     const seededState = createInitialAppState({
       grade: 1,
-      sessionOrder: 'reading_first',
+      sessionOrder: 'interleaved',
       designCandidate: 'pencil-workbench',
       rewards: {
         coins: 40,
@@ -8592,6 +8747,11 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
       assert.match(beforeOpen.triggerAriaLabel, /小3/, `${vp.label}: mobile trigger aria-label includes visible 小3`);
       assert.equal(beforeOpen.currGroupHidden, true, `${vp.label}: curriculum-grade-group collapses cleanly`);
       assert.equal(beforeOpen.orderToggleVisible, true, `${vp.label}: mobile-order-toggle must be visible`);
+      assert.equal(
+        await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]')?.textContent?.replace(/\\s+/g, ' ').trim() || ''`),
+        '⇄ セット入替 ▾',
+        `${vp.label}: mobile-order-toggle must drop sequencing label`
+      );
       assert.equal(beforeOpen.orderBarHiddenInitially, true, `${vp.label}: session-order-bar collapses initially`);
       assert.equal(beforeOpen.topbarOverflowX, false, `${vp.label}: .kid-topbar must not overflow horizontally`);
       assert.equal(beforeOpen.overflowX, false, `${vp.label}: main screen must not overflow horizontally`);
@@ -8600,25 +8760,30 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
         assert.ok(tb.h <= 50, `${vp.label}: topbar button ${tb.testId} must stay single-line (height=${tb.h}px)`);
       }
 
-      // Open mobile session-order disclosure -> verify order-btn-* and flip-split-btn are reachable & interactive
+      // Open mobile session-order disclosure -> verify sequencing pickers are gone & flip-split-btn/badge remain reachable
       await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]').click()`);
       await sleep(60);
       const orderOpenAudit = await browser.evaluate(`(() => {
         const orderBar = document.querySelector('[data-testid="session-order-bar"]');
-        const writeFirstBtn = document.querySelector('[data-testid="order-btn-writing_first"]');
         const flipBtn = document.querySelector('[data-testid="flip-split-btn"]');
-        const wfRect = writeFirstBtn?.getBoundingClientRect();
+        const badge = document.querySelector('[data-testid="disjoint-split-badge"]');
         const flRect = flipBtn?.getBoundingClientRect();
+        const badgeRect = badge?.getBoundingClientRect();
+        const barRect = orderBar?.getBoundingClientRect();
         return {
           barVisible: Boolean(orderBar && getComputedStyle(orderBar).display !== 'none'),
-          writeFirstOk: Boolean(wfRect && wfRect.width >= 44 && wfRect.height >= 44),
+          orderPickerCount: orderBar ? orderBar.querySelectorAll('[data-testid^="order-btn-"]').length : -1,
+          orderLabelCount: orderBar ? orderBar.querySelectorAll('.order-bar-label').length : -1,
           flipOk: Boolean(flRect && flRect.width >= 44 && flRect.height >= 44),
+          badgeInBounds: Boolean(badgeRect && barRect && badgeRect.right <= barRect.right + 1),
           overflowX: document.documentElement.scrollWidth > window.innerWidth,
         };
       })()`);
       assert.equal(orderOpenAudit.barVisible, true, `${vp.label}: session-order-bar must open on toggle`);
-      assert.equal(orderOpenAudit.writeFirstOk, true, `${vp.label}: order-btn-writing_first must be >= 44x44px`);
+      assert.equal(orderOpenAudit.orderPickerCount, 0, `${vp.label}: sequencing picker buttons must be removed`);
+      assert.equal(orderOpenAudit.orderLabelCount, 0, `${vp.label}: order-bar-label must be removed`);
       assert.equal(orderOpenAudit.flipOk, true, `${vp.label}: flip-split-btn must be >= 44x44px`);
+      assert.equal(orderOpenAudit.badgeInBounds, true, `${vp.label}: disjoint-split-badge must fit inside open bar`);
       assert.equal(orderOpenAudit.overflowX, false, `${vp.label}: open session-order-bar must not overflow`);
       await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]').click()`);
       await sleep(40);
@@ -8670,7 +8835,7 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
       );
     }
 
-    // Confirm tapping order-btn-writing_first on 390px actually updates sessionOrder
+    // Confirm tapping flip-split-btn on 390px swaps Set A/B while keeping sessionOrder interleaved
     await browser.send('Emulation.setDeviceMetricsOverride', {
       width: 390,
       height: 844,
@@ -8678,13 +8843,18 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
       mobile: true,
     });
     await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]').click()`);
-    await browser.waitForSelector('[data-testid="order-btn-writing_first"]');
-    await browser.evaluate(`document.querySelector('[data-testid="order-btn-writing_first"]').click()`);
+    await browser.waitForSelector('[data-testid="flip-split-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="flip-split-btn"]').click()`);
     await sleep(60);
+    const mobileFlipResult = await browser.evaluate(`({
+      sessionOrder: window.__KANJI_APP__.getState().preferences.sessionOrder,
+      splitFlipped: window.__KANJI_APP__.getState().preferences.splitFlipped,
+    })`);
+    assert.equal(mobileFlipResult.sessionOrder, 'interleaved');
     assert.equal(
-      await browser.evaluate(`window.__KANJI_APP__.getState().preferences.sessionOrder`),
-      'writing_first',
-      'Mobile session-order toggle must allow switching to writing_first'
+      mobileFlipResult.splitFlipped,
+      true,
+      'Mobile session-order toggle must allow swapping Set A/B'
     );
 
     assert.deepEqual(browser.pageErrors, []);

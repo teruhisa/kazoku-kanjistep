@@ -56,7 +56,7 @@ function createMockStorage(initial = {}, { throwOnRead = false, throwOnWrite = f
   };
 }
 
-function makeCorrectReadingPayload(grade = 1, sessionOrder = 'reading_first') {
+function makeCorrectReadingPayload(grade = 1, sessionOrder = 'interleaved') {
   let state = createInitialAppState({ grade, sessionOrder });
   const initialPayload = buildSduiPayload(state);
   const expectedReading = initialPayload.card.readingExercise.expectedReading;
@@ -88,7 +88,7 @@ test('resolveAutoAdvanceTarget handles eligible states, chained transitions, sum
   assert.equal(resolveAutoAdvanceTarget(finishedPayload), null);
 
   // Malformed / out-of-bounds sessionProgress or !canAdvance -> no auto-advance
-  const { payload: correctReading } = makeCorrectReadingPayload(1, 'reading_first');
+  const { payload: correctReading } = makeCorrectReadingPayload(1, 'interleaved');
   assert.equal(
     resolveAutoAdvanceTarget({
       ...correctReading,
@@ -125,10 +125,17 @@ test('resolveAutoAdvanceTarget handles eligible states, chained transitions, sum
   );
 
   // Correct reading followed by another reading -> "Next sentence in"
-  const readingTarget = resolveAutoAdvanceTarget(correctReading);
+  const { payload: readingOnlyCorrect } = makeCorrectReadingPayload(1, 'reading_only');
+  const readingTarget = resolveAutoAdvanceTarget(readingOnlyCorrect);
   assert.equal(readingTarget.targetKind, 'reading');
   assert.equal(readingTarget.labelJa, 'つぎの文まで');
   assert.equal(readingTarget.labelEn, 'Next sentence in');
+
+  // Default alternating (interleaved) reading step 0 -> writing step 1
+  const interleavedTarget = resolveAutoAdvanceTarget(correctReading);
+  assert.equal(interleavedTarget.targetKind, 'writing');
+  assert.equal(interleavedTarget.labelJa, 'つぎの書き問題まで');
+  assert.equal(interleavedTarget.labelEn, 'Writing challenge in');
 
   // Chained reading -> writing transition on next step
   const chainedTransitionPayload = {
@@ -362,7 +369,7 @@ test('controller cancels cleanly on item/mode/status change, cancel(), and dispo
   });
 
   // Card A correct -> tick down to 2s
-  const { state: sA, payload: pA } = makeCorrectReadingPayload(1, 'reading_first');
+  const { state: sA, payload: pA } = makeCorrectReadingPayload(1, 'reading_only');
   controller.sync(pA);
   scheduler.tick(2);
   assert.equal(controller.getSnapshot().remainingSeconds, 2);
@@ -384,7 +391,7 @@ test('controller cancels cleanly on item/mode/status change, cancel(), and dispo
   assert.equal(scheduler.activeCount(), 1);
 
   // Jump straight to a different correct item (Grade 2) without pending in between
-  const { payload: pG2 } = makeCorrectReadingPayload(2, 'reading_first');
+  const { payload: pG2 } = makeCorrectReadingPayload(2, 'interleaved');
   scheduler.tick(2);
   controller.sync(pG2);
   assert.equal(controller.getSnapshot().remainingSeconds, 4);

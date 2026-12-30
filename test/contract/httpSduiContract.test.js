@@ -1838,3 +1838,91 @@ test('FB-010: uibuilder.v1 SDUI contract exposes completionStamp for hanamaru/ef
     await srv.close();
   }
 });
+
+test('FB-014 HTTP/SDUI contract: chained sessions default to interleaved and normalize legacy non-alternating orders', async () => {
+  const srv = await startTempServer();
+  try {
+    const initialRes = await fetch(`${srv.baseUrl}/api/state`);
+    assert.equal(initialRes.status, 200);
+    const initial = await initialRes.json();
+
+    assert.equal(initial.preferences.sessionOrder, 'interleaved');
+    assert.equal(initial.preferences.isChained, true);
+    assert.equal(initial.splitInfo.overlapCount, 0);
+    assert.deepEqual(
+      initial.availableSessionOrders.map((o) => o.id),
+      ['interleaved']
+    );
+    const expectedAlternating = [
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+      'reading',
+      'writing',
+    ];
+    assert.deepEqual(
+      initial.sessionProgress.stepsOverview.map((s) => s.mode),
+      expectedAlternating
+    );
+
+    const postCmd = async (state, command, payload = {}) => {
+      const res = await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state, command, payload }),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+
+    // Legacy reading_first and writing_first normalize cleanly to interleaved (200)
+    for (const legacyOrder of ['reading_first', 'writing_first']) {
+      const setRes = await postCmd(initial.clientState, 'set_session_order', {
+        sessionOrder: legacyOrder,
+      });
+      assert.equal(setRes.status, 200);
+      assert.equal(setRes.body.preferences.sessionOrder, 'interleaved');
+      assert.equal(setRes.body.preferences.mode, 'reading');
+      assert.deepEqual(
+        setRes.body.sessionProgress.stepsOverview.map((s) => s.mode),
+        expectedAlternating
+      );
+
+      const startRes = await postCmd(initial.clientState, 'start_session', {
+        grade: 3,
+        mode: 'writing',
+        sessionOrder: legacyOrder,
+      });
+      assert.equal(startRes.status, 200);
+      assert.equal(startRes.body.preferences.sessionOrder, 'interleaved');
+      assert.equal(startRes.body.splitInfo.overlapCount, 0);
+      assert.deepEqual(
+        startRes.body.sessionProgress.stepsOverview.map((s) => s.mode),
+        expectedAlternating
+      );
+    }
+
+    // Standalone single-mode quick tabs still work via set_mode / start_session
+    const writeOnlyRes = await postCmd(initial.clientState, 'set_mode', { mode: 'writing' });
+    assert.equal(writeOnlyRes.status, 200);
+    assert.equal(writeOnlyRes.body.preferences.sessionOrder, 'writing_only');
+
+    // Invalid arbitrary sessionOrder returns 400 with updated message
+    const invalidRes = await postCmd(initial.clientState, 'set_session_order', {
+      sessionOrder: 'bogus_order',
+    });
+    assert.equal(invalidRes.status, 400);
+    assert.match(
+      invalidRes.body.error,
+      /^sessionOrder must be one of: interleaved, reading_only, writing_only$/
+    );
+  } finally {
+    await srv.close();
+  }
+});

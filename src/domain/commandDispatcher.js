@@ -21,7 +21,12 @@ import {
 } from './sessionEngine.js';
 import { getCandidateBySlug } from '../data/designCandidates.js';
 import { isValidCompanionMode } from './companionPresenter.js';
-import { isValidSessionOrder } from './sessionPlanner.js';
+import {
+  DEFAULT_CHAINED_SESSION_ORDER,
+  isLegacyChainedSessionOrder,
+  isValidSessionOrder,
+  sanitizeSessionOrder,
+} from './sessionPlanner.js';
 import {
   addParentReward,
   redeemParentReward,
@@ -67,52 +72,52 @@ export function applyCommand(state, command, rawPayload = {}) {
       });
     }
     case 'set_session_order': {
-      if (!isValidSessionOrder(payload.sessionOrder)) {
-        const err = new Error(
-          'sessionOrder must be one of: reading_first, writing_first, interleaved, reading_only, writing_only'
-        );
+      if (
+        !isValidSessionOrder(payload.sessionOrder) &&
+        !isLegacyChainedSessionOrder(payload.sessionOrder)
+      ) {
+        const err = new Error('sessionOrder must be one of: interleaved, reading_only, writing_only');
         err.statusCode = 400;
         throw err;
       }
-      const nextSplitFlipped =
-        payload.splitFlipped !== undefined ? Boolean(payload.splitFlipped) : state.splitFlipped;
-      const nextMode =
-        payload.sessionOrder === 'writing_first' || payload.sessionOrder === 'writing_only'
-          ? 'writing'
-          : 'reading';
       const keepPreviousReview =
         state.source === 'previous_review' &&
         Array.isArray(state.lastSessionFlagged?.steps) &&
         state.lastSessionFlagged.steps.length > 0;
+      const nextOrder = keepPreviousReview
+        ? DEFAULT_CHAINED_SESSION_ORDER
+        : sanitizeSessionOrder(payload.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
+      const nextSplitFlipped =
+        payload.splitFlipped !== undefined ? Boolean(payload.splitFlipped) : state.splitFlipped;
+      const nextMode = nextOrder === 'writing_only' ? 'writing' : 'reading';
       return startSession(state, {
         grade: state.grade,
         mode: nextMode,
-        sessionOrder: payload.sessionOrder,
+        sessionOrder: nextOrder,
         splitFlipped: nextSplitFlipped,
         source: keepPreviousReview ? 'previous_review' : 'curriculum',
       });
     }
     case 'toggle_split_flip': {
-      const nextOrder =
-        state.sessionOrder === 'reading_only' || state.sessionOrder === 'writing_only'
-          ? 'reading_first'
-          : state.sessionOrder;
       return startSession(state, {
         grade: state.grade,
-        mode: nextOrder === 'writing_first' ? 'writing' : 'reading',
-        sessionOrder: nextOrder,
+        mode: 'reading',
+        sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
         splitFlipped: !state.splitFlipped,
         source: 'curriculum',
       });
     }
     case 'start_session': {
-      const requestedOrder = isValidSessionOrder(payload.sessionOrder)
-        ? payload.sessionOrder
+      const hasKnownOrder =
+        isValidSessionOrder(payload.sessionOrder) ||
+        isLegacyChainedSessionOrder(payload.sessionOrder);
+      const requestedOrder = hasKnownOrder
+        ? sanitizeSessionOrder(payload.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER)
         : payload.mode === 'writing'
           ? 'writing_only'
           : payload.mode === 'reading'
             ? 'reading_only'
-            : state.sessionOrder;
+            : sanitizeSessionOrder(state.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
       return startSession(state, {
         grade: payload.grade != null ? clampElementaryGrade(payload.grade) : state.grade,
         mode:
@@ -158,9 +163,7 @@ export function applyCommand(state, command, rawPayload = {}) {
             ? 'reading'
             : state.mode;
       const targetOrder = chained
-        ? isValidSessionOrder(payload.sessionOrder)
-          ? payload.sessionOrder
-          : state.sessionOrder
+        ? DEFAULT_CHAINED_SESSION_ORDER
         : targetMode === 'writing'
           ? 'writing_only'
           : 'reading_only';
@@ -178,9 +181,10 @@ export function applyCommand(state, command, rawPayload = {}) {
       if (!Array.isArray(state.lastSessionFlagged?.steps) || state.lastSessionFlagged.steps.length === 0) {
         return state;
       }
-      const order = isValidSessionOrder(payload.sessionOrder)
-        ? payload.sessionOrder
-        : state.sessionOrder;
+      const order =
+        isValidSessionOrder(payload.sessionOrder) || isLegacyChainedSessionOrder(payload.sessionOrder)
+          ? sanitizeSessionOrder(payload.sessionOrder, DEFAULT_CHAINED_SESSION_ORDER)
+          : DEFAULT_CHAINED_SESSION_ORDER;
       return startSession(state, {
         grade: state.grade,
         mode: state.mode,

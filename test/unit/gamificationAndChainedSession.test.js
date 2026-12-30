@@ -8,8 +8,10 @@ import {
   getWritingTargetsForItem,
 } from '../../src/domain/curriculum.js';
 import {
+  AVAILABLE_SESSION_ORDERS,
   buildCurriculumSessionSteps,
   buildPreviousReviewSteps,
+  chainReadingAndWritingSteps,
   partitionGradeItemsDisjoint,
 } from '../../src/domain/sessionPlanner.js';
 import {
@@ -93,112 +95,382 @@ test('Non-overlapping kanji split: ALL grades 1-6 have 0 shared target kanji bet
   assert.equal(g4ReadIds.has('g4-09'), g4ReadIds.has('g4-10'));
 });
 
-test('Chained single session supports reading_first (default), writing_first, interleaved, and section transition banners', () => {
-  // Default fresh state is chained reading_first (6 Reading -> 6 Writing = 12 steps)
+test('FB-014: Chained sessions always alternate (interleaved), normalize legacy non-alternating orders, and reject invalid strings', () => {
+  // Default fresh state is chained alternating (6 R + 6 W = 12 steps, R, W, R, W...)
   let state = createInitialAppState();
-  assert.equal(state.sessionOrder, 'reading_first');
+  assert.equal(state.sessionOrder, 'interleaved');
   assert.equal(state.mode, 'reading');
   assert.equal(state.session.queueSteps.length, 12);
+  const expectedAlternating = [
+    'reading',
+    'writing',
+    'reading',
+    'writing',
+    'reading',
+    'writing',
+    'reading',
+    'writing',
+    'reading',
+    'writing',
+    'reading',
+    'writing',
+  ];
   assert.deepEqual(
-    state.session.queueSteps.slice(0, 6).map((s) => s.mode),
-    ['reading', 'reading', 'reading', 'reading', 'reading', 'reading']
-  );
-  assert.deepEqual(
-    state.session.queueSteps.slice(6, 12).map((s) => s.mode),
-    ['writing', 'writing', 'writing', 'writing', 'writing', 'writing']
+    state.session.queueSteps.map((s) => s.mode),
+    expectedAlternating
   );
 
-  // Advance across the 6 Reading steps -> step 6 automatically transitions to Writing with celebration banner!
-  for (let i = 0; i < 6; i += 1) {
-    assert.equal(state.mode, 'reading');
-    const item = getCurrentSessionItem(state);
-    state = submitReadingAnswer(state, getReadingPromptForItem(item).expectedReading, '2026-12-29T10:00:00.000Z', '2026-12-29');
-    state = advanceToNextItem(state, '2026-12-29T10:00:05.000Z', '2026-12-29');
-  }
-  assert.equal(state.session.currentIndex, 6);
+  // SDUI exposes only the single alternating chained order
+  assert.deepEqual(
+    AVAILABLE_SESSION_ORDERS.map((o) => o.id),
+    ['interleaved']
+  );
+
+  // Advancing across R -> W and W -> R never emits mid-session sectionTransitionBanner
+  const firstRead = getCurrentSessionItem(state);
+  state = submitReadingAnswer(state, getReadingPromptForItem(firstRead).expectedReading, '2026-12-29T10:00:00.000Z', '2026-12-29');
+  state = advanceToNextItem(state, '2026-12-29T10:00:05.000Z', '2026-12-29');
+  assert.equal(state.session.currentIndex, 1);
   assert.equal(state.mode, 'writing');
-  assert.equal(state.session.sectionTransitionBanner?.fromMode, 'reading');
-  assert.equal(state.session.sectionTransitionBanner?.toMode, 'writing');
-
-  // Next step clears the transition banner
-  const firstWritingItem = getCurrentSessionItem(state);
-  state = submitWritingAttempt(state, { boxStrokes: getValidStrokesForItem(firstWritingItem) }, '2026-12-29T10:01:00.000Z', '2026-12-29');
-  state = advanceToNextItem(state, '2026-12-29T10:01:05.000Z', '2026-12-29');
   assert.equal(state.session.sectionTransitionBanner, null);
 
-  // writing_first reverses section order
-  const writeFirst = applyCommand(createInitialAppState(), 'set_session_order', {
-    sessionOrder: 'writing_first',
-  });
-  assert.equal(writeFirst.mode, 'writing');
-  assert.deepEqual(
-    writeFirst.session.queueSteps.slice(0, 6).map((s) => s.mode),
-    ['writing', 'writing', 'writing', 'writing', 'writing', 'writing']
-  );
-  assert.deepEqual(
-    writeFirst.session.queueSteps.slice(6, 12).map((s) => s.mode),
-    ['reading', 'reading', 'reading', 'reading', 'reading', 'reading']
+  const firstWrite = getCurrentSessionItem(state);
+  state = submitWritingAttempt(state, { boxStrokes: getValidStrokesForItem(firstWrite) }, '2026-12-29T10:01:00.000Z', '2026-12-29');
+  state = advanceToNextItem(state, '2026-12-29T10:01:05.000Z', '2026-12-29');
+  assert.equal(state.session.currentIndex, 2);
+  assert.equal(state.mode, 'reading');
+  assert.equal(state.session.sectionTransitionBanner, null);
+
+  // Legacy reading_first and writing_first normalize to interleaved everywhere
+  for (const legacyOrder of ['reading_first', 'writing_first', 'interleaved']) {
+    const viaCmd = applyCommand(createInitialAppState(), 'set_session_order', {
+      sessionOrder: legacyOrder,
+    });
+    assert.equal(viaCmd.sessionOrder, 'interleaved');
+    assert.equal(viaCmd.mode, 'reading');
+    assert.deepEqual(
+      viaCmd.session.queueSteps.map((s) => s.mode),
+      expectedAlternating
+    );
+
+    const viaStart = applyCommand(createInitialAppState(), 'start_session', {
+      grade: 2,
+      mode: 'writing',
+      sessionOrder: legacyOrder,
+    });
+    assert.equal(viaStart.sessionOrder, 'interleaved');
+    assert.deepEqual(
+      viaStart.session.queueSteps.map((s) => s.mode),
+      expectedAlternating
+    );
+
+    const builtSteps = buildCurriculumSessionSteps({ grade: 1, sessionOrder: legacyOrder });
+    assert.deepEqual(
+      builtSteps.map((s) => s.mode),
+      expectedAlternating
+    );
+
+    const chainedDirect = chainReadingAndWritingSteps(
+      [{ itemId: 'g1-01', mode: 'reading' }, { itemId: 'g1-02', mode: 'reading' }],
+      [{ itemId: 'g1-07', mode: 'writing' }],
+      legacyOrder
+    );
+    assert.deepEqual(
+      chainedDirect.map((s) => `${s.mode}:${s.itemId}`),
+      ['reading:g1-01', 'writing:g1-07', 'reading:g1-02']
+    );
+
+    const prevSteps = buildPreviousReviewSteps(
+      [
+        { itemId: 'g1-01', mode: 'reading' },
+        { itemId: 'g1-02', mode: 'reading' },
+        { itemId: 'g1-07', mode: 'writing' },
+      ],
+      legacyOrder
+    );
+    assert.deepEqual(
+      prevSteps.map((s) => `${s.mode}:${s.itemId}`),
+      ['reading:g1-01', 'writing:g1-07', 'reading:g1-02']
+    );
+  }
+
+  // Standalone reading_only / writing_only remain supported for Reading/Writing mode tabs
+  const readOnly = applyCommand(createInitialAppState(), 'set_mode', { mode: 'reading' });
+  assert.equal(readOnly.sessionOrder, 'reading_only');
+  const writeOnly = applyCommand(readOnly, 'set_mode', { mode: 'writing' });
+  assert.equal(writeOnly.sessionOrder, 'writing_only');
+
+  // Unrecognized sessionOrder still throws 400
+  assert.throws(
+    () => applyCommand(createInitialAppState(), 'set_session_order', { sessionOrder: 'invalid_order' }),
+    (err) => err.statusCode === 400 && /^sessionOrder must be one of: interleaved, reading_only, writing_only/.test(err.message)
   );
 
-  // interleaved strictly alternates reading and writing
-  const interleaved = applyCommand(createInitialAppState(), 'set_session_order', {
-    sessionOrder: 'interleaved',
-  });
-  assert.deepEqual(
-    interleaved.session.queueSteps.map((s) => s.mode),
-    [
-      'reading',
-      'writing',
-      'reading',
-      'writing',
-      'reading',
-      'writing',
-      'reading',
-      'writing',
-      'reading',
-      'writing',
-      'reading',
-      'writing',
-    ]
-  );
-
-  // toggle_split_flip swaps R/W halves cleanly while preserving 0 overlap
-  const flipped = applyCommand(interleaved, 'toggle_split_flip');
+  // toggle_split_flip swaps R/W halves cleanly while locking to interleaved and preserving 0 overlap
+  const interleaved = createInitialAppState();
+  const flipped = applyCommand(writeOnly, 'toggle_split_flip');
+  assert.equal(flipped.sessionOrder, 'interleaved');
+  assert.equal(flipped.mode, 'reading');
   assert.equal(flipped.splitFlipped, true);
+  assert.deepEqual(
+    flipped.session.queueSteps.map((s) => s.mode),
+    expectedAlternating
+  );
   assert.notEqual(flipped.session.queueSteps[0].itemId, interleaved.session.queueSteps[0].itemId);
 });
 
+test('FB-014: stateHydrator normalizes stale legacy reading_first/writing_first state and savedSessions keys to interleaved', () => {
+  // Without session object
+  const noSession = hydrateLearnerState({ grade: 1, mode: 'writing', sessionOrder: 'writing_first' });
+  assert.equal(noSession.sessionOrder, 'interleaved');
+  assert.equal(noSession.mode, 'reading');
+  assert.deepEqual(
+    noSession.session.queueSteps.slice(0, 4).map((s) => s.mode),
+    ['reading', 'writing', 'reading', 'writing']
+  );
+
+  // Untouched persisted curriculum session with legacy reading_first rebuilds to interleaved immediately
+  const untouchedLegacy = {
+    grade: 1,
+    mode: 'reading',
+    sessionOrder: 'reading_first',
+    session: {
+      source: 'curriculum',
+      sessionOrder: 'reading_first',
+      queueSteps: [
+        { itemId: 'g1-01', mode: 'reading' },
+        { itemId: 'g1-02', mode: 'reading' },
+        { itemId: 'g1-07', mode: 'writing' },
+      ],
+      currentIndex: 0,
+      completedCount: 0,
+      answeredCount: 0,
+      finished: false,
+      attempt: { status: 'pending' },
+    },
+  };
+  const rebuilt = hydrateLearnerState(untouchedLegacy);
+  assert.equal(rebuilt.sessionOrder, 'interleaved');
+  assert.equal(rebuilt.session.sessionOrder, 'interleaved');
+  assert.equal(rebuilt.session.queueSteps.length, 12);
+  assert.deepEqual(
+    rebuilt.session.queueSteps.slice(0, 4).map((s) => s.mode),
+    ['reading', 'writing', 'reading', 'writing']
+  );
+
+  // Untouched persisted curriculum session with legacy writing_first rebuilds to interleaved starting at reading
+  const untouchedWriteFirst = hydrateLearnerState({
+    ...untouchedLegacy,
+    sessionOrder: 'writing_first',
+    mode: 'writing',
+    session: {
+      ...untouchedLegacy.session,
+      sessionOrder: 'writing_first',
+    },
+  });
+  assert.equal(untouchedWriteFirst.sessionOrder, 'interleaved');
+  assert.equal(untouchedWriteFirst.session.sessionOrder, 'interleaved');
+  assert.equal(untouchedWriteFirst.mode, 'reading');
+  assert.equal(untouchedWriteFirst.session.queueSteps.length, 12);
+  assert.deepEqual(
+    untouchedWriteFirst.session.queueSteps.slice(0, 4).map((s) => s.mode),
+    ['reading', 'writing', 'reading', 'writing']
+  );
+
+  // Root-only legacy rawState.sessionOrder (session.sessionOrder omitted) rebuilds when untouched
+  const rootOnlyLegacy = hydrateLearnerState({
+    grade: 1,
+    mode: 'reading',
+    sessionOrder: 'reading_first',
+    session: {
+      source: 'curriculum',
+      queueSteps: untouchedLegacy.session.queueSteps,
+      currentIndex: 0,
+      completedCount: 0,
+      answeredCount: 0,
+      finished: false,
+      attempt: { status: 'pending' },
+    },
+  });
+  assert.equal(rootOnlyLegacy.sessionOrder, 'interleaved');
+  assert.equal(rootOnlyLegacy.session.queueSteps.length, 12);
+  assert.deepEqual(
+    rootOnlyLegacy.session.queueSteps.slice(0, 4).map((s) => s.mode),
+    ['reading', 'writing', 'reading', 'writing']
+  );
+
+  // Step-0 legacy sessions with hints, flags, or failed attempts are preserved (NOT rebuilt)
+  for (const [label, sessionPatch] of [
+    ['hintVisible', { attempt: { status: 'pending', hintVisible: true, usedHint: true, recordedInBank: true } }],
+    ['choiceHintVisible', { attempt: { status: 'pending', choiceHintVisible: true } }],
+    ['readingFailedAttempts', { attempt: { status: 'pending', readingFailedAttempts: 1 } }],
+    ['writingFailedAttempts', { attempt: { status: 'pending', writingFailedAttempts: 1 } }],
+    ['flaggedSteps', { flaggedSteps: [{ itemId: 'g1-01', mode: 'reading', reasons: ['hint_used'] }] }],
+    ['hintedCount', { hintedCount: 1 }],
+    ['giveUpCount', { giveUpCount: 1 }],
+    ['skipCount', { skipCount: 1 }],
+  ]) {
+    const preserved = hydrateLearnerState({
+      ...untouchedLegacy,
+      session: {
+        ...untouchedLegacy.session,
+        ...sessionPatch,
+      },
+    });
+    assert.equal(preserved.sessionOrder, 'interleaved', `${label}: sessionOrder normalizes`);
+    assert.equal(preserved.session.sessionOrder, 'interleaved', `${label}: session.sessionOrder normalizes`);
+    assert.equal(
+      preserved.session.queueSteps.length,
+      3,
+      `${label}: active step-0 legacy session must not be rebuilt/discarded`
+    );
+  }
+
+  // In-progress persisted session preserves progress/steps while normalizing sessionOrder to interleaved
+  const midSession = hydrateLearnerState({
+    ...untouchedLegacy,
+    session: {
+      ...untouchedLegacy.session,
+      currentIndex: 1,
+      completedCount: 1,
+      answeredCount: 1,
+    },
+  });
+  assert.equal(midSession.sessionOrder, 'interleaved');
+  assert.equal(midSession.session.sessionOrder, 'interleaved');
+  assert.equal(midSession.session.currentIndex, 1);
+  assert.equal(midSession.session.queueSteps.length, 3);
+
+  // savedSessions canonical 1:interleaved:A takes precedence over legacy 1:reading_first:A
+  // (hydrate grade 3 so initializing the active session does not clear grade 1's resume key)
+  const withSaved = hydrateLearnerState({
+    grade: 3,
+    savedSessions: {
+      '1:reading_first:A': {
+        queueSteps: [{ itemId: 'g1-01', mode: 'reading' }, { itemId: 'g1-02', mode: 'reading' }],
+        currentIndex: 1,
+        finished: false,
+      },
+      '1:interleaved:A': {
+        queueSteps: [{ itemId: 'g1-01', mode: 'reading' }, { itemId: 'g1-07', mode: 'writing' }, { itemId: 'g1-02', mode: 'reading' }],
+        currentIndex: 2,
+        finished: false,
+      },
+      '2:writing_first:B': {
+        queueSteps: [{ itemId: 'g2-01', mode: 'reading' }, { itemId: 'g2-07', mode: 'writing' }],
+        currentIndex: 1,
+        finished: false,
+      },
+      '4:bogus_order:A': {
+        queueSteps: [{ itemId: 'g4-01', mode: 'reading' }, { itemId: 'g4-02', mode: 'reading' }],
+        currentIndex: 1,
+        finished: false,
+      },
+    },
+  });
+  assert.deepEqual(Object.keys(withSaved.savedSessions).sort(), ['1:interleaved:A', '2:interleaved:B']);
+  assert.equal(withSaved.savedSessions['1:interleaved:A'].currentIndex, 2);
+  assert.equal(withSaved.savedSessions['2:interleaved:B'].sessionOrder, 'interleaved');
+  assert.equal(withSaved.savedSessions['2:interleaved:B'].splitFlipped, true);
+  assert.equal(withSaved.savedSessions['4:interleaved:A'], undefined, 'Unknown savedSession order token must be rejected');
+
+  // Invalid/finished canonical entry must NOT shadow a valid legacy entry
+  const fallbackToLegacy = hydrateLearnerState({
+    grade: 3,
+    savedSessions: {
+      '1:interleaved:A': {
+        queueSteps: [{ itemId: 'g1-01', mode: 'reading' }, { itemId: 'g1-02', mode: 'reading' }],
+        currentIndex: 1,
+        finished: true,
+      },
+      '1:reading_first:A': {
+        queueSteps: [{ itemId: 'g1-01', mode: 'reading' }, { itemId: 'g1-07', mode: 'writing' }],
+        currentIndex: 1,
+        finished: false,
+      },
+    },
+  });
+  assert.equal(fallbackToLegacy.savedSessions['1:interleaved:A'].sessionOrder, 'interleaved');
+  assert.equal(fallbackToLegacy.savedSessions['1:interleaved:A'].queueSteps[1].itemId, 'g1-07');
+
+  // >12 raw entries with invalid/legacy entries listed first must NOT pre-slice out valid canonical entries
+  const manyRawSaved = {};
+  for (let i = 0; i < 6; i += 1) {
+    manyRawSaved[`${i + 1}:bogus_order:A`] = {
+      queueSteps: [{ itemId: `g${i + 1}-01`, mode: 'reading' }, { itemId: `g${i + 1}-02`, mode: 'reading' }],
+      currentIndex: 1,
+      finished: false,
+    };
+    manyRawSaved[`${i + 1}:reading_first:A`] = {
+      queueSteps: [{ itemId: `g${i + 1}-01`, mode: 'reading' }, { itemId: `g${i + 1}-07`, mode: 'writing' }],
+      currentIndex: 1,
+      finished: false,
+    };
+  }
+  manyRawSaved['5:interleaved:B'] = {
+    queueSteps: [{ itemId: 'g5-01', mode: 'reading' }, { itemId: 'g5-07', mode: 'writing' }, { itemId: 'g5-02', mode: 'reading' }],
+    currentIndex: 2,
+    finished: false,
+  };
+  const prioritized = hydrateLearnerState({ grade: 6, mode: 'reading', savedSessions: manyRawSaved });
+  assert.ok(prioritized.savedSessions['5:interleaved:B'], 'Valid canonical key after index 12 must not be pre-sliced out');
+  assert.equal(prioritized.savedSessions['5:interleaved:B'].currentIndex, 2);
+  assert.equal(Object.keys(prioritized.savedSessions).length, 7);
+
+  // start_previous_review & set_session_order while in previous_review keep top-level and session sessionOrder in sync
+  const flaggedBase = {
+    ...createInitialAppState({ grade: 1 }),
+    lastSessionFlagged: {
+      grade: 1,
+      source: 'curriculum',
+      completedAt: '2026-12-30T00:00:00.000Z',
+      steps: [{ itemId: 'g1-01', mode: 'reading', reasons: ['hint_used'] }],
+    },
+  };
+  const revFromSingle = applyCommand(flaggedBase, 'start_previous_review', { sessionOrder: 'reading_only' });
+  assert.equal(revFromSingle.source, 'previous_review');
+  assert.equal(revFromSingle.sessionOrder, 'interleaved');
+  assert.equal(revFromSingle.session.sessionOrder, 'interleaved');
+
+  const revAfterSetOrder = applyCommand(revFromSingle, 'set_session_order', { sessionOrder: 'writing_only' });
+  assert.equal(revAfterSetOrder.source, 'previous_review');
+  assert.equal(revAfterSetOrder.sessionOrder, 'interleaved');
+  assert.equal(revAfterSetOrder.session.sessionOrder, 'interleaved');
+});
+
 test('Positive coin gamification: clean (+10), combo (+5 every 3), effort (+5), graduation (+15), session bonus (+20), never negative', () => {
-  let state = createInitialAppState({ grade: 1, sessionOrder: 'reading_first' });
+  let state = createInitialAppState({ grade: 1, sessionOrder: 'interleaved' });
   assert.equal(state.rewards.coins, 0);
 
-  // 1st clean correct -> +10 (combo 1)
+  // 1st clean correct (reading) -> +10 (combo 1)
   state = submitReadingAnswer(state, getReadingPromptForItem(getCurrentSessionItem(state)).expectedReading, '2026-12-29T10:00:00.000Z', '2026-12-29');
   assert.equal(state.rewards.coins, COIN_RULES.CLEAN_CORRECT);
   assert.equal(state.session.comboStreak, 1);
   assert.equal(state.session.attempt.coinAward.delta, 10);
   state = advanceToNextItem(state, '2026-12-29T10:00:05.000Z', '2026-12-29');
 
-  // 2nd clean correct -> +10 (combo 2, total 20)
-  state = submitReadingAnswer(state, getReadingPromptForItem(getCurrentSessionItem(state)).expectedReading, '2026-12-29T10:00:10.000Z', '2026-12-29');
+  // 2nd clean correct (writing) -> +10 (combo 2, total 20)
+  state = submitWritingAttempt(state, { boxStrokes: getValidStrokesForItem(getCurrentSessionItem(state)) }, '2026-12-29T10:00:10.000Z', '2026-12-29');
   assert.equal(state.rewards.coins, 20);
   assert.equal(state.session.comboStreak, 2);
   state = advanceToNextItem(state, '2026-12-29T10:00:15.000Z', '2026-12-29');
 
-  // 3rd clean correct -> +10 + 5 combo bonus = +15 (combo 3, total 35)
+  // 3rd clean correct (reading) -> +10 + 5 combo bonus = +15 (combo 3, total 35)
   state = submitReadingAnswer(state, getReadingPromptForItem(getCurrentSessionItem(state)).expectedReading, '2026-12-29T10:00:20.000Z', '2026-12-29');
   assert.equal(state.rewards.coins, 35);
   assert.equal(state.session.comboStreak, 3);
   assert.equal(state.session.attempt.coinAward.delta, 15);
   state = advanceToNextItem(state, '2026-12-29T10:00:25.000Z', '2026-12-29');
 
-  // Wrong answer -> 0 coins deducted, combo resets to 0
-  state = submitReadingAnswer(state, 'まちがい', '2026-12-29T10:00:30.000Z', '2026-12-29');
+  // Wrong writing answer -> 0 coins deducted, combo resets to 0
+  const slash = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
+  const badStrokes = getWritingTargetsForItem(getCurrentSessionItem(state)).map(() => slash);
+  state = submitWritingAttempt(state, { boxStrokes: badStrokes }, '2026-12-29T10:00:30.000Z', '2026-12-29');
   assert.equal(state.rewards.coins, 35, 'Wrong answers must NEVER deduct coins');
   assert.equal(state.session.comboStreak, 0);
 
   // Retry correct -> +5 effort coin (total 40)
-  state = submitReadingAnswer(state, getReadingPromptForItem(getCurrentSessionItem(state)).expectedReading, '2026-12-29T10:00:35.000Z', '2026-12-29');
+  state = submitWritingAttempt(state, { boxStrokes: getValidStrokesForItem(getCurrentSessionItem(state)) }, '2026-12-29T10:00:35.000Z', '2026-12-29');
   assert.equal(state.rewards.coins, 40);
   assert.equal(state.session.attempt.coinAward.delta, COIN_RULES.EFFORT_CORRECT);
   state = advanceToNextItem(state, '2026-12-29T10:00:40.000Z', '2026-12-29');
@@ -360,7 +632,7 @@ test('Learning Streak & Parent Calendar accurately tracks streaks, skipped days,
 });
 
 test('Pure skipping without answering never awards completion bonus or fakes a studied calendar day', () => {
-  let state = createInitialAppState({ grade: 1, sessionOrder: 'reading_first' });
+  let state = createInitialAppState({ grade: 1, sessionOrder: 'interleaved' });
   while (!state.session.finished) {
     state = skipCurrentItem(state, '2026-12-29T12:00:00.000Z', '2026-12-29');
   }

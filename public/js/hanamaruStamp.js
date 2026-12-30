@@ -60,7 +60,7 @@ export function buildHanamaruCompletionKey(payload) {
   }
   const tier = sanitizeHanamaruTier(stamp?.tier || sp.completionTier);
   const source = String(sp.source || 'curriculum');
-  const order = String(sp.sessionOrder || 'reading_first');
+  const order = String(sp.sessionOrder || 'interleaved');
   const total = Number.isFinite(sp.totalItems) ? sp.totalItems : 0;
   const clean = Number.isFinite(sp.cleanCorrectCount) ? sp.cleanCorrectCount : 0;
   const hinted = Number.isFinite(sp.hintedCount) ? sp.hintedCount : 0;

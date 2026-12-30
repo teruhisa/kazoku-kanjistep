@@ -1123,7 +1123,7 @@ function renderCurriculumBar(payload) {
                data-testid="mobile-order-toggle"
                aria-expanded="${mobileOrderBarOpen ? 'true' : 'false'}"
                aria-controls="session-order-bar">
-               <span>⇄ じゅんばん・セット入替</span>
+               <span>⇄ セット入替</span>
                <span class="mobile-order-chevron" aria-hidden="true">${mobileOrderBarOpen ? '▴' : '▾'}</span>
              </button>`
       }
@@ -1259,34 +1259,15 @@ function renderSessionOrderBar(payload) {
   if (EMBED_MODE) return '';
   const sp = payload.sessionProgress;
   if (!sp) return '';
-  const activeOrder = payload.preferences.sessionOrder || 'reading_first';
   const splitFlipped = Boolean(payload.preferences.splitFlipped);
   const splitInfo = payload.splitInfo;
   const prevReview = payload.previousReview;
-  const orders = payload.availableSessionOrders || [];
-
-  const orderButtons = orders
-    .map(
-      (ord) => `
-      <button type="button"
-        class="order-pill ${activeOrder === ord.id ? 'active' : ''}"
-        data-action="set-session-order"
-        data-session-order="${escapeHtml(ord.id)}"
-        data-testid="order-btn-${escapeHtml(ord.id)}"
-        aria-pressed="${activeOrder === ord.id ? 'true' : 'false'}">
-        <span aria-hidden="true">${escapeHtml(ord.icon)}</span>
-        <span>${escapeHtml(ord.labelJa)}</span>
-      </button>`
-    )
-    .join('');
 
   return `
     <div id="session-order-bar"
       class="session-order-bar ${mobileOrderBarOpen ? 'is-mobile-open' : ''}"
       data-testid="session-order-bar">
-      <div class="session-order-group" role="group" aria-label="読みと 書きの じゅんばん">
-        <span class="order-bar-label">じゅんばん:</span>
-        ${orderButtons}
+      <div class="session-order-group" role="group" aria-label="読みと 書きの セット">
         <button type="button"
           class="order-pill flip-pill ${splitFlipped ? 'active' : ''}"
           data-action="toggle-split-flip"
@@ -2415,8 +2396,10 @@ function wireEvents(payload) {
   rootEl.querySelectorAll('[data-action="set-mode"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetMode = btn.dataset.mode;
+      const expectedSingleOrder = targetMode === 'writing' ? 'writing_only' : 'reading_only';
       if (
         targetMode === payload.preferences.mode &&
+        payload.preferences.sessionOrder === expectedSingleOrder &&
         payload.sessionProgress?.source !== 'previous_review' &&
         !payload.sessionProgress?.finished
       ) {
@@ -2539,22 +2522,6 @@ function wireEvents(payload) {
       }
     });
   }
-
-  rootEl.querySelectorAll('[data-action="set-session-order"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextOrder = btn.dataset.sessionOrder;
-      if (
-        nextOrder === payload.preferences.sessionOrder &&
-        payload.sessionProgress?.source === 'curriculum' &&
-        !payload.sessionProgress?.finished
-      ) {
-        return;
-      }
-      resetWritingCardState();
-      clearReadingDraft();
-      dispatchCommand('set_session_order', { sessionOrder: nextOrder });
-    });
-  });
 
   rootEl.querySelectorAll('[data-action="toggle-split-flip"]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -17,7 +17,12 @@ import {
   startSession,
 } from './sessionEngine.js';
 import { sanitizeCompanionMode } from './companionPresenter.js';
-import { sanitizeSessionOrder } from './sessionPlanner.js';
+import {
+  DEFAULT_CHAINED_SESSION_ORDER,
+  isLegacyChainedSessionOrder,
+  isValidSessionOrder,
+  sanitizeSessionOrder,
+} from './sessionPlanner.js';
 import { sanitizeCoinBreakdown, sanitizeRewardsState } from './rewardEngine.js';
 import { sanitizeStudyHistory } from './streakCalendar.js';
 import {
@@ -340,24 +345,44 @@ function sanitizeQueueSteps(rawSession, { sessionSource, grade, fallbackMode }) 
 function sanitizeSavedSessions(rawSaved) {
   const out = {};
   if (!isPlainObject(rawSaved)) return out;
-  const entries = Object.entries(rawSaved).slice(0, 12);
-  for (const [key, rawSess] of entries) {
-    if (!/^[1-6]:[a-z_]+:[AB]$/.test(key) || !isPlainObject(rawSess)) continue;
-    const grade = clampElementaryGrade(Number(key.split(':')[0]));
-    const order = sanitizeSessionOrder(key.split(':')[1], 'reading_first');
-    const fallbackMode = order === 'writing_only' || order === 'writing_first' ? 'writing' : 'reading';
+
+  const MAX_SAVED_SESSIONS = 12;
+  const canonicalEntries = [];
+  const legacyEntries = [];
+
+  for (const [key, rawSess] of Object.entries(rawSaved)) {
+    const match = /^([1-6]):([a-z_]+):([AB])$/.exec(key);
+    if (!match || !isPlainObject(rawSess)) continue;
+    const rawOrder = match[2];
+    if (!isValidSessionOrder(rawOrder) && !isLegacyChainedSessionOrder(rawOrder)) continue;
+    const grade = clampElementaryGrade(Number(match[1]));
+    const order = sanitizeSessionOrder(rawOrder, DEFAULT_CHAINED_SESSION_ORDER);
+    const splitSuffix = match[3];
+    const normalizedKey = `${grade}:${order}:${splitSuffix}`;
+    const entry = { key, normalizedKey, grade, order, splitSuffix, rawSess };
+    if (normalizedKey === key) {
+      canonicalEntries.push(entry);
+    } else {
+      legacyEntries.push(entry);
+    }
+  }
+
+  const insertNormalized = ({ normalizedKey, grade, order, splitSuffix, rawSess }) => {
+    if (Object.keys(out).length >= MAX_SAVED_SESSIONS) return;
+    if (Object.prototype.hasOwnProperty.call(out, normalizedKey)) return;
+    const fallbackMode = order === 'writing_only' ? 'writing' : 'reading';
     const queueSteps = sanitizeQueueSteps(rawSess, {
       sessionSource: 'curriculum',
       grade,
       fallbackMode,
     });
-    if (queueSteps.length === 0 || rawSess.finished) continue;
+    if (queueSteps.length === 0 || rawSess.finished) return;
     const currentIndex = Math.min(toNonNegativeInt(rawSess.currentIndex, 0), queueSteps.length - 1);
-    if (currentIndex <= 0) continue;
-    out[key] = {
+    if (currentIndex <= 0) return;
+    out[normalizedKey] = {
       source: 'curriculum',
       sessionOrder: order,
-      splitFlipped: key.endsWith(':B'),
+      splitFlipped: splitSuffix === 'B',
       queueSteps,
       queueItemIds: queueSteps.map((s) => s.itemId),
       currentIndex,
@@ -375,6 +400,13 @@ function sanitizeSavedSessions(rawSaved) {
       finished: false,
       attempt: sanitizeAttempt(rawSess.attempt),
     };
+  };
+
+  for (const entry of canonicalEntries) {
+    insertNormalized(entry);
+  }
+  for (const entry of legacyEntries) {
+    insertNormalized(entry);
   }
   return out;
 }
@@ -400,7 +432,7 @@ export function hydrateLearnerState(
       ? 'writing_only'
       : rawState.mode === 'reading'
         ? 'reading_only'
-        : 'reading_first';
+        : DEFAULT_CHAINED_SESSION_ORDER;
   const sessionOrder = sanitizeSessionOrder(rawState.sessionOrder, fallbackOrder);
   const splitFlipped = Boolean(rawState.splitFlipped);
   const designCandidate = sanitizeDesignCandidate(rawState.designCandidate, resolvedDefaultDesign);
@@ -455,8 +487,53 @@ export function hydrateLearnerState(
 
   const rawIndex = toNonNegativeInt(rawState.session.currentIndex, 0);
   const currentIndex = Math.min(rawIndex, queueSteps.length - 1);
+  const rawSessionOrder = rawState.session.sessionOrder;
+  const effectiveRawSessionOrder = rawSessionOrder ?? rawState.sessionOrder;
+  const resolvedSessionOrder = sanitizeSessionOrder(rawSessionOrder, sessionOrder);
+  const resolvedSplitFlipped =
+    rawState.session.splitFlipped !== undefined
+      ? Boolean(rawState.session.splitFlipped)
+      : splitFlipped;
+  const completedCount = toNonNegativeInt(rawState.session.completedCount);
+  const answeredCount = toNonNegativeInt(rawState.session.answeredCount);
+  const hintedCount = toNonNegativeInt(rawState.session.hintedCount);
+  const giveUpCount = toNonNegativeInt(rawState.session.giveUpCount);
+  const skipCount = toNonNegativeInt(rawState.session.skipCount);
+  const flaggedSteps = sanitizeFlaggedSteps(rawState.session.flaggedSteps);
+  const sanitizedAttempt = sanitizeAttempt(rawState.session.attempt);
+  const finished = Boolean(rawState.session.finished);
+
+  // If a persisted truly untouched curriculum session used a legacy non-alternating order,
+  // rebuild it immediately into the alternating queue without discarding hinted/flagged work.
+  if (
+    sessionSource === 'curriculum' &&
+    isLegacyChainedSessionOrder(effectiveRawSessionOrder) &&
+    currentIndex === 0 &&
+    completedCount === 0 &&
+    answeredCount === 0 &&
+    hintedCount === 0 &&
+    giveUpCount === 0 &&
+    skipCount === 0 &&
+    flaggedSteps.length === 0 &&
+    !finished &&
+    sanitizedAttempt.status === 'pending' &&
+    !sanitizedAttempt.hintVisible &&
+    !sanitizedAttempt.choiceHintVisible &&
+    !sanitizedAttempt.usedHint &&
+    !sanitizedAttempt.recordedInBank &&
+    sanitizedAttempt.readingFailedAttempts === 0 &&
+    sanitizedAttempt.writingFailedAttempts === 0
+  ) {
+    return startSession(baseState, {
+      grade,
+      mode: 'reading',
+      source: 'curriculum',
+      sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
+      splitFlipped: resolvedSplitFlipped,
+    });
+  }
+
   const activeMode = queueSteps[currentIndex]?.mode || mode;
-  const resolvedSessionOrder = sanitizeSessionOrder(rawState.session.sessionOrder, sessionOrder);
 
   return {
     ...baseState,
@@ -466,28 +543,25 @@ export function hydrateLearnerState(
     session: {
       source: sessionSource,
       sessionOrder: resolvedSessionOrder,
-      splitFlipped:
-        rawState.session.splitFlipped !== undefined
-          ? Boolean(rawState.session.splitFlipped)
-          : splitFlipped,
+      splitFlipped: resolvedSplitFlipped,
       queueSteps,
       queueItemIds: queueSteps.map((s) => s.itemId),
       currentIndex,
-      completedCount: toNonNegativeInt(rawState.session.completedCount),
-      answeredCount: toNonNegativeInt(rawState.session.answeredCount),
+      completedCount,
+      answeredCount,
       cleanCorrectCount: toNonNegativeInt(rawState.session.cleanCorrectCount),
-      hintedCount: toNonNegativeInt(rawState.session.hintedCount),
-      giveUpCount: toNonNegativeInt(rawState.session.giveUpCount),
-      skipCount: toNonNegativeInt(rawState.session.skipCount),
+      hintedCount,
+      giveUpCount,
+      skipCount,
       comboStreak: toNonNegativeInt(rawState.session.comboStreak),
       coinsEarnedThisSession: toNonNegativeInt(rawState.session.coinsEarnedThisSession),
       completionBonusCoins: toNonNegativeInt(rawState.session.completionBonusCoins),
-      flaggedSteps: sanitizeFlaggedSteps(rawState.session.flaggedSteps),
+      flaggedSteps,
       sectionTransitionBanner: sanitizeSectionTransitionBanner(
         rawState.session.sectionTransitionBanner
       ),
-      finished: Boolean(rawState.session.finished),
-      attempt: sanitizeAttempt(rawState.session.attempt),
+      finished,
+      attempt: sanitizedAttempt,
     },
   };
 }

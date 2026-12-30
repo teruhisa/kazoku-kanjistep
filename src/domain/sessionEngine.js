@@ -3,7 +3,7 @@
  *
  * Coordinates:
  *  - Grade selection (MEXT Grades 1–6 only)
- *  - Chained Reading + Writing sessions (`reading_first` | `writing_first` | `interleaved`)
+ *  - Chained alternating Reading + Writing sessions (`interleaved`)
  *    with non-overlapping kanji splits + optional `splitFlipped` replay toggle
  *  - Standalone single-mode quick options (`reading_only` | `writing_only`)
  *  - Practice sources (`curriculum` | `reinforcement` | `previous_review` 復習)
@@ -33,6 +33,7 @@ import {
   buildCurriculumSessionSteps,
   buildPreviousReviewSteps,
   chainReadingAndWritingSteps,
+  DEFAULT_CHAINED_SESSION_ORDER,
   isChainedSessionOrder,
   sanitizeSessionOrder,
 } from './sessionPlanner.js';
@@ -120,21 +121,20 @@ export function createInitialAppState({
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
 
-  // Default fresh app visit to chained Reading -> Writing (`reading_first`), while
-  // honoring explicit `mode` calls (e.g. `{ grade: 1, mode: 'writing' }`) as single-mode.
+  // Default fresh app visit to chained alternating Reading + Writing (`interleaved`),
+  // while honoring explicit `mode` calls (e.g. `{ grade: 1, mode: 'writing' }`) as single-mode.
   let resolvedOrder;
   if (sessionOrder != null) {
-    resolvedOrder = sanitizeSessionOrder(sessionOrder, 'reading_first');
+    resolvedOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
   } else if (mode === 'writing') {
     resolvedOrder = 'writing_only';
   } else if (mode === 'reading') {
     resolvedOrder = 'reading_only';
   } else {
-    resolvedOrder = 'reading_first';
+    resolvedOrder = DEFAULT_CHAINED_SESSION_ORDER;
   }
 
-  const safeMode =
-    resolvedOrder === 'writing_only' || resolvedOrder === 'writing_first' ? 'writing' : 'reading';
+  const safeMode = resolvedOrder === 'writing_only' ? 'writing' : 'reading';
 
   const base = {
     grade: safeGrade,
@@ -164,7 +164,7 @@ export function createInitialAppState({
 }
 
 function makeCurriculumResumeKey(grade, sessionOrder, splitFlipped) {
-  return `${clampElementaryGrade(grade)}:${sanitizeSessionOrder(sessionOrder, 'reading_first')}:${splitFlipped ? 'B' : 'A'}`;
+  return `${clampElementaryGrade(grade)}:${sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER)}:${splitFlipped ? 'B' : 'A'}`;
 }
 
 function createFreshItemAttempt() {
@@ -226,23 +226,9 @@ function snapshotLastSessionFlagged(prevState, nowIso = new Date().toISOString()
   return prevState.lastSessionFlagged || null;
 }
 
-function buildSectionTransitionBanner(prevMode, nextMode, sessionOrder) {
-  if (prevMode === nextMode) return null;
-  if (sessionOrder !== 'reading_first' && sessionOrder !== 'writing_first') return null;
-  if (prevMode === 'reading' && nextMode === 'writing') {
-    return {
-      fromMode: 'reading',
-      toMode: 'writing',
-      messageJa: '読みセクション クリア！つぎは 書きチャレンジだよ！',
-      messageEn: 'Reading section complete! Now time for the Writing section!',
-    };
-  }
-  return {
-    fromMode: 'writing',
-    toMode: 'reading',
-    messageJa: '書きセクション クリア！つぎは 読みチャレンジだよ！',
-    messageEn: 'Writing section complete! Now time for the Reading section!',
-  };
+function buildSectionTransitionBanner(_prevMode, _nextMode, _sessionOrder) {
+  // Chained sessions always alternate R/W/R/W, so there is no mid-session section boundary.
+  return null;
 }
 
 export function startSession(
@@ -270,13 +256,13 @@ export function startSession(
 
   let safeOrder;
   if (sessionOrder != null) {
-    safeOrder = sanitizeSessionOrder(sessionOrder, 'reading_first');
+    safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
   } else if (explicitMode) {
     safeOrder = explicitMode === 'writing' ? 'writing_only' : 'reading_only';
   } else {
     safeOrder = sanitizeSessionOrder(
       state.sessionOrder,
-      singleMode === 'writing' ? 'writing_only' : 'reading_first'
+      singleMode === 'writing' ? 'writing_only' : DEFAULT_CHAINED_SESSION_ORDER
     );
   }
 
@@ -373,7 +359,7 @@ export function startSession(
       queueSteps = chainReadingAndWritingSteps(
         rSteps,
         wSteps,
-        isChainedSessionOrder(safeOrder) ? safeOrder : 'reading_first'
+        DEFAULT_CHAINED_SESSION_ORDER
       );
       if (queueSteps.length === 0) {
         effectiveSource = 'curriculum';
@@ -429,14 +415,14 @@ export function startSession(
   const queueItemIds = queueSteps.map((step) => step.itemId);
   const effectiveSessionOrder =
     effectiveSource === 'previous_review' && !isChainedSessionOrder(safeOrder)
-      ? 'reading_first'
+      ? DEFAULT_CHAINED_SESSION_ORDER
       : safeOrder;
 
   return {
     ...state,
     grade: safeGrade,
     mode: activeStepMode,
-    sessionOrder: safeOrder,
+    sessionOrder: effectiveSessionOrder,
     splitFlipped: safeSplitFlipped,
     source: effectiveSource,
     lastSessionFlagged: preservedLastFlagged,

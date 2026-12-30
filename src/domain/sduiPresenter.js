@@ -22,6 +22,7 @@ import { buildCompanionPayload, resolveCompletionTier } from './companionPresent
 import { stripFuriganaAnnotations, toPureKanaReading } from './uiFurigana.js';
 import {
   AVAILABLE_SESSION_ORDERS,
+  DEFAULT_CHAINED_SESSION_ORDER,
   isChainedSessionOrder,
   partitionGradeItemsDisjoint,
 } from './sessionPlanner.js';
@@ -79,7 +80,7 @@ export function buildSduiPayload(
   const activeStep = getCurrentSessionStep(state);
   const item = activeStep ? getItemById(activeStep.itemId) : null;
   const activeMode = activeStep?.mode || (state.mode === 'writing' ? 'writing' : 'reading');
-  const sessionOrder = session?.sessionOrder || state.sessionOrder || 'reading_first';
+  const sessionOrder = session?.sessionOrder || state.sessionOrder || DEFAULT_CHAINED_SESSION_ORDER;
   const isChained = isChainedSessionOrder(sessionOrder);
   const splitFlipped = Boolean(session?.splitFlipped ?? state.splitFlipped);
 

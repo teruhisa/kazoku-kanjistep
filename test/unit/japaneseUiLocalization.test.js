@@ -28,14 +28,14 @@ const FORBIDDEN_UI_ENGLISH_RE =
 
 test('FB-011: SDUI emits natural Japanese UI labels and completion summaries across all session types', () => {
   // Active Grade 1 Reading
-  const initRead = buildSduiPayload(createInitialAppState({ grade: 1, sessionOrder: 'reading_first' }));
+  const initRead = buildSduiPayload(createInitialAppState({ grade: 1, sessionOrder: 'interleaved' }));
   assert.equal(initRead.card.sentence.furiganaRuleLabelJa, '1年生より上の かんじに ふりがなが つくよ（文部科学省 2020）');
   assert.equal(initRead.card.hint.buttonLabelJa, 'えいごヒント');
   assert.equal(initRead.card.readingExercise.choiceHintButtonLabelJa, '4たくヒント');
 
   const hinted = buildSduiPayload(
     applyCommand(
-      applyCommand(createInitialAppState({ grade: 1, sessionOrder: 'reading_first' }), 'activate_hint'),
+      applyCommand(createInitialAppState({ grade: 1, sessionOrder: 'interleaved' }), 'activate_hint'),
       'activate_choice_hint'
     )
   );
@@ -47,7 +47,7 @@ test('FB-011: SDUI emits natural Japanese UI labels and completion summaries acr
   assert.equal(initWrite.card.writingExercise.gridSpec.descriptionJa, '1もじごとの 4×4 てんせんマス');
 
   // Chained curriculum summary preserves dynamic overlap count & uses 字 counter
-  let chained = createInitialAppState({ grade: 1, sessionOrder: 'reading_first' });
+  let chained = createInitialAppState({ grade: 1, sessionOrder: 'interleaved' });
   while (!chained.session.finished) {
     chained = giveUpCurrentItem(chained);
     chained = advanceToNextItem(chained);
