@@ -1422,21 +1422,24 @@ function renderMorphemeTiles(card) {
     return '';
   }
   const showChars = card.mode === 'reading' || card.attempt.canAdvance;
+  const showMeanings = card.hint.visible || card.attempt.canAdvance;
   const chips = card.kanjiNotes
     .map(
       (n) => `
       <span class="morpheme-chip">
         <span class="morpheme-char">${showChars ? escapeHtml(n.char) : '？'}</span>
         <span class="morpheme-grade">G${n.grade}</span>
-        ${card.hint.visible || card.attempt.canAdvance ? `<span>${escapeHtml(n.meaningEn)}</span>` : ''}
+        ${showMeanings ? `<span class="morpheme-meaning">${escapeHtml(n.meaningEn)}</span>` : ''}
       </span>`
     )
     .join('');
 
   return `
     <div class="morpheme-row" data-testid="morpheme-tiles">
-      <span style="font-size:12px;font-weight:700;color:var(--ink-muted);">Vocab context:</span>
-      ${chips}
+      <span class="morpheme-label">Vocab context:</span>
+      <div class="morpheme-list">
+        ${chips}
+      </div>
     </div>`;
 }
 

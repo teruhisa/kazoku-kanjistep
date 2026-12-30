@@ -7342,3 +7342,204 @@ test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repea
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-006: morpheme-tiles label and chips align cleanly without staggered wrapping across viewports', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb006-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  async function measureMorphemeTiles() {
+    return browser.evaluate(`(() => {
+      const toRect = (el) => {
+        if (!el) return null;
+        const b = el.getBoundingClientRect();
+        return {
+          left: b.left,
+          top: b.top,
+          right: b.right,
+          bottom: b.bottom,
+          width: b.width,
+          height: b.height,
+          centerY: b.top + b.height / 2,
+        };
+      };
+      const row = document.querySelector('[data-testid="morpheme-tiles"]');
+      const pane = document.querySelector('[data-testid="writing-prompt-pane"], [data-testid="reading-card"]');
+      const label = row?.querySelector('.morpheme-label');
+      const chips = Array.from(row?.querySelectorAll('.morpheme-chip') || []);
+      return {
+        design: document.body.dataset.design,
+        itemId: window.__KANJI_APP__?.getState()?.card?.itemId,
+        mode: window.__KANJI_APP__?.getState()?.card?.mode,
+        attemptStatus: window.__KANJI_APP__?.getState()?.card?.attempt?.status,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        paneRect: toRect(pane),
+        rowRect: toRect(row),
+        labelRect: toRect(label),
+        chips: chips.map((chip) => ({
+          text: chip.textContent.trim().replace(/\\s+/g, ' '),
+          clipped: chip.scrollWidth > chip.clientWidth + 1,
+          rect: toRect(chip),
+          innerCenters: Array.from(chip.children).map((child) => ({
+            cls: child.className,
+            centerY: toRect(child).centerY,
+          })),
+        })),
+      };
+    })()`);
+  }
+
+  async function navigateAndSolveWriting({ width, height, grade, itemId, mobile = false }) {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 2,
+      mobile,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="grade-tab-1"]');
+    await browser.evaluate(`(async () => {
+      window.localStorage.clear();
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('select_grade', { grade: ${grade} });
+      app.dispatchCommand('set_mode', { mode: 'writing' });
+      let guard = 0;
+      while (app.getState().card?.itemId !== ${JSON.stringify(itemId)} && guard++ < 40) {
+        app.dispatchCommand('skip_item', {});
+      }
+      const { parseSvgPathToPoints } = await import('/src/domain/strokeMatcher.js');
+      const boxes = app.getState().card.writingExercise.boxes;
+      const boxStrokes = boxes.map((b) =>
+        b.strokeData.strokes.map((s) => parseSvgPathToPoints(s.d))
+      );
+      app.dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
+    })()`);
+    await browser.waitForSelector('[data-testid="morpheme-tiles"]');
+    await sleep(100);
+  }
+
+  try {
+    // 1. Exact FB-006 repro: 1407x1083 pencil-workbench writing g1-07 (森林) correct
+    await navigateAndSolveWriting({ width: 1407, height: 1083, grade: 1, itemId: 'g1-07' });
+    const g107Desktop = await measureMorphemeTiles();
+    assert.equal(g107Desktop.design, 'pencil-workbench');
+    assert.equal(g107Desktop.itemId, 'g1-07');
+    assert.equal(g107Desktop.attemptStatus, 'correct');
+    assert.equal(g107Desktop.overflowX, false);
+    assert.equal(g107Desktop.chips.length, 2);
+    assert.ok(g107Desktop.labelRect, 'morpheme-label must exist');
+    assert.ok(
+      Math.abs(g107Desktop.labelRect.left - g107Desktop.chips[0].rect.left) <= 1,
+      `Label and chip 1 must share left edge (label.left=${g107Desktop.labelRect.left}, chip0.left=${g107Desktop.chips[0].rect.left})`
+    );
+    assert.ok(
+      g107Desktop.chips[0].rect.top >= g107Desktop.labelRect.bottom - 1,
+      `Chip 1 must wrap cleanly with chip 2 below the label (label.bottom=${g107Desktop.labelRect.bottom}, chip0.top=${g107Desktop.chips[0].rect.top})`
+    );
+    assert.ok(
+      Math.abs(g107Desktop.chips[0].rect.top - g107Desktop.chips[1].rect.top) <= 1,
+      `Both chips must share one row (chip0.top=${g107Desktop.chips[0].rect.top}, chip1.top=${g107Desktop.chips[1].rect.top})`
+    );
+    assert.ok(
+      Math.abs(g107Desktop.chips[0].rect.height - g107Desktop.chips[1].rect.height) <= 1,
+      'Chips on the same row must have identical height'
+    );
+    assert.ok(
+      g107Desktop.rowRect.height <= 64,
+      `Wrapped g1-07 morpheme-tiles height should be compact (got ${g107Desktop.rowRect.height})`
+    );
+    for (const chip of g107Desktop.chips) {
+      assert.equal(chip.clipped, false, `Chip must not clip: ${chip.text}`);
+      assert.ok(chip.rect.right <= g107Desktop.rowRect.right + 1, `Chip must stay inside row bounds: ${chip.text}`);
+      for (const inner of chip.innerCenters) {
+        assert.ok(
+          Math.abs(inner.centerY - chip.rect.centerY) <= 2,
+          `Inner element ${inner.cls} must be vertically centered in chip ${chip.text}`
+        );
+      }
+    }
+
+    // 2. Reading mode g1-07 at 1407x1083: label + compact chips stay on a single horizontal row
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' })`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      let guard = 0;
+      while (app.getState().card?.itemId !== 'g1-07' && guard++ < 40) {
+        app.dispatchCommand('skip_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="morpheme-tiles"]');
+    const g107Reading = await measureMorphemeTiles();
+    assert.equal(g107Reading.overflowX, false);
+    assert.equal(g107Reading.chips.length, 2);
+    assert.ok(
+      Math.abs(g107Reading.labelRect.centerY - g107Reading.chips[0].rect.centerY) <= 2,
+      'Reading mode label and chips must align vertically on one row'
+    );
+    assert.ok(
+      Math.abs(g107Reading.chips[0].rect.top - g107Reading.chips[1].rect.top) <= 1,
+      'Reading mode chips must share one row'
+    );
+
+    // 3. 3-morpheme item g3-01 (図書館) at 1407x1083: flush-left axis across label, row 1, and row 2
+    await navigateAndSolveWriting({ width: 1407, height: 1083, grade: 3, itemId: 'g3-01' });
+    const g301Desktop = await measureMorphemeTiles();
+    assert.equal(g301Desktop.overflowX, false);
+    assert.equal(g301Desktop.chips.length, 3);
+    assert.ok(Math.abs(g301Desktop.labelRect.left - g301Desktop.chips[0].rect.left) <= 1);
+    assert.ok(Math.abs(g301Desktop.chips[0].rect.top - g301Desktop.chips[1].rect.top) <= 1);
+    assert.ok(
+      Math.abs(g301Desktop.labelRect.left - g301Desktop.chips[2].rect.left) <= 1,
+      'Third chip on row 2 must align flush-left with label and chip 1'
+    );
+    assert.ok(g301Desktop.chips.every((c) => !c.clipped && c.rect.right <= g301Desktop.rowRect.right + 1));
+
+    // 4. iPad landscape (1024x768) & mobile (390x844) writing g1-07: both chips share row below label
+    for (const vp of [
+      { width: 1024, height: 768, mobile: false, label: 'iPad landscape' },
+      { width: 390, height: 844, mobile: true, label: 'mobile 390' },
+    ]) {
+      await navigateAndSolveWriting({ width: vp.width, height: vp.height, grade: 1, itemId: 'g1-07', mobile: vp.mobile });
+      const res = await measureMorphemeTiles();
+      assert.equal(res.overflowX, false, `${vp.label} must not overflow horizontally`);
+      assert.equal(res.chips.length, 2);
+      assert.ok(
+        Math.abs(res.labelRect.left - res.chips[0].rect.left) <= 1,
+        `${vp.label}: label and chip 1 must share left edge`
+      );
+      assert.ok(
+        Math.abs(res.chips[0].rect.top - res.chips[1].rect.top) <= 1,
+        `${vp.label}: both chips must share one row`
+      );
+      assert.ok(
+        res.chips.every((c) => !c.clipped && c.rect.right <= res.rowRect.right + 1),
+        `${vp.label}: chips must not clip or overflow row`
+      );
+    }
+
+    // 5. Ultra-narrow mobile (320x640) longest meaning item g5-02 (歴史): wraps inside chip, zero overflow
+    await navigateAndSolveWriting({ width: 320, height: 640, grade: 5, itemId: 'g5-02', mobile: true });
+    const g502Narrow = await measureMorphemeTiles();
+    assert.equal(g502Narrow.overflowX, false);
+    assert.equal(g502Narrow.chips.length, 2);
+    assert.ok(Math.abs(g502Narrow.labelRect.left - g502Narrow.chips[0].rect.left) <= 1);
+    assert.ok(Math.abs(g502Narrow.labelRect.left - g502Narrow.chips[1].rect.left) <= 1);
+    assert.ok(g502Narrow.chips.every((c) => !c.clipped && c.rect.right <= g502Narrow.rowRect.right + 1));
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
