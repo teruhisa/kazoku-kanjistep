@@ -86,6 +86,31 @@ function sanitizeIcon(val) {
   return typeof val === 'string' && ALLOWED_ICONS.has(val) ? val : '🎁';
 }
 
+function normalizeCoinBreakdownLabelJa(label) {
+  const clean = sanitizeText(label, 60);
+  return clean.replace(/^がんばりコイン(?=$|\s*[（(])/, 'がんばり').slice(0, 40);
+}
+
+function normalizeCoinBreakdownLabelEn(label) {
+  const clean = sanitizeText(label, 70);
+  return clean.replace(/^Effort Coin(?=$|\s*\()/, 'Effort').slice(0, 50);
+}
+
+/**
+ * Sanitizes coin award breakdown entries and migrates legacy effort-coin labels
+ * so `コイン` / Coins remains the single user-facing currency.
+ */
+export function sanitizeCoinBreakdown(rawBreakdown) {
+  if (!Array.isArray(rawBreakdown)) return [];
+  return rawBreakdown
+    .filter((b) => isPlainObject(b) && toSafeNonNegInt(b.amount, 0) > 0)
+    .map((b) => ({
+      labelJa: normalizeCoinBreakdownLabelJa(b.labelJa),
+      labelEn: normalizeCoinBreakdownLabelEn(b.labelEn),
+      amount: toSafeNonNegInt(b.amount, 0),
+    }));
+}
+
 export function createDefaultCatalog() {
   return DEFAULT_PARENT_REWARDS.map((item) => ({ ...item }));
 }
@@ -126,15 +151,7 @@ export function awardCoins(rewardsState, { delta = 0, reason = 'study', breakdow
   const safeDelta = toSafeNonNegInt(delta, 0);
   if (safeDelta <= 0) return safeState;
 
-  const safeBreakdown = Array.isArray(breakdown)
-    ? breakdown
-        .filter((b) => isPlainObject(b) && toSafeNonNegInt(b.amount, 0) > 0)
-        .map((b) => ({
-          labelJa: sanitizeText(b.labelJa, 40),
-          labelEn: sanitizeText(b.labelEn, 50),
-          amount: toSafeNonNegInt(b.amount, 0),
-        }))
-    : [];
+  const safeBreakdown = sanitizeCoinBreakdown(breakdown);
 
   return {
     ...safeState,
@@ -327,15 +344,7 @@ export function sanitizeRewardsState(raw) {
   if (isPlainObject(raw.lastCoinEvent)) {
     const delta = toSafeNonNegInt(raw.lastCoinEvent.delta, 0);
     if (delta > 0) {
-      const breakdown = Array.isArray(raw.lastCoinEvent.breakdown)
-        ? raw.lastCoinEvent.breakdown
-            .filter((b) => isPlainObject(b) && toSafeNonNegInt(b.amount, 0) > 0)
-            .map((b) => ({
-              labelJa: sanitizeText(b.labelJa, 40),
-              labelEn: sanitizeText(b.labelEn, 50),
-              amount: toSafeNonNegInt(b.amount, 0),
-            }))
-        : [];
+      const breakdown = sanitizeCoinBreakdown(raw.lastCoinEvent.breakdown);
       lastCoinEvent = {
         delta,
         reason: sanitizeText(raw.lastCoinEvent.reason, 40) || 'study',

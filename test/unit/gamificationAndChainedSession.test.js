@@ -423,7 +423,8 @@ test('FB-004: Reading mode incrementally reduces effort coins on repeated errors
 
   const noHint1 = expectedReadingAward(1);
   assert.equal(noHint1.session.attempt.coinAward.delta, 5);
-  assert.equal(noHint1.session.attempt.coinAward.breakdown[0].labelJa, 'がんばりコイン');
+  assert.equal(noHint1.session.attempt.coinAward.breakdown[0].labelJa, 'がんばり');
+  assert.equal(noHint1.session.attempt.coinAward.breakdown[0].labelEn, 'Effort');
 
   for (const [errors, expectedDelta] of [
     [2, 4],
@@ -437,11 +438,11 @@ test('FB-004: Reading mode incrementally reduces effort coins on repeated errors
     assert.equal(res.rewards.coins, expectedDelta);
     assert.equal(
       res.session.attempt.coinAward.breakdown[0].labelJa,
-      `がんばりコイン（${errors}かいまちがい）`
+      `がんばり（${errors}かいまちがい）`
     );
     assert.equal(
       res.session.attempt.coinAward.breakdown[0].labelEn,
-      `Effort Coin (${errors} errors)`
+      `Effort (${errors} errors)`
     );
   }
 
@@ -473,5 +474,43 @@ test('FB-004: Reading mode incrementally reduces effort coins on repeated errors
   }
   wState = submitWritingAttempt(wState, { boxStrokes: getValidStrokesForItem(wItem) });
   assert.equal(wState.session.attempt.coinAward.delta, COIN_RULES.EFFORT_CORRECT);
-  assert.equal(wState.session.attempt.coinAward.breakdown[0].labelJa, 'がんばりコイン');
+  assert.equal(wState.session.attempt.coinAward.breakdown[0].labelJa, 'がんばり');
+  assert.equal(wState.session.attempt.coinAward.breakdown[0].labelEn, 'Effort');
+});
+
+test('FB-005: rewardEngine normalizes legacy effort-coin labels onto single currency', () => {
+  const awarded = awardCoins(createInitialRewardsState(), {
+    delta: 9,
+    reason: 'reading_correct',
+    breakdown: [
+      { labelJa: 'がんばりコイン', labelEn: 'Effort Coin', amount: 5 },
+      { labelJa: 'がんばりコイン（3かいまちがい）', labelEn: 'Effort Coin (3 errors)', amount: 4 },
+      { labelJa: 'がんばりコイン (2 errors)', labelEn: 'Effort Coin  (2 errors)', amount: 2 },
+    ],
+    nowIso: '2026-12-30T00:00:00.000Z',
+  });
+  assert.deepEqual(awarded.lastCoinEvent.breakdown, [
+    { labelJa: 'がんばり', labelEn: 'Effort', amount: 5 },
+    { labelJa: 'がんばり（3かいまちがい）', labelEn: 'Effort (3 errors)', amount: 4 },
+    { labelJa: 'がんばり (2 errors)', labelEn: 'Effort (2 errors)', amount: 2 },
+  ]);
+
+  const sanitized = sanitizeRewardsState({
+    coins: 5,
+    lifetimeCoins: 5,
+    spentCoins: 0,
+    lastCoinEvent: {
+      delta: 5,
+      reason: 'reading_correct',
+      breakdown: [
+        { labelJa: 'がんばりコイン', labelEn: 'Effort Coin', amount: 5 },
+        { labelJa: 'はなまるせいかい', labelEn: 'Clean Correct', amount: 10 },
+      ],
+      timestamp: '2026-12-30T00:00:00.000Z',
+    },
+  });
+  assert.deepEqual(sanitized.lastCoinEvent.breakdown, [
+    { labelJa: 'がんばり', labelEn: 'Effort', amount: 5 },
+    { labelJa: 'はなまるせいかい', labelEn: 'Clean Correct', amount: 10 },
+  ]);
 });

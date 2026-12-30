@@ -16,7 +16,7 @@ import {
 } from './sessionEngine.js';
 import { sanitizeCompanionMode } from './companionPresenter.js';
 import { sanitizeSessionOrder } from './sessionPlanner.js';
-import { sanitizeRewardsState } from './rewardEngine.js';
+import { sanitizeCoinBreakdown, sanitizeRewardsState } from './rewardEngine.js';
 import { sanitizeStudyHistory } from './streakCalendar.js';
 import {
   DEFAULT_DESIGN_CANDIDATE_SLUG,
@@ -214,16 +214,7 @@ function sanitizeCoinAward(rawAward) {
   if (!isPlainObject(rawAward)) return null;
   const delta = toNonNegativeInt(rawAward.delta, 0);
   if (delta <= 0) return null;
-  const breakdown = Array.isArray(rawAward.breakdown)
-    ? rawAward.breakdown
-        .filter((b) => isPlainObject(b) && toNonNegativeInt(b.amount, 0) > 0)
-        .map((b) => ({
-          labelJa: typeof b.labelJa === 'string' ? b.labelJa.slice(0, 40) : '',
-          labelEn: typeof b.labelEn === 'string' ? b.labelEn.slice(0, 50) : '',
-          amount: toNonNegativeInt(b.amount, 0),
-        }))
-    : [];
-  return { delta, breakdown };
+  return { delta, breakdown: sanitizeCoinBreakdown(rawAward.breakdown) };
 }
 
 function sanitizeSectionTransitionBanner(rawBanner) {

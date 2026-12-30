@@ -534,6 +534,54 @@ test('FB-004: hydrateLearnerState safely defaults legacy/invalid readingFailedAt
   assert.equal(solvedAfterHydrate.session.attempt.coinAward.delta, 3);
   assert.equal(
     solvedAfterHydrate.session.attempt.coinAward.breakdown[0].labelJa,
-    'がんばりコイン（3かいまちがい）'
+    'がんばり（3かいまちがい）'
   );
+  assert.equal(
+    solvedAfterHydrate.session.attempt.coinAward.breakdown[0].labelEn,
+    'Effort (3 errors)'
+  );
+});
+
+test('FB-005: hydrateLearnerState normalizes legacy persisted effort-coin labels', () => {
+  const hydrated = hydrateLearnerState({
+    grade: 1,
+    mode: 'reading',
+    session: {
+      source: 'curriculum',
+      queueItemIds: ['g1-04', 'g1-05'],
+      currentIndex: 0,
+      attempt: {
+        status: 'correct',
+        usedHint: true,
+        coinAward: {
+          delta: 5,
+          breakdown: [
+            { labelJa: 'がんばりコイン', labelEn: 'Effort Coin', amount: 5 },
+            { labelJa: 'がんばりコイン（3かいまちがい）', labelEn: 'Effort Coin (3 errors)', amount: 3 },
+          ],
+        },
+      },
+    },
+    rewards: {
+      coins: 5,
+      lifetimeCoins: 5,
+      spentCoins: 0,
+      lastCoinEvent: {
+        delta: 5,
+        reason: 'reading_correct',
+        breakdown: [
+          { labelJa: 'がんばりコイン（3かいまちがい）', labelEn: 'Effort Coin (3 errors)', amount: 3 },
+        ],
+        timestamp: '2026-12-30T00:00:00.000Z',
+      },
+    },
+  });
+
+  assert.deepEqual(hydrated.session.attempt.coinAward.breakdown, [
+    { labelJa: 'がんばり', labelEn: 'Effort', amount: 5 },
+    { labelJa: 'がんばり（3かいまちがい）', labelEn: 'Effort (3 errors)', amount: 3 },
+  ]);
+  assert.deepEqual(hydrated.rewards.lastCoinEvent.breakdown, [
+    { labelJa: 'がんばり（3かいまちがい）', labelEn: 'Effort (3 errors)', amount: 3 },
+  ]);
 });

@@ -757,11 +757,11 @@ function computePositiveCoinAward({
     delta += effortCoins;
     breakdown.push({
       labelJa: hasExtraReadingErrors
-        ? `がんばりコイン（${safeFailedAttempts}かいまちがい）`
-        : 'がんばりコイン',
+        ? `がんばり（${safeFailedAttempts}かいまちがい）`
+        : 'がんばり',
       labelEn: hasExtraReadingErrors
-        ? `Effort Coin (${safeFailedAttempts} errors)`
-        : 'Effort Coin',
+        ? `Effort (${safeFailedAttempts} errors)`
+        : 'Effort',
       amount: effortCoins,
     });
     nextComboStreak = 0;

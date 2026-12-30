@@ -1735,12 +1735,38 @@ test('FB-004: HTTP /api/command exposes readingFailedAttempts, reduces coins inc
     assert.equal(current.card.attempt.coinAward.delta, 3);
     assert.deepEqual(current.card.attempt.coinAward.breakdown, [
       {
-        labelJa: 'がんばりコイン（3かいまちがい）',
-        labelEn: 'Effort Coin (3 errors)',
+        labelJa: 'がんばり（3かいまちがい）',
+        labelEn: 'Effort (3 errors)',
         amount: 3,
       },
     ]);
     assert.equal(current.rewards.coins, 3);
+
+    // Legacy persisted effort-coin breakdown labels normalize cleanly over /api/command
+    const legacyLabelState = structuredClone(current.clientState);
+    legacyLabelState.session.attempt.coinAward = {
+      delta: 5,
+      breakdown: [
+        { labelJa: 'がんばりコイン', labelEn: 'Effort Coin', amount: 5 },
+        { labelJa: 'がんばりコイン（3かいまちがい）', labelEn: 'Effort Coin (3 errors)', amount: 3 },
+      ],
+    };
+    legacyLabelState.rewards.lastCoinEvent = {
+      delta: 5,
+      reason: 'reading_correct',
+      breakdown: [{ labelJa: 'がんばりコイン', labelEn: 'Effort Coin', amount: 5 }],
+      timestamp: '2026-12-30T00:00:00.000Z',
+    };
+    const normalizedPayload = await postCommand(legacyLabelState, 'set_pencil_only', {
+      pencilOnly: Boolean(legacyLabelState.pencilOnly),
+    });
+    assert.deepEqual(normalizedPayload.card.attempt.coinAward.breakdown, [
+      { labelJa: 'がんばり', labelEn: 'Effort', amount: 5 },
+      { labelJa: 'がんばり（3かいまちがい）', labelEn: 'Effort (3 errors)', amount: 3 },
+    ]);
+    assert.deepEqual(normalizedPayload.rewards.lastCoinEvent.breakdown, [
+      { labelJa: 'がんばり', labelEn: 'Effort', amount: 5 },
+    ]);
 
     // Advancing resets readingFailedAttempts to 0 on next card
     const nextCard = await postCommand(current.clientState, 'next_item');

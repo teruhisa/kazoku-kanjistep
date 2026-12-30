@@ -7275,17 +7275,18 @@ test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repea
     const after2Errors = await browser.evaluate(`({
       itemId: window.__KANJI_APP__.getState().card.itemId,
       failedAttempts: window.__KANJI_APP__.getState().card.attempt.readingFailedAttempts,
+      badgeText: document.querySelector('[data-testid="coin-award-badge"]')?.textContent?.trim(),
       badgeDelta: document.querySelector('[data-testid="coin-award-badge"] .coin-delta-pill')?.textContent?.trim(),
       chipText: document.querySelector('[data-testid="coin-award-badge"] .coin-breakdown-chip')?.textContent?.trim(),
       topbarCoins: document.querySelector('[data-testid="topbar-coin-count"]')?.textContent?.trim(),
     })`);
-    assert.deepEqual(after2Errors, {
-      itemId: 'g1-04',
-      failedAttempts: 2,
-      badgeDelta: '🪙 +4 コイン!',
-      chipText: 'がんばりコイン（2かいまちがい） +4',
-      topbarCoins: '4',
-    });
+    assert.equal(after2Errors.itemId, 'g1-04');
+    assert.equal(after2Errors.failedAttempts, 2);
+    assert.equal(after2Errors.badgeDelta, '🪙 +4 コイン!');
+    assert.equal(after2Errors.chipText, 'がんばり（2かいまちがい） +4');
+    assert.equal(after2Errors.topbarCoins, '4');
+    assert.equal(after2Errors.badgeText.includes('がんばりコイン'), false);
+    assert.equal((after2Errors.badgeText.match(/コイン/g) || []).length, 1);
 
     // Advance to next card -> readingFailedAttempts resets to 0
     await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
@@ -7312,15 +7313,16 @@ test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repea
     await submitReading(afterReload.expectedReading);
     await browser.waitForSelector('[data-testid="coin-award-badge"]');
     const after3Errors = await browser.evaluate(`({
+      badgeText: document.querySelector('[data-testid="coin-award-badge"]')?.textContent?.trim(),
       badgeDelta: document.querySelector('[data-testid="coin-award-badge"] .coin-delta-pill')?.textContent?.trim(),
       chipText: document.querySelector('[data-testid="coin-award-badge"] .coin-breakdown-chip')?.textContent?.trim(),
       topbarCoins: document.querySelector('[data-testid="topbar-coin-count"]')?.textContent?.trim(),
     })`);
-    assert.deepEqual(after3Errors, {
-      badgeDelta: '🪙 +3 コイン!',
-      chipText: 'がんばりコイン（3かいまちがい） +3',
-      topbarCoins: '7',
-    });
+    assert.equal(after3Errors.badgeDelta, '🪙 +3 コイン!');
+    assert.equal(after3Errors.chipText, 'がんばり（3かいまちがい） +3');
+    assert.equal(after3Errors.topbarCoins, '7');
+    assert.equal(after3Errors.badgeText.includes('がんばりコイン'), false);
+    assert.equal((after3Errors.badgeText.match(/コイン/g) || []).length, 1);
 
     // Rewards Hub coin-rules-strip documents the reading retry rule
     await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
@@ -7328,6 +7330,8 @@ test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repea
     const rulesStripText = await browser.evaluate(
       `document.querySelector('.coin-rules-strip')?.textContent || ''`
     );
+    assert.match(rulesStripText, /がんばり \+5/);
+    assert.equal(rulesStripText.includes('がんばりコイン'), false);
     assert.match(rulesStripText, /読み2回目〜 -1ずつ \(最低\+1\)/);
 
     assert.deepEqual(browser.pageErrors, []);
