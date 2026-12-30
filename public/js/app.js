@@ -1373,13 +1373,22 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
               data-lpignore="true"
               data-testid="reading-text-input"
               ${locked ? 'disabled' : ''} />
-            <button type="submit"
-              class="btn btn-primary"
-              data-testid="reading-submit-btn"
-              ${submitDisabled ? 'disabled' : ''}
-              aria-disabled="${submitDisabled ? 'true' : 'false'}"${!locked && !hasReadingInput ? ` title="${EMPTY_READING_CHECK_HINT}"` : ''}>
-              Check
-            </button>
+            ${
+              attempt.canAdvance
+                ? `<button type="button"
+                     class="btn btn-success"
+                     data-action="next-item"
+                     data-testid="next-item-btn">
+                     Next Sentence →
+                   </button>`
+                : `<button type="submit"
+                     class="btn btn-primary"
+                     data-testid="reading-submit-btn"
+                     ${submitDisabled ? 'disabled' : ''}
+                     aria-disabled="${submitDisabled ? 'true' : 'false'}"${!hasReadingInput ? ` title="${EMPTY_READING_CHECK_HINT}"` : ''}>
+                     Check
+                   </button>`
+            }
           </div>
           <div class="romaji-preview" data-testid="romaji-preview" aria-live="polite"${showRomajiPreview ? '' : ' hidden'}>
             <span class="romaji-preview-arrow" aria-hidden="true">→</span>
@@ -1415,13 +1424,6 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
             <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
               ⏭ Skip
             </button>
-          </div>
-          <div class="action-group">
-            ${
-              attempt.canAdvance
-                ? `<button type="button" class="btn btn-success" data-action="next-item" data-testid="next-item-btn">Next Sentence →</button>`
-                : ''
-            }
           </div>
         </div>
       </section>
@@ -1552,14 +1554,24 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
 
         <div class="action-bar">
           <div class="action-group">
-            <button type="button"
-              class="btn btn-primary"
-              data-action="check-writing"
-              data-testid="check-writing-btn"
-              disabled
-              aria-disabled="true"${locked ? '' : ` title="${EMPTY_BOXES_CHECK_HINT}"`}>
-              ✓ Check My Kanji
-            </button>
+            ${
+              attempt.canAdvance
+                ? `<button type="button"
+                     class="btn btn-success"
+                     data-action="next-item"
+                     data-testid="next-item-btn">
+                     Next Word →
+                   </button>`
+                : `<button type="button"
+                     class="btn btn-primary"
+                     data-action="check-writing"
+                     data-testid="check-writing-btn"
+                     disabled
+                     aria-disabled="true"
+                     title="${EMPTY_BOXES_CHECK_HINT}">
+                     ✓ Check My Kanji
+                   </button>`
+            }
             <span class="check-boxes-hint" data-testid="check-boxes-hint" aria-live="polite"${locked ? ' hidden' : ''}>
               0/${ex.boxes.length} boxes · Write in every box
             </span>
@@ -1570,16 +1582,10 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      data-action="self-approve-writing"
                      data-testid="self-approve-btn"
                      disabled
-                     aria-disabled="true"${locked ? '' : ` title="${EMPTY_BOXES_CHECK_HINT}"`}>
+                     aria-disabled="true"
+                     title="${EMPTY_BOXES_CHECK_HINT}">
                      👍 Looks Right (Self-Check)
                    </button>`
-                : ''
-            }
-          </div>
-          <div class="action-group">
-            ${
-              attempt.canAdvance
-                ? `<button type="button" class="btn btn-success" data-action="next-item" data-testid="next-item-btn">Next Word →</button>`
                 : ''
             }
           </div>
@@ -2440,7 +2446,15 @@ function applyPostRenderFocus(payload, focusTarget) {
 
   if (payload?.card?.mode !== 'reading' || payload?.sessionProgress?.finished) return;
   const input = rootEl.querySelector('[data-testid="reading-text-input"]');
-  if (!input || input.disabled) return;
+  if (!input || input.disabled) {
+    if (focusTarget === 'reading-input-select' && payload?.card?.attempt?.canAdvance) {
+      const nextBtn = rootEl.querySelector('[data-testid="next-item-btn"]');
+      if (nextBtn && !nextBtn.disabled) {
+        nextBtn.focus({ preventScroll: true });
+      }
+    }
+    return;
+  }
 
   input.focus({ preventScroll: true });
   if (focusTarget === 'reading-input-select') {

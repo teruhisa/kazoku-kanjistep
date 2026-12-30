@@ -5077,8 +5077,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.deepEqual(qa047EnabledAndPreserved.afterClear, { value: '', disabled: true, ariaDisabled: 'true' });
     assert.deepEqual(qa047EnabledAndPreserved.afterSpacesOnly, { value: '   ', disabled: true, ariaDisabled: 'true' });
 
-    // 25f. Typing valid answer 'gakkou' and submitting resolves cleanly, disables Check while locked,
-    //      and Enter-to-advance moves to g1-02 with empty input focused and Check disabled again
+    // 25f. Typing valid answer 'gakkou' and submitting resolves cleanly, consolidates Check into enabled
+    //      Next Sentence → inside .reading-input-row (FB-002), and Enter-to-advance moves to g1-02 with
+    //      empty input focused and Check disabled again
     await browser.evaluate(`(() => {
       const input = document.querySelector('[data-testid="reading-text-input"]');
       input.focus();
@@ -5091,20 +5092,37 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
 
     const qa047AfterValidSubmit = await browser.evaluate(`(() => {
       const state = window.__KANJI_APP__.getState();
-      const btn = document.querySelector('[data-testid="reading-submit-btn"]');
+      const submitBtn = document.querySelector('[data-testid="reading-submit-btn"]');
+      const nextBtn = document.querySelector('[data-testid="next-item-btn"]');
+      const rowButtons = [...document.querySelectorAll('.reading-input-row button')];
+      const actionBarNextBtns = [...document.querySelectorAll('.action-bar [data-testid="next-item-btn"]')];
       return {
         itemId: state.card.itemId,
         status: state.card.attempt.status,
         canAdvance: state.card.attempt.canAdvance,
-        btnDisabled: btn.disabled,
-        btnAriaDisabled: btn.getAttribute('aria-disabled'),
+        hasSubmitBtn: Boolean(submitBtn),
+        hasNextBtn: Boolean(nextBtn),
+        nextInInputRow: Boolean(nextBtn && nextBtn.closest('.reading-input-row')),
+        nextType: nextBtn?.getAttribute('type'),
+        nextDisabled: nextBtn?.disabled,
+        nextText: nextBtn?.textContent?.trim(),
+        rowButtonCount: rowButtons.length,
+        actionBarNextCount: actionBarNextBtns.length,
+        nextBtnFocused: document.activeElement === nextBtn,
       };
     })()`);
     assert.equal(qa047AfterValidSubmit.itemId, 'g1-01');
     assert.equal(qa047AfterValidSubmit.status, 'correct');
     assert.equal(qa047AfterValidSubmit.canAdvance, true);
-    assert.equal(qa047AfterValidSubmit.btnDisabled, true);
-    assert.equal(qa047AfterValidSubmit.btnAriaDisabled, 'true');
+    assert.equal(qa047AfterValidSubmit.hasSubmitBtn, false, 'FB-002: reading-submit-btn must be replaced by next-item-btn once resolved');
+    assert.equal(qa047AfterValidSubmit.hasNextBtn, true);
+    assert.equal(qa047AfterValidSubmit.nextInInputRow, true, 'FB-002: next-item-btn must live inside .reading-input-row');
+    assert.equal(qa047AfterValidSubmit.nextType, 'button', 'FB-002: next-item-btn must use type="button" so it never submits the form');
+    assert.equal(qa047AfterValidSubmit.nextDisabled, false);
+    assert.equal(qa047AfterValidSubmit.nextText, 'Next Sentence →');
+    assert.equal(qa047AfterValidSubmit.rowButtonCount, 1);
+    assert.equal(qa047AfterValidSubmit.actionBarNextCount, 0, 'FB-002: action-bar must not render a duplicate next-item-btn');
+    assert.equal(qa047AfterValidSubmit.nextBtnFocused, true, 'FB-002: focus should move to the consolidated Next Sentence → button after valid Reading submit');
 
     await pressEnter();
     const qa047AfterEnterAdvance = await browser.evaluate(`(() => {
@@ -6453,6 +6471,341 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
       'paused',
       'Clear on correct writing card must pause auto-advance'
     );
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('FB-002: Consolidated Check / Next button across Reading & Writing states, designs, viewports, keyboard & auto-advance', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-fb002-e2e-'));
+  const fbStore = new FeedbackStore(tmpDir);
+  const fbDispatcher = new FeedbackDispatcher({
+    store: fbStore,
+    workspaceDir: tmpDir,
+    getAppBaseUrl: () => baseUrl,
+    env: {},
+  });
+  const { server } = createAppServer({
+    dataDir: tmpDir,
+    feedbackStore: fbStore,
+    feedbackDispatcher: fbDispatcher,
+    buildId: 'fb002-test-build',
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  const pressEnter = async () => {
+    await browser.send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+      text: '\r',
+    });
+    await browser.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+    });
+    await sleep(60);
+  };
+
+  try {
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+
+    // 1. Reading pending: single Check button in .reading-input-row, no next-item-btn, 1 action-group in .action-bar
+    const pendingReading = await browser.evaluate(`(() => {
+      const rowBtns = [...document.querySelectorAll('.reading-input-row button')];
+      const actionGroups = [...document.querySelectorAll('[data-testid="reading-card"] .action-bar .action-group')];
+      return {
+        rowBtnCount: rowBtns.length,
+        rowBtnTestId: rowBtns[0]?.dataset?.testid || null,
+        rowBtnType: rowBtns[0]?.getAttribute('type'),
+        rowBtnDisabled: rowBtns[0]?.disabled,
+        nextCount: document.querySelectorAll('[data-testid="next-item-btn"]').length,
+        actionGroupCount: actionGroups.length,
+      };
+    })()`);
+    assert.deepEqual(pendingReading, {
+      rowBtnCount: 1,
+      rowBtnTestId: 'reading-submit-btn',
+      rowBtnType: 'submit',
+      rowBtnDisabled: true,
+      nextCount: 0,
+      actionGroupCount: 1,
+    });
+
+    // 2. Reading incorrect: button remains Check (enabled for retry), no next-item-btn
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'ちがう';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="attempt-feedback"]');
+    const incorrectReading = await browser.evaluate(`(() => ({
+      status: window.__KANJI_APP__.getState().card.attempt.status,
+      hasSubmitBtn: Boolean(document.querySelector('[data-testid="reading-submit-btn"]')),
+      submitDisabled: document.querySelector('[data-testid="reading-submit-btn"]')?.disabled,
+      nextCount: document.querySelectorAll('[data-testid="next-item-btn"]').length,
+      inputDisabled: document.querySelector('[data-testid="reading-text-input"]').disabled,
+    }))()`);
+    assert.deepEqual(incorrectReading, {
+      status: 'incorrect',
+      hasSubmitBtn: true,
+      submitDisabled: false,
+      nextCount: 0,
+      inputDisabled: false,
+    });
+
+    // 3. Reading correct: single button transforms to green Next Sentence →, auto-advance intact,
+    //    programmatic form submit ignored, WCAG AA contrast & >=44x44px across all 3 designs & viewports
+    await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'がっこう';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="auto-advance-bar"]');
+
+    const correctReading = await browser.evaluate(`(() => {
+      const rowBtns = [...document.querySelectorAll('.reading-input-row button')];
+      const nextBtn = document.querySelector('[data-testid="next-item-btn"]');
+      const itemBefore = window.__KANJI_APP__.getState().card.itemId;
+      document.querySelector('[data-action="reading-form"]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      const itemAfterFormSubmit = window.__KANJI_APP__.getState().card.itemId;
+      return {
+        rowBtnCount: rowBtns.length,
+        allNextCount: document.querySelectorAll('[data-testid="next-item-btn"]').length,
+        hasSubmitBtn: Boolean(document.querySelector('[data-testid="reading-submit-btn"]')),
+        actionBarNextCount: document.querySelectorAll('.action-bar [data-testid="next-item-btn"]').length,
+        nextBtnType: nextBtn?.getAttribute('type'),
+        nextBtnText: nextBtn?.textContent?.trim(),
+        nextBtnHasSuccess: Boolean(nextBtn?.classList.contains('btn-success')),
+        nextBtnDisabled: nextBtn?.disabled,
+        nextBtnFocused: document.activeElement === nextBtn,
+        inputDisabled: document.querySelector('[data-testid="reading-text-input"]').disabled,
+        autoAdvanceStatus: document.querySelector('[data-testid="auto-advance-bar"]').dataset.autoAdvanceStatus,
+        itemBefore,
+        itemAfterFormSubmit,
+      };
+    })()`);
+    assert.deepEqual(correctReading, {
+      rowBtnCount: 1,
+      allNextCount: 1,
+      hasSubmitBtn: false,
+      actionBarNextCount: 0,
+      nextBtnType: 'button',
+      nextBtnText: 'Next Sentence →',
+      nextBtnHasSuccess: true,
+      nextBtnDisabled: false,
+      nextBtnFocused: true,
+      inputDisabled: true,
+      autoAdvanceStatus: 'running',
+      itemBefore: 'g1-01',
+      itemAfterFormSubmit: 'g1-01',
+    });
+
+    // Pause/Resume inside auto-advance bar leaves consolidated button untouched
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    assert.equal(
+      await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim()`),
+      'Next Sentence →'
+    );
+
+    // Check touch targets, WCAG AA contrast, and zero horizontal overflow across all 3 designs & 4 viewports
+    for (const key of ['A', 'B', 'C']) {
+      await browser.evaluate(`document.querySelector('[data-testid="design-switch-${key}"]').click()`);
+      await sleep(40);
+      for (const vp of [
+        { width: 1280, height: 920, mobile: false },
+        { width: 1024, height: 768, mobile: false },
+        { width: 390, height: 844, mobile: true },
+        { width: 280, height: 620, mobile: true },
+      ]) {
+        await browser.send('Emulation.setDeviceMetricsOverride', {
+          width: vp.width,
+          height: vp.height,
+          deviceScaleFactor: 2,
+          mobile: vp.mobile,
+        });
+        await sleep(30);
+        const vpAudit = await browser.evaluate(`(() => {
+          function parseRgb(str) {
+            const m = str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/);
+            return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+          }
+          function lum([r, g, b]) {
+            const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+          }
+          const btn = document.querySelector('[data-testid="next-item-btn"]');
+          const r = btn.getBoundingClientRect();
+          const cs = getComputedStyle(btn);
+          const fg = lum(parseRgb(cs.color));
+          const bg = lum(parseRgb(cs.backgroundColor));
+          return {
+            w: Math.round(r.width),
+            h: Math.round(r.height),
+            overflow: document.documentElement.scrollWidth - window.innerWidth,
+            btnRight: Math.round(r.right),
+            vpWidth: window.innerWidth,
+            contrast: Math.round(((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)) * 100) / 100,
+          };
+        })()`);
+        assert.ok(vpAudit.w >= 44 && vpAudit.h >= 44, `FB-002 (${key} ${vp.width}px): button < 44px: ${JSON.stringify(vpAudit)}`);
+        assert.ok(vpAudit.contrast >= 4.5, `FB-002 (${key} ${vp.width}px): contrast < 4.5: ${vpAudit.contrast}`);
+        assert.ok(vpAudit.overflow <= 1, `FB-002 (${key} ${vp.width}px): doc overflow ${vpAudit.overflow}px`);
+        assert.ok(vpAudit.btnRight <= vpAudit.vpWidth + 1, `FB-002 (${key} ${vp.width}px): button clips past viewport right`);
+      }
+    }
+
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(30);
+
+    // 4. Resume auto-advance, click consolidated Next Sentence → manually -> cancels timer (no double-advance!)
+    await browser.evaluate(`document.querySelector('[data-testid="auto-advance-toggle-run-btn"]').click()`);
+    const secondItemId = await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.stepsOverview[1].itemId`);
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await sleep(40);
+    assert.equal(await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`), secondItemId);
+    assert.equal(await browser.evaluate(`window.__KANJI_APP__.getAutoAdvance().status`), 'idle');
+    assert.equal(await browser.evaluate(`Boolean(document.querySelector('[data-testid="reading-submit-btn"]'))`), true);
+    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid="next-item-btn"]').length`), 0);
+
+    // 5. Reading Give Up -> transforms to Next Sentence → without auto-advance, Enter advances cleanly
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await sleep(40);
+    const gaveUpReading = await browser.evaluate(`(() => ({
+      hasSubmitBtn: Boolean(document.querySelector('[data-testid="reading-submit-btn"]')),
+      nextText: document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim(),
+      hasAutoBar: Boolean(document.querySelector('[data-testid="auto-advance-bar"]')),
+      activeIsBtn: document.activeElement === document.querySelector('[data-testid="next-item-btn"]'),
+    }))()`);
+    assert.deepEqual(gaveUpReading, {
+      hasSubmitBtn: false,
+      nextText: 'Next Sentence →',
+      hasAutoBar: false,
+      activeIsBtn: false,
+    });
+    await pressEnter();
+    const thirdItemId = await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.stepsOverview[2].itemId`);
+    assert.equal(await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`), thirdItemId);
+
+    // 6. 4-Choice Hint correct choice -> transforms single button to Next Sentence →; pressing Enter while focused on button advances ONCE
+    await browser.evaluate(`document.querySelector('[data-testid="choice-hint-btn"]').click()`);
+    await sleep(40);
+    const thirdExpected = await browser.evaluate(`window.__KANJI_APP__.getState().card.readingExercise.expectedReading`);
+    await browser.evaluate(`document.querySelector('[data-testid="reading-choice-' + ${JSON.stringify(thirdExpected)} + '"]').click()`);
+    await sleep(40);
+    assert.equal(await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim()`), 'Next Sentence →');
+    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid="reading-submit-btn"]').length`), 0);
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').focus()`);
+    await pressEnter();
+    const fourthItemId = await browser.evaluate(`window.__KANJI_APP__.getState().sessionProgress.stepsOverview[3].itemId`);
+    assert.equal(await browser.evaluate(`window.__KANJI_APP__.getState().card.itemId`), fourthItemId);
+
+    // 7. Writing Mode consolidation: pending -> incorrect -> correct -> gave_up -> session complete
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    const writingPending = await browser.evaluate(`(() => ({
+      hasCheckBtn: Boolean(document.querySelector('[data-testid="check-writing-btn"]')),
+      nextCount: document.querySelectorAll('[data-testid="next-item-btn"]').length,
+      actionGroupCount: document.querySelectorAll('[data-testid="writing-canvas-pane"] .action-bar .action-group').length,
+    }))()`);
+    assert.deepEqual(writingPending, { hasCheckBtn: true, nextCount: 0, actionGroupCount: 1 });
+
+    // Wrong strokes -> Check My Kanji stays + self-approve appears, no Next Word →
+    await browser.evaluate(`(() => {
+      document.querySelectorAll('canvas[data-canvas-index]').forEach((c, idx) => {
+        const r = c.getBoundingClientRect();
+        c.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: r.left + 20, clientY: r.top + 20, pointerId: 30 + idx, pointerType: 'pen', isPrimary: true }));
+        c.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: r.left + 70, clientY: r.top + 20, pointerId: 30 + idx, pointerType: 'pen', isPrimary: true }));
+        c.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: r.left + 70, clientY: r.top + 20, pointerId: 30 + idx, pointerType: 'pen', isPrimary: true }));
+      });
+      document.querySelector('[data-testid="check-writing-btn"]').click();
+    })()`);
+    await sleep(40);
+    assert.equal(await browser.evaluate(`Boolean(document.querySelector('[data-testid="check-writing-btn"]'))`), true);
+    assert.equal(await browser.evaluate(`Boolean(document.querySelector('[data-testid="self-approve-btn"]'))`), true);
+    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid="next-item-btn"]').length`), 0);
+
+    // Self-approve -> consolidates into single green Next Word → with auto-advance bar
+    await browser.evaluate(`document.querySelector('[data-testid="self-approve-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="auto-advance-bar"]');
+    const writingCorrect = await browser.evaluate(`(() => {
+      const btn = document.querySelector('[data-testid="next-item-btn"]');
+      const r = btn.getBoundingClientRect();
+      return {
+        hasCheckBtn: Boolean(document.querySelector('[data-testid="check-writing-btn"]')),
+        hasSelfApproveBtn: Boolean(document.querySelector('[data-testid="self-approve-btn"]')),
+        nextCount: document.querySelectorAll('[data-testid="next-item-btn"]').length,
+        nextText: btn?.textContent?.trim(),
+        nextHasSuccess: Boolean(btn?.classList.contains('btn-success')),
+        hintHidden: Boolean(document.querySelector('[data-testid="check-boxes-hint"]')?.hidden),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+      };
+    })()`);
+    assert.equal(writingCorrect.hasCheckBtn, false);
+    assert.equal(writingCorrect.hasSelfApproveBtn, false);
+    assert.equal(writingCorrect.nextCount, 1);
+    assert.equal(writingCorrect.nextText, 'Next Word →');
+    assert.equal(writingCorrect.nextHasSuccess, true);
+    assert.equal(writingCorrect.hintHidden, true);
+    assert.ok(writingCorrect.w >= 44 && writingCorrect.h >= 44);
+
+    // Advance -> Give Up on next writing card -> Next Word → with stroke order demo, no auto-advance
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await browser.waitForSelector('canvas[data-canvas-index="0"]');
+    assert.equal(await browser.evaluate(`window.__KANJI_APP__.getAutoAdvance().status`), 'idle');
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="stroke-order-demo"]');
+    const writingGiveUp = await browser.evaluate(`(() => ({
+      hasCheckBtn: Boolean(document.querySelector('[data-testid="check-writing-btn"]')),
+      nextText: document.querySelector('[data-testid="next-item-btn"]')?.textContent?.trim(),
+      hasAutoBar: Boolean(document.querySelector('[data-testid="auto-advance-bar"]')),
+    }))()`);
+    assert.deepEqual(writingGiveUp, { hasCheckBtn: false, nextText: 'Next Word →', hasAutoBar: false });
+
+    // Advance through remaining items via consolidated button -> Session Complete renders cleanly
+    const remaining = await browser.evaluate(`(() => {
+      const sp = window.__KANJI_APP__.getState().sessionProgress;
+      return sp.totalItems - sp.currentIndex;
+    })()`);
+    for (let i = 0; i < remaining; i += 1) {
+      await browser.evaluate(`(() => {
+        if (!document.querySelector('[data-testid="next-item-btn"]')) {
+          document.querySelector('[data-testid="giveup-btn"]').click();
+        }
+      })()`);
+      await sleep(20);
+      await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+      await sleep(20);
+    }
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid="next-item-btn"]').length`), 0);
 
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
