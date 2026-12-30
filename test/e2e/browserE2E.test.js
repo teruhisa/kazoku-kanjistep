@@ -7809,3 +7809,327 @@ test('FB-007: section transition notice is consolidated into the session progres
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-008: coin wallet animates with unclipped +N delta badge on every earn, skips hydration/spend, survives consecutive earns, and honors prefers-reduced-motion', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb008-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  function parseRgb(rgbStr) {
+    const m = String(rgbStr || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    assert.ok(m, `Expected rgb/rgba color, got: ${rgbStr}`);
+    return [Number(m[1]), Number(m[2]), Number(m[3])];
+  }
+
+  function contrastRatio(fgRgb, bgRgb) {
+    const lum = ([r, g, b]) => {
+      const ch = [r, g, b].map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const l1 = Math.max(lum(fgRgb), lum(bgRgb));
+    const l2 = Math.min(lum(fgRgb), lum(bgRgb));
+    return (l1 + 0.05) / (l2 + 0.05);
+  }
+
+  async function inspectWalletAnimation() {
+    return browser.evaluate(`(() => {
+      const btn = document.querySelector('[data-testid="rewards-hub-toggle"]');
+      const icon = btn?.querySelector('.coin-wallet-icon');
+      const count = btn?.querySelector('[data-testid="topbar-coin-count"]');
+      const floatEl = btn?.querySelector('[data-testid="coin-earn-float"]');
+      const btnRect = btn?.getBoundingClientRect();
+      const floatRect = floatEl?.getBoundingClientRect();
+      const btnStyle = btn ? getComputedStyle(btn) : null;
+      const iconStyle = icon ? getComputedStyle(icon) : null;
+      const countStyle = count ? getComputedStyle(count) : null;
+      const floatStyle = floatEl ? getComputedStyle(floatEl) : null;
+      const clippingAncestors = [];
+      let cur = btn;
+      while (cur && cur !== document.documentElement) {
+        const st = getComputedStyle(cur);
+        if (st.overflowX === 'hidden' || st.overflowY === 'hidden' || st.overflowX === 'clip' || st.overflowY === 'clip') {
+          clippingAncestors.push({ tag: cur.tagName, cls: cur.className, overflowX: st.overflowX, overflowY: st.overflowY });
+        }
+        cur = cur.parentElement;
+      }
+      return {
+        exists: Boolean(btn),
+        design: document.body.dataset.design,
+        coinText: count?.textContent?.trim() || '',
+        isEarning: Boolean(btn?.classList.contains('is-coin-earning')),
+        earnActiveAttr: btn?.dataset.coinEarnActive || null,
+        earnDeltaAttr: btn?.dataset.coinEarnDelta || null,
+        earnSeqAttr: btn?.dataset.coinEarnSeq || null,
+        floatText: floatEl?.textContent?.trim() || null,
+        floatAriaHidden: floatEl?.getAttribute('aria-hidden') || null,
+        floatPointerEvents: floatStyle?.pointerEvents || null,
+        floatOpacity: floatStyle?.opacity || null,
+        floatBg: floatStyle?.backgroundColor || null,
+        floatColor: floatStyle?.color || null,
+        floatAnimationName: floatStyle?.animationName || null,
+        btnAnimationName: btnStyle?.animationName || null,
+        btnBoxShadow: btnStyle?.boxShadow || null,
+        btnBg: btnStyle?.backgroundColor || null,
+        btnColor: btnStyle?.color || null,
+        btnOffsetWidth: btn?.offsetWidth || 0,
+        btnOffsetHeight: btn?.offsetHeight || 0,
+        iconAnimationName: iconStyle?.animationName || null,
+        countAnimationName: countStyle?.animationName || null,
+        btnRect: btnRect ? { left: btnRect.left, top: btnRect.top, right: btnRect.right, bottom: btnRect.bottom, width: btnRect.width, height: btnRect.height } : null,
+        floatRect: floatRect ? { left: floatRect.left, top: floatRect.top, right: floatRect.right, bottom: floatRect.bottom, width: floatRect.width, height: floatRect.height } : null,
+        clippingAncestors,
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        innerWidth: window.innerWidth,
+        snapshot: window.__KANJI_APP__?.getCoinEarnAnimation?.() || null,
+      };
+    })()`);
+  }
+
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1407,
+      height: 1083,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+
+    // Seed saved learner state with 40 coins BEFORE first load to prove hydration does NOT animate
+    const seededState = createInitialAppState({
+      grade: 1,
+      sessionOrder: 'reading_first',
+      designCandidate: 'pencil-workbench',
+      rewards: {
+        coins: 40,
+        lifetimeCoins: 40,
+        spentCoins: 0,
+        catalog: undefined,
+        redemptions: [],
+        lastCoinEvent: {
+          delta: 10,
+          reason: 'reading_clean_correct',
+          breakdown: [{ labelJa: 'はなまるせいかい', labelEn: 'Clean Correct', amount: 10 }],
+          timestamp: '2026-12-30T00:00:00.000Z',
+        },
+      },
+    });
+
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="rewards-hub-toggle"]');
+    await browser.evaluate(
+      `window.localStorage.setItem('jyouyou_kanji_learner.state.v1', ${JSON.stringify(JSON.stringify(seededState))})`
+    );
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="rewards-hub-toggle"]');
+    await sleep(100);
+
+    // 1. Initial hydration with saved coins = 40 must NOT animate
+    const onHydration = await inspectWalletAnimation();
+    assert.equal(onHydration.coinText, '40');
+    assert.equal(onHydration.isEarning, false);
+    assert.equal(onHydration.floatText, null);
+    assert.equal(onHydration.earnSeqAttr, null);
+    assert.ok(onHydration.btnOffsetWidth >= 44 && onHydration.btnOffsetHeight >= 44);
+    assert.deepEqual(onHydration.clippingAncestors, []);
+
+    // 2. Reading clean correct (+10) triggers animation + floating +10 badge
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      const expected = app.getState().card.readingExercise.expectedReading;
+      app.dispatchCommand('submit_reading', { answer: expected });
+    })()`);
+    await sleep(120);
+    const afterReadEarn = await inspectWalletAnimation();
+    assert.equal(afterReadEarn.coinText, '50');
+    assert.equal(afterReadEarn.isEarning, true);
+    assert.equal(afterReadEarn.earnActiveAttr, 'true');
+    assert.equal(afterReadEarn.earnDeltaAttr, '10');
+    assert.equal(afterReadEarn.earnSeqAttr, '1');
+    assert.equal(afterReadEarn.floatText, '+10');
+    assert.equal(afterReadEarn.floatAriaHidden, 'true');
+    assert.equal(afterReadEarn.floatPointerEvents, 'none');
+    assert.equal(afterReadEarn.btnAnimationName, 'coinWalletPop');
+    assert.equal(afterReadEarn.iconAnimationName, 'coinIconBounce');
+    assert.equal(afterReadEarn.countAnimationName, 'coinCountPop');
+    assert.equal(afterReadEarn.floatAnimationName, 'coinFloatDelta');
+    assert.ok(afterReadEarn.btnOffsetWidth >= 44 && afterReadEarn.btnOffsetHeight >= 44);
+    assert.equal(afterReadEarn.overflowX, false);
+    assert.ok(
+      afterReadEarn.floatRect.top >= 0 &&
+        afterReadEarn.floatRect.left >= 0 &&
+        afterReadEarn.floatRect.right <= afterReadEarn.innerWidth,
+      `Floating +10 badge must stay unclipped in viewport: ${JSON.stringify(afterReadEarn.floatRect)}`
+    );
+    assert.ok(
+      contrastRatio(parseRgb(afterReadEarn.floatColor), parseRgb(afterReadEarn.floatBg)) >= 4.5,
+      'Floating +N badge must meet WCAG 2.1 AA contrast >= 4.5:1'
+    );
+
+    // 3. Non-earning re-render (switching design candidate) preserves in-flight animation without bumping seq
+    await browser.evaluate(
+      `window.__KANJI_APP__.dispatchCommand('set_design_candidate', { designCandidate: 'kokugo-notebook' })`
+    );
+    await sleep(80);
+    const midRerender = await inspectWalletAnimation();
+    assert.equal(midRerender.design, 'kokugo-notebook');
+    assert.equal(midRerender.isEarning, true);
+    assert.equal(midRerender.earnSeqAttr, '1');
+    assert.equal(midRerender.floatText, '+10');
+
+    // 4. After timer expires, class and floating badge clear cleanly
+    await sleep(1150);
+    const afterExpiry = await inspectWalletAnimation();
+    assert.equal(afterExpiry.isEarning, false);
+    assert.equal(afterExpiry.floatText, null);
+    assert.equal(afterExpiry.earnActiveAttr, null);
+    assert.equal(afterExpiry.coinText, '50');
+
+    // 5. Switch back to pencil-workbench and verify exact FB-008 context: Writing g1-07 (森林) correct
+    await browser.evaluate(`(async () => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('set_design_candidate', { designCandidate: 'pencil-workbench' });
+      app.dispatchCommand('select_grade', { grade: 1 });
+      app.dispatchCommand('set_mode', { mode: 'writing' });
+      let guard = 0;
+      while (app.getState().card?.itemId !== 'g1-07' && guard++ < 40) {
+        app.dispatchCommand('skip_item', {});
+      }
+      const { parseSvgPathToPoints } = await import('/src/domain/strokeMatcher.js');
+      const boxes = app.getState().card.writingExercise.boxes;
+      const boxStrokes = boxes.map((b) =>
+        b.strokeData.strokes.map((s) => parseSvgPathToPoints(s.d))
+      );
+      app.dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
+    })()`);
+    await sleep(120);
+    const afterWriteG107 = await inspectWalletAnimation();
+    assert.equal(afterWriteG107.design, 'pencil-workbench');
+    assert.equal(afterWriteG107.isEarning, true);
+    assert.equal(afterWriteG107.earnDeltaAttr, '10');
+    assert.equal(afterWriteG107.earnSeqAttr, '2');
+    assert.equal(afterWriteG107.floatText, '+10');
+    assert.equal(afterWriteG107.coinText, '60');
+
+    // 6. Mobile & narrow viewports keep wallet touch target >= 44px and floating badge unclipped
+    for (const vp of [
+      { width: 390, height: 844, label: 'mobile 390' },
+      { width: 320, height: 640, label: 'narrow 320' },
+    ]) {
+      await browser.send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width,
+        height: vp.height,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await sleep(80);
+      const mob = await inspectWalletAnimation();
+      assert.equal(mob.overflowX, false, `${vp.label} must not overflow horizontally`);
+      assert.equal(mob.isEarning, true, `${vp.label} must preserve active coin earn visual`);
+      assert.ok(mob.btnOffsetWidth >= 44 && mob.btnOffsetHeight >= 44, `${vp.label} wallet target must be >= 44x44px`);
+      assert.ok(
+        mob.floatRect.top >= 0 && mob.floatRect.left >= 0 && mob.floatRect.right <= mob.innerWidth,
+        `${vp.label}: floating badge must stay inside viewport (${JSON.stringify(mob.floatRect)})`
+      );
+    }
+
+    // 7. Back-to-back consecutive earns: earn +10 on final card then immediately finish session (+10 bonus)
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 900,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('set_mode', { mode: 'reading' });
+      while (app.getState().sessionProgress.currentIndex < app.getState().sessionProgress.totalItems - 1) {
+        app.dispatchCommand('skip_item', {});
+      }
+      const expected = app.getState().card.readingExercise.expectedReading;
+      app.dispatchCommand('submit_reading', { answer: expected });
+    })()`);
+    await sleep(100);
+    const beforeBonus = await inspectWalletAnimation();
+    assert.equal(beforeBonus.isEarning, true);
+    assert.equal(beforeBonus.earnDeltaAttr, '10');
+    const seqBeforeBonus = Number(beforeBonus.earnSeqAttr);
+
+    // Advance immediately (< 200ms) -> triggers session completion bonus (+10 short session)
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('next_item', {})`);
+    await sleep(100);
+    const afterBonus = await inspectWalletAnimation();
+    assert.equal(afterBonus.isEarning, true);
+    assert.equal(Number(afterBonus.earnSeqAttr), seqBeforeBonus + 1);
+    assert.equal(afterBonus.earnDeltaAttr, '10');
+    assert.equal(afterBonus.floatText, '+10');
+    assert.equal(afterBonus.coinText, '80');
+
+    // 8. Effort coin earn (2 wrong reading attempts + hint -> +4 coins) shows exact +4 float
+    await sleep(1150);
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_session', { source: 'curriculum', grade: 1, mode: 'reading' });
+      app.dispatchCommand('submit_reading', { answer: 'ちがういち' });
+      app.dispatchCommand('submit_reading', { answer: 'ちがうに' });
+      app.dispatchCommand('activate_hint', {});
+      const expected = app.getState().card.readingExercise.expectedReading;
+      app.dispatchCommand('submit_reading', { answer: expected });
+    })()`);
+    await sleep(100);
+    const effortEarn = await inspectWalletAnimation();
+    assert.equal(effortEarn.isEarning, true);
+    assert.equal(effortEarn.earnDeltaAttr, '4');
+    assert.equal(effortEarn.floatText, '+4');
+    assert.equal(effortEarn.coinText, '84');
+
+    // 9. Spending coins (redeem_reward) must cancel active earn animation and NOT trigger a new one
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('redeem_reward', { rewardId: 'bedtime-story' })`);
+    await sleep(80);
+    const afterSpend = await inspectWalletAnimation();
+    assert.equal(afterSpend.coinText, '44');
+    assert.equal(afterSpend.isEarning, false);
+    assert.equal(afterSpend.floatText, null);
+
+    // 10. prefers-reduced-motion: reduce disables keyframe animations while preserving readable static feedback
+    await browser.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('next_item', {});
+      const expected = app.getState().card.readingExercise.expectedReading;
+      app.dispatchCommand('submit_reading', { answer: expected });
+    })()`);
+    await sleep(100);
+    const reduced = await inspectWalletAnimation();
+    assert.equal(reduced.isEarning, true);
+    assert.equal(reduced.floatText, '+10');
+    assert.equal(reduced.btnAnimationName, 'none');
+    assert.equal(reduced.iconAnimationName, 'none');
+    assert.equal(reduced.countAnimationName, 'none');
+    assert.equal(reduced.floatAnimationName, 'none');
+    assert.equal(reduced.floatOpacity, '1');
+    assert.notEqual(reduced.btnBoxShadow, 'none');
+    assert.ok(
+      contrastRatio(parseRgb(reduced.btnColor), parseRgb(reduced.btnBg)) >= 4.5,
+      'Reduced-motion highlighted coin button must maintain WCAG 2.1 AA contrast >= 4.5:1'
+    );
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

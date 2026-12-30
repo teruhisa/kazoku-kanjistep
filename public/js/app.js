@@ -13,6 +13,11 @@ import { createKanjiAudioPlayer } from './audioPlayer.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
 import { buildCardSessionKey, shouldClearLocalCardDrafts } from './cardDraftSync.js';
 import { buildAutoAdvanceKey, createAutoAdvanceController } from './autoAdvanceTimer.js';
+import {
+  applyCoinEarnAnimation,
+  clearCoinEarnVisuals,
+  createCoinEarnAnimator,
+} from './coinEarnAnimator.js';
 import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMascot.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
@@ -83,6 +88,12 @@ let touchRejectedTimerId = null;
 let activeStrokeCharIdx = 0;
 let tracePracticeMessage = null;
 let mobileGradeMenuOpen = false;
+
+const coinEarnAnimator = createCoinEarnAnimator({
+  onExpire: () => {
+    clearCoinEarnVisuals(rootEl);
+  },
+});
 
 function resolveBrowserLocalStorage() {
   if (ISOLATED_MODE) return null;
@@ -274,7 +285,11 @@ function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
       }
     }
 
-    render(nextPayload, { focusTarget, forceClearDrafts });
+    render(nextPayload, {
+      focusTarget,
+      forceClearDrafts,
+      resetCoinAnimation: command === 'reset_progress',
+    });
     return true;
   } catch (err) {
     inlineErrorMessage =
@@ -884,8 +899,8 @@ function renderTopbar(payload, designSlug) {
             data-testid="rewards-hub-toggle"
             aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
             title="Open Parent Reward Shop (exchange coins for TV time & treats)">
-            <span aria-hidden="true">🪙</span>
-            <strong data-testid="topbar-coin-count">${coins}</strong>
+            <span class="coin-wallet-icon" aria-hidden="true">🪙</span>
+            <strong class="coin-wallet-count" data-testid="topbar-coin-count">${coins}</strong>
           </button>
           <button type="button"
             class="streak-cal-btn"
@@ -2955,10 +2970,17 @@ document.addEventListener('visibilitychange', handleVisibilityChange);
 window.addEventListener('pagehide', handlePageHide);
 window.addEventListener('pageshow', handlePageShow);
 
-function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) {
+function render(
+  payload,
+  { focusTarget = null, forceClearDrafts = false, resetCoinAnimation = false } = {}
+) {
   const prevPayload = currentPayload;
   currentPayload = payload;
   teardownInteractiveWidgets();
+
+  const coinEarnSnapshot = coinEarnAnimator.observe(payload?.rewards?.coins, {
+    reset: resetCoinAnimation,
+  });
 
   const clearDrafts = forceClearDrafts || shouldClearLocalCardDrafts(prevPayload, payload);
   if (clearDrafts) {
@@ -3067,6 +3089,7 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
 
   syncLearningBankModalState();
   syncFeedbackTriggerBadge();
+  applyCoinEarnAnimation(rootEl, coinEarnSnapshot);
   mountWritingWidgets(payload, { preserveStrokes: preserveWritingStrokes });
   wireEvents(payload);
   applyPostRenderFocus(payload, focusTarget);
@@ -3076,6 +3099,7 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
 window.__KANJI_APP__ = {
   getState: () => currentPayload,
   getAutoAdvance: () => autoAdvanceController.getSnapshot(),
+  getCoinEarnAnimation: () => coinEarnAnimator.getSnapshot(),
   getPads: () => activePads,
   getAnimators: () => activeAnimators,
   getAudioPlayer: () => audioPlayer,
@@ -3125,7 +3149,10 @@ initStateStore()
           snapshotCurrentPadStrokes();
           snapshotReadingDraft();
         }
-        render(nextPayload, { forceClearDrafts: clearDrafts });
+        render(nextPayload, {
+          forceClearDrafts: clearDrafts,
+          resetCoinAnimation: Boolean(meta?.reset),
+        });
       });
     }
   })

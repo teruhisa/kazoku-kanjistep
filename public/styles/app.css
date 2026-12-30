@@ -127,6 +127,8 @@ body.embed-mode .app-shell {
 
 /* Top Navigation Bar */
 .topbar {
+  position: relative;
+  z-index: 20;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2882,8 +2884,25 @@ body[data-companion="corgi"] .progress-fill {
   .companion-avatar-btn,
   .companion-sparkle,
   .auto-advance-fill,
-  .auto-advance-btn {
+  .auto-advance-btn,
+  .coin-wallet-btn,
+  .streak-cal-btn {
     transition: none !important;
+  }
+  .coin-wallet-btn.is-coin-earning,
+  .coin-wallet-btn.is-coin-earning .coin-wallet-icon,
+  .coin-wallet-btn.is-coin-earning .coin-wallet-count,
+  .coin-earn-float {
+    animation: none !important;
+  }
+  .coin-wallet-btn.is-coin-earning {
+    background-color: #FDE68A;
+    border-color: #B45309;
+    box-shadow: 0 0 0 3px #F59E0B;
+  }
+  .coin-earn-float {
+    opacity: 1;
+    transform: translate(-50%, 2px) scale(1);
   }
 }
 
@@ -2943,6 +2962,9 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
 }
 
 .coin-wallet-btn {
+  position: relative;
+  overflow: visible;
+  z-index: 1;
   background: #FEF3C7;
   border: 1.5px solid #D97706;
   color: #78350F;
@@ -2951,6 +2973,125 @@ body[data-mode="writing"] #app [data-testid="rewards-hub-drawer"] * {
 .coin-wallet-btn:hover {
   transform: translateY(-1px);
   background: #FDE68A;
+}
+
+.coin-wallet-icon {
+  display: inline-block;
+  transform-origin: center center;
+}
+
+.coin-wallet-count {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  transform-origin: center center;
+}
+
+.coin-wallet-btn.is-coin-earning {
+  z-index: 2;
+  animation: coinWalletPop 0.65s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.coin-wallet-btn.is-coin-earning .coin-wallet-icon {
+  animation: coinIconBounce 0.65s cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+.coin-wallet-btn.is-coin-earning .coin-wallet-count {
+  animation: coinCountPop 0.5s cubic-bezier(0.22, 1.35, 0.36, 1);
+}
+
+.coin-earn-float {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 50%;
+  transform: translate(-50%, 0) scale(0.9);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #78350F;
+  border: 1.5px solid #F59E0B;
+  color: #FEF3C7;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 4px 12px rgba(120, 53, 15, 0.28);
+  z-index: 5;
+  animation: coinFloatDelta 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes coinWalletPop {
+  0% {
+    transform: scale(1);
+    background-color: #FEF3C7;
+    border-color: #D97706;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.58);
+  }
+  28% {
+    transform: scale(1.16);
+    background-color: #FDE68A;
+    border-color: #B45309;
+    box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.28);
+  }
+  58% {
+    transform: scale(0.96);
+    background-color: #FDE68A;
+    border-color: #B45309;
+    box-shadow: 0 0 0 9px rgba(245, 158, 11, 0);
+  }
+  80% {
+    transform: scale(1.06);
+    background-color: #FEF3C7;
+    border-color: #D97706;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+  100% {
+    transform: scale(1);
+    background-color: #FEF3C7;
+    border-color: #D97706;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+@keyframes coinIconBounce {
+  0% { transform: translateY(0) scale(1) rotate(0deg); }
+  25% { transform: translateY(-4px) scale(1.28) rotate(-14deg); }
+  55% { transform: translateY(-2px) scale(1.18) rotate(14deg); }
+  80% { transform: translateY(0) scale(1.04) rotate(-5deg); }
+  100% { transform: translateY(0) scale(1) rotate(0deg); }
+}
+
+@keyframes coinCountPop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.26); }
+  70% { transform: scale(0.97); }
+  100% { transform: scale(1); }
+}
+
+@keyframes coinFloatDelta {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -4px) scale(0.75);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, 2px) scale(1.08);
+  }
+  32% {
+    opacity: 1;
+    transform: translate(-50%, 5px) scale(1);
+  }
+  72% {
+    opacity: 1;
+    transform: translate(-50%, 14px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 22px) scale(0.92);
+  }
 }
 
 .streak-cal-btn {
