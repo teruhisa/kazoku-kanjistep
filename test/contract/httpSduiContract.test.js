@@ -1531,6 +1531,43 @@ test('Feedback API contract: CSRF/Bearer auth, EGM stage gate, deferred publish-
     await fbDispatcher.kick();
     assert.equal(dispatchedCalls.length, 2);
     assert.equal(fbStore.getById('FB-002').status, 'implementing');
+
+    // 8. LAN / iPad same-host Origin (e.g. Host: 192.168.86.68:3456 + Origin: http://192.168.86.68:3456) is accepted with valid CSRF token
+    const lanRes = await new Promise((resolve, reject) => {
+      const payload = JSON.stringify({
+        description: 'iPad Safari LAN feedback submission test',
+        region: { x: 10, y: 20, width: 120, height: 60, selectionMode: 'click' },
+      });
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: new URL(srv.baseUrl).port,
+          path: '/api/feedback',
+          method: 'POST',
+          headers: {
+            Host: '192.168.86.68:3456',
+            Origin: 'http://192.168.86.68:3456',
+            'Sec-Fetch-Site': 'same-origin',
+            'Content-Type': 'application/json',
+            'X-Feedback-Token': csrfToken,
+            'Content-Length': Buffer.byteLength(payload),
+          },
+        },
+        (res) => {
+          let data = '';
+          res.setEncoding('utf8');
+          res.on('data', (c) => {
+            data += c;
+          });
+          res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(data) }));
+        }
+      );
+      req.on('error', reject);
+      req.end(payload);
+    });
+    assert.equal(lanRes.status, 201);
+    assert.equal(lanRes.body.ok, true);
+    assert.equal(lanRes.body.item.id, 'FB-003');
   } finally {
     await srv.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

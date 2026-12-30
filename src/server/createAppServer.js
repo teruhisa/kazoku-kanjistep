@@ -56,7 +56,34 @@ const MAX_JSON_BODY_BYTES = 512 * 1024;
 const MAX_OVERSIZED_DRAIN_BYTES = 4 * 1024 * 1024;
 const OVERSIZED_DRAIN_GRACE_MS = 150;
 const REQUEST_BASE_ORIGIN = 'http://127.0.0.1';
-const LOCALHOST_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
+const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
+
+function isLoopbackRemoteAddress(addr) {
+  if (typeof addr !== 'string') return false;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function assertLoopbackOnly(req) {
+  const remote = req?.socket?.remoteAddress;
+  if (!isLoopbackRemoteAddress(remote)) {
+    const err = new Error('Worker feedback endpoints are restricted to localhost');
+    err.statusCode = 403;
+    throw err;
+  }
+}
+
+function isAllowedSameHostOrigin(originHeader, hostHeader) {
+  if (typeof originHeader !== 'string' || !originHeader) return false;
+  if (LOCALHOST_ORIGIN_RE.test(originHeader)) return true;
+  if (typeof hostHeader !== 'string' || !hostHeader) return false;
+  try {
+    const parsedOrigin = new URL(originHeader);
+    if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') return false;
+    return parsedOrigin.host.toLowerCase() === hostHeader.trim().toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 function timingSafeStringEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
@@ -74,7 +101,7 @@ function assertLocalJsonFeedbackRequest(req) {
     throw err;
   }
   const origin = req.headers.origin;
-  if (origin !== undefined && !LOCALHOST_ORIGIN_RE.test(String(origin))) {
+  if (origin !== undefined && !isAllowedSameHostOrigin(String(origin), req.headers.host)) {
     const err = new Error('Untrusted Origin header for feedback endpoint');
     err.statusCode = 403;
     throw err;
@@ -574,6 +601,7 @@ export function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/feedback/publish-reload') {
+        assertLoopbackOnly(req);
         assertLocalJsonFeedbackRequest(req);
         const body = await readJsonBody(req);
         const feedbackId = typeof body?.feedbackId === 'string' ? body.feedbackId.trim() : '';
@@ -623,6 +651,7 @@ export function createAppServer({
       }
 
       if (req.method === 'POST' && pathname.startsWith('/api/feedback/') && pathname.endsWith('/status')) {
+        assertLoopbackOnly(req);
         assertLocalJsonFeedbackRequest(req);
         let id;
         try {

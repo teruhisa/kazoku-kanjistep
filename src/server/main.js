@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAppServer } from './createAppServer.js';
@@ -28,9 +29,23 @@ export function computeBuildId(rootDir = ROOT_DIR) {
   return `${sha}-${Date.now().toString(36)}`;
 }
 
+function getLanIpv4Addresses() {
+  const nets = os.networkInterfaces();
+  const addrs = [];
+  for (const entries of Object.values(nets)) {
+    if (!Array.isArray(entries)) continue;
+    for (const entry of entries) {
+      if (entry && entry.family === 'IPv4' && !entry.internal && entry.address) {
+        addrs.push(entry.address);
+      }
+    }
+  }
+  return addrs;
+}
+
 function startWorker() {
   const PORT = Number(process.env.PORT || 3456);
-  const HOST = process.env.HOST || '127.0.0.1';
+  const HOST = process.env.HOST || '0.0.0.0';
   const buildId = computeBuildId(ROOT_DIR);
 
   let server;
@@ -88,8 +103,19 @@ function startWorker() {
   });
 
   server.on('listening', () => {
-    console.log(`Kanji Learner running at http://${HOST}:${PORT} (build ${buildId})`);
-    console.log(`10->3 Design Prototype Studio at http://${HOST}:${PORT}/prototypes`);
+    const localHost = HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST;
+    console.log(`Kanji Learner running at http://${localHost}:${PORT} (build ${buildId})`);
+    if (HOST === '0.0.0.0' || HOST === '::') {
+      for (const ip of getLanIpv4Addresses()) {
+        console.log(`iPad / LAN access at http://${ip}:${PORT}`);
+      }
+      const hostName = os.hostname();
+      if (hostName) {
+        const bonjour = hostName.endsWith('.local') ? hostName : `${hostName}.local`;
+        console.log(`Bonjour / LAN access at http://${bonjour}:${PORT}`);
+      }
+    }
+    console.log(`10->3 Design Prototype Studio at http://${localHost}:${PORT}/prototypes`);
     // Recover any interrupted 'dispatching' items and kick next queued item cleanly
     const recovered = app.feedbackStore.recoverInterruptedDispatching();
     if (recovered > 0) {
