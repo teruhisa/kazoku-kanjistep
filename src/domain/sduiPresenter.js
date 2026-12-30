@@ -29,6 +29,7 @@ import {
   AVAILABLE_SESSION_ORDERS,
   DEFAULT_CHAINED_SESSION_ORDER,
   isChainedSessionOrder,
+  partitionCumulativeGradeItemsVariant,
   partitionGradeItemsDisjoint,
   selectFreshCurriculumPlan,
 } from './sessionPlanner.js';
@@ -285,7 +286,12 @@ export function buildSduiPayload(
           : 'upcoming',
   }));
 
-  const splitMeta = partitionGradeItemsDisjoint(state.grade, { splitFlipped });
+  const includeLowerGrades = state.includeLowerGrades !== false;
+  const splitMeta = partitionCumulativeGradeItemsVariant(state.grade, {
+    variant: splitFlipped ? 1 : 0,
+    splitFlipped: false,
+    includeLowerGrades,
+  });
 
   // Previous-session 復習 summary
   const rawPrevFlagged = state.lastSessionFlagged;
@@ -335,6 +341,7 @@ export function buildSduiPayload(
     grade: state.grade,
     sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
     splitFlipped: state.splitFlipped,
+    includeLowerGrades,
     dailyProgress,
     excludeSignatures: excludeActiveSigs,
     excludeSequenceSignatures: excludeActiveSeqSigs,
@@ -397,9 +404,15 @@ export function buildSduiPayload(
     ctaLabelEn = `Start Session (${dailySessions.nextSetLabelJa})`;
   }
 
-  const modeNoteJaAnnotated = '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）';
+  const lowerGradeRangeJa =
+    state.grade === 2 ? '小1' : state.grade >= 3 ? `小1〜${state.grade - 1}` : '';
+  const modeNoteJaAnnotated =
+    includeLowerGrades && lowerGradeRangeJa
+      ? `小${state.grade}＋${lowerGradeRangeJa}の ふくしゅうを {読|よ}みと{書|か}きで こうごに れんしゅうするよ！`
+      : '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）';
   const homeScreen = {
     active: activeView === 'home',
+    includeLowerGrades,
     hasInProgressSession,
     nextSetHasAlternative: Boolean(nextCurriculumPlan.hasAlternative),
     inProgressSummary: hasInProgressSession
@@ -507,6 +520,7 @@ export function buildSduiPayload(
       source: state.source,
       handPreference: state.handPreference,
       pencilOnly: state.pencilOnly,
+      includeLowerGrades,
       companionMode: companion.mode,
     },
     splitInfo: {

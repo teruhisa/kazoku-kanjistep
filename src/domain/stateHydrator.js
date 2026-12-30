@@ -341,16 +341,23 @@ function sanitizeAttempt(rawAttempt) {
   };
 }
 
-function sanitizeQueueSteps(rawSession, { sessionSource, grade, fallbackMode }) {
+function sanitizeQueueSteps(
+  rawSession,
+  { sessionSource, grade, fallbackMode, includeLowerGrades = true }
+) {
   const seenKeys = new Set();
   const steps = [];
+  const isAllowedGrade = (itemGrade) => {
+    if (sessionSource !== 'curriculum') return true;
+    return includeLowerGrades ? itemGrade <= grade : itemGrade === grade;
+  };
 
   if (Array.isArray(rawSession.queueSteps) && rawSession.queueSteps.length > 0) {
     for (const rawStep of rawSession.queueSteps) {
       if (!isPlainObject(rawStep) || typeof rawStep.itemId !== 'string') continue;
       const item = getItemById(rawStep.itemId);
       if (!item) continue;
-      if (sessionSource === 'curriculum' && item.grade !== grade) continue;
+      if (!isAllowedGrade(item.grade)) continue;
       const stepMode =
         rawStep.mode === 'writing'
           ? 'writing'
@@ -367,7 +374,7 @@ function sanitizeQueueSteps(rawSession, { sessionSource, grade, fallbackMode }) 
       if (typeof id !== 'string') continue;
       const item = getItemById(id);
       if (!item) continue;
-      if (sessionSource === 'curriculum' && item.grade !== grade) continue;
+      if (!isAllowedGrade(item.grade)) continue;
       const key = `${fallbackMode}:${item.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
@@ -396,7 +403,7 @@ function sanitizeSessionSetMeta(rawSess, { sessionSource, resolvedSplitFlipped }
   return { setVariant, setLabelJa };
 }
 
-function sanitizeSavedSessions(rawSaved) {
+function sanitizeSavedSessions(rawSaved, { includeLowerGrades = true } = {}) {
   const out = {};
   if (!isPlainObject(rawSaved)) return out;
 
@@ -429,6 +436,7 @@ function sanitizeSavedSessions(rawSaved) {
       sessionSource: 'curriculum',
       grade,
       fallbackMode,
+      includeLowerGrades,
     });
     if (queueSteps.length === 0 || rawSess.finished) return;
     const currentIndex = Math.min(toNonNegativeInt(rawSess.currentIndex, 0), queueSteps.length - 1);
@@ -502,13 +510,14 @@ export function hydrateLearnerState(
   const designCandidate = sanitizeDesignCandidate(rawState.designCandidate, resolvedDefaultDesign);
   const handPreference = rawState.handPreference === 'left' ? 'left' : 'right';
   const pencilOnly = Boolean(rawState.pencilOnly);
+  const includeLowerGrades = rawState.includeLowerGrades !== false;
   const companionMode = sanitizeCompanionMode(rawState.companionMode);
   const learningBank = sanitizeLearningBank(rawState.learningBank);
   const masteredIds = sanitizeMasteredIds(rawState.masteredIds, learningBank);
   const rewards = sanitizeRewardsState(rawState.rewards);
   const studyHistory = sanitizeStudyHistory(rawState.studyHistory);
   const lastSessionFlagged = sanitizeLastSessionFlagged(rawState.lastSessionFlagged);
-  const savedSessions = sanitizeSavedSessions(rawState.savedSessions);
+  const savedSessions = sanitizeSavedSessions(rawState.savedSessions, { includeLowerGrades });
   const dailyProgress = sanitizeDailyProgress(rawState.dailyProgress, { todayDateKey });
   const studiedSteps = sanitizeStudiedSteps(rawState.studiedSteps, {
     masteredIds,
@@ -552,6 +561,7 @@ export function hydrateLearnerState(
     designCandidate,
     handPreference,
     pencilOnly,
+    includeLowerGrades,
     companionMode,
     learningBank,
     masteredIds,
@@ -636,6 +646,7 @@ export function hydrateLearnerState(
     sessionSource,
     grade: sessionGrade,
     fallbackMode: mode,
+    includeLowerGrades,
   });
 
   if (queueSteps.length === 0) {

@@ -397,6 +397,26 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
       return { ...normalizedState, handPreference: payload.handPreference === 'left' ? 'left' : 'right' };
     case 'set_pencil_only':
       return { ...normalizedState, pencilOnly: Boolean(payload.pencilOnly) };
+    case 'set_include_lower_grades': {
+      const nextInclude = Boolean(payload.includeLowerGrades);
+      const updated = { ...normalizedState, includeLowerGrades: nextInclude };
+      if (
+        normalizedState.session?.source === 'curriculum' &&
+        !normalizedState.session?.finished &&
+        !isDailyLimitReached(dailyProgress, todayDateKey)
+      ) {
+        return startSession(updated, {
+          source: 'curriculum',
+          grade: updated.grade,
+          sessionOrder: updated.sessionOrder,
+          splitFlipped: updated.splitFlipped,
+          activeView: updated.activeView,
+          todayDateKey,
+          nowIso,
+        });
+      }
+      return updated;
+    }
     case 'set_companion_mode': {
       if (!isValidCompanionMode(payload.companionMode)) {
         const err = new Error('companionMode must be one of: none, cat, corgi');
@@ -413,6 +433,7 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
         designCandidate: normalizedState.designCandidate,
         handPreference: normalizedState.handPreference,
         pencilOnly: normalizedState.pencilOnly,
+        includeLowerGrades: normalizedState.includeLowerGrades !== false,
         companionMode: normalizedState.companionMode,
         activeView: 'home',
         todayDateKey,

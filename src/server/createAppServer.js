@@ -37,12 +37,14 @@ import {
   APP_LOGO_CANDIDATES,
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
+  HOME_LAYOUT_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
   isValidAppLogoStyle,
   isValidCatName,
   isValidCoinIconStyle,
   isValidCorgiName,
+  isValidHomeLayout,
   isValidParentKanjiLayout,
 } from '../domain/uiPreferences.js';
 import { FileStateStore } from './stateStore.js';
@@ -609,6 +611,7 @@ export function createAppServer({
           preferences: store.getUiPreferences(),
           coinIconOptions: COIN_ICON_OPTIONS,
           parentKanjiLayoutOptions: PARENT_KANJI_LAYOUT_OPTIONS,
+          homeLayoutOptions: HOME_LAYOUT_OPTIONS,
           appLogoCandidates: APP_LOGO_CANDIDATES,
           topThreeAppLogos: TOP_THREE_APP_LOGOS,
           corgiNameOptions: CORGI_NAME_OPTIONS,
@@ -639,6 +642,12 @@ export function createAppServer({
             return sendJson(res, 400, { ok: false, error: 'Invalid appLogoStyle' });
           }
           patch.appLogoStyle = body.appLogoStyle;
+        }
+        if (body.homeLayout !== undefined) {
+          if (!isValidHomeLayout(body.homeLayout)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid homeLayout' });
+          }
+          patch.homeLayout = body.homeLayout;
         }
         if (body.corgiName !== undefined) {
           if (!isValidCorgiName(body.corgiName)) {

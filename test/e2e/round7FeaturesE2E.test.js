@@ -127,44 +127,63 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
       mobile: false,
     });
 
-    // 1. Kid Home Screen: has custom app logo, mini Corgi SVG button, NO parent-hub grade change button
+    // 1. Kid Home Screen: custom app logo, horizontal layout, NO grade card, NO companion switcher, NO parent buttons
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
     await browser.waitForSelector('[data-testid="home-screen"]');
     const homeCheck = await browser.evaluate(`(() => ({
       hasBrandLogoSvg: Boolean(document.querySelector('[data-testid="app-brand-logo"] svg')),
       hasHomeLogoSvg: Boolean(document.querySelector('[data-testid="home-app-logo"] svg')),
-      hasMiniCorgiSvg: Boolean(document.querySelector('[data-testid="companion-btn-corgi"] .companion-mini-icon-corgi')),
+      hasGradeCard: Boolean(document.querySelector('[data-testid="home-grade-card"]')),
       hasParentChangeGradeBtn: Boolean(document.querySelector('[data-testid="home-change-grade-btn"]')),
       hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
+      homeLayout: document.querySelector('[data-testid="home-screen"]')?.dataset?.homeLayout || '',
     }))()`);
     assert.equal(homeCheck.hasBrandLogoSvg, true);
     assert.equal(homeCheck.hasHomeLogoSvg, true);
-    assert.equal(homeCheck.hasMiniCorgiSvg, true);
+    assert.equal(homeCheck.hasGradeCard, false, 'Kid Home Screen must hide current-grade card');
     assert.equal(homeCheck.hasParentChangeGradeBtn, false, 'Kid Home Screen must have zero parent settings buttons');
-    assert.equal(homeCheck.hasCompanionSwitcher, true);
+    assert.equal(homeCheck.hasCompanionSwitcher, false, 'Mascot switcher must be moved out of kid app to /parent');
+    assert.equal(homeCheck.homeLayout, 'bento-split');
 
-    // Select Corgi on Home Screen -> click Start Session
-    await browser.evaluate(`document.querySelector('[data-testid="companion-btn-corgi"]').click()`);
+    // Configure Corgi mascot from /parent Settings tab -> verify live sync to Kid App!
+    await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
+    await browser.waitForSelector('[data-testid="pp-progress-overview"]');
+    const hasDesignLinkInParent = await browser.evaluate(`Boolean(document.querySelector('a[href*="/design-review"]'))`);
+    assert.equal(hasDesignLinkInParent, false, '/parent must have zero design-selection links');
+
+    await browser.evaluate(`document.querySelector('[data-testid="pp-tab-settings"]').click()`);
+    await browser.waitForSelector('[data-testid="pp-companion-corgi"]');
+    await browser.evaluate(`document.querySelector('[data-testid="pp-companion-corgi"]').click()`);
+    await sleep(200);
+
+    // Return to Kid Home -> Corgi (こむぎ) appears -> Start Session
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
     await browser.waitForSelector('[data-testid="companion-buddy"]');
     await browser.evaluate(`document.querySelector('[data-testid="home-start-session-btn"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
 
-    // 2. Active Study Screen: ZERO 2nd bar (.curriculum-bar), ZERO 3rd bar (.session-order-bar), ZERO companion switcher, has topbar Home button, strolling Corgi!
-    const studyCheck = await browser.evaluate(`(() => ({
-      hasCurriculumBar: Boolean(document.querySelector('.curriculum-bar')),
-      hasOrderBar: Boolean(document.querySelector('.session-order-bar')),
-      hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
-      hasTopbarHomeBtn: Boolean(document.querySelector('[data-testid="app-topbar"] [data-testid="home-nav-btn"]')),
-      isStrolling: document.querySelector('[data-testid="companion-buddy"]')?.classList.contains('is-strolling'),
-      hasMover: Boolean(document.querySelector('[data-testid="companion-mover"]')),
-      overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
-    }))()`);
+    // 2. Active Study Screen: ZERO 2nd bar, ZERO 3rd bar, topbar Home btn, strolling Corgi positioned BELOW question!
+    const studyCheck = await browser.evaluate(`(() => {
+      const sentenceRect = document.querySelector('[data-testid="sentence-display"]')?.getBoundingClientRect();
+      const buddyRect = document.querySelector('[data-testid="companion-buddy"]')?.getBoundingClientRect();
+      return {
+        hasCurriculumBar: Boolean(document.querySelector('.curriculum-bar')),
+        hasOrderBar: Boolean(document.querySelector('.session-order-bar')),
+        hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
+        hasTopbarHomeBtn: Boolean(document.querySelector('[data-testid="app-topbar"] [data-testid="home-nav-btn"]')),
+        isStrolling: document.querySelector('[data-testid="companion-buddy"]')?.classList.contains('is-strolling'),
+        hasMover: Boolean(document.querySelector('[data-testid="companion-mover"]')),
+        buddyBelowSentence: Boolean(sentenceRect && buddyRect && buddyRect.top > sentenceRect.bottom),
+        overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    })()`);
     assert.equal(studyCheck.hasCurriculumBar, false, 'Study screen must hide 2nd row curriculum bar');
     assert.equal(studyCheck.hasOrderBar, false, 'Study screen must hide set-swap / overlap / prev-review row');
-    assert.equal(studyCheck.hasCompanionSwitcher, false, 'Companion switcher must be Home-only');
+    assert.equal(studyCheck.hasCompanionSwitcher, false, 'Companion switcher must be absent in study');
     assert.equal(studyCheck.hasTopbarHomeBtn, true, 'Compact Home button must live in topbar');
     assert.equal(studyCheck.isStrolling, true, 'Mascot must animate strolling while waiting in study session');
     assert.equal(studyCheck.hasMover, true);
+    assert.equal(studyCheck.buddyBelowSentence, true, 'Mascot must sit below the question so prompt is at top');
     assert.equal(studyCheck.overflowX, false);
 
     // 3. Smooth Circular 2s Auto-Advance Timer (ring + moving marker animating continuously via rAF)
@@ -184,16 +203,16 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
       if (app.getState().card?.attempt?.canAdvance) app.dispatchCommand('next_item', {});
       app.dispatchCommand('give_up', {});
     })()`);
-    await sleep(120);
+    await sleep(150);
 
-    // 4. Design Review Studio (/design-review): pick coin, logo, corgi name, layout -> live apply!
+    // 4. Design Review Studio (/design-review): pick coin, logo, corgi name, horizontal home layout -> live apply!
     await browser.send('Page.navigate', { url: `${baseUrl}/design-review` });
-    await browser.waitForSelector('[data-testid="apply-coin-star-gold"]');
+    await browser.waitForSelector('[data-testid="apply-coin-crown-gold"]');
     await browser.evaluate(`(() => {
-      document.querySelector('[data-testid="apply-coin-star-gold"]').click();
+      document.querySelector('[data-testid="apply-coin-crown-gold"]').click();
       document.querySelector('[data-testid="apply-logo-grid-pencil-emblem"]').click();
       document.querySelector('[data-testid="apply-corgi-name-こむぎ"]').click();
-      document.querySelector('[data-testid="apply-layout-kanji-atlas-grid"]').click();
+      document.querySelector('[data-testid="apply-home-layout-cockpit-strip"]').click();
     })()`);
     await sleep(250);
 
@@ -202,25 +221,31 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     await browser.waitForSelector('[data-testid="app-brand-logo"]');
     await sleep(150);
     const appliedCheck = await browser.evaluate(`(() => ({
-      hasStarCoinSvg: Boolean(document.querySelector('.coin-svg-star-gold')),
+      hasCrownCoinSvg: Boolean(document.querySelector('.coin-svg-crown-gold')),
       hasPencilLogoSvg: Boolean(document.querySelector('.app-logo-grid-pencil-emblem')),
       corgiNameText: document.querySelector('.companion-name-pill')?.textContent?.trim() || '',
     }))()`);
-    assert.equal(appliedCheck.hasStarCoinSvg, true, 'Chosen Star Gold coin SVG must apply live in kid app');
+    assert.equal(appliedCheck.hasCrownCoinSvg, true, 'Chosen Crown Gold coin SVG must apply live in kid app');
     assert.equal(appliedCheck.hasPencilLogoSvg, true, 'Chosen Grid Pencil logo SVG must apply live in kid app');
     assert.equal(appliedCheck.corgiNameText, 'こむぎ', 'Chosen Corgi name must apply live in kid app');
 
-    // 5. Dedicated Parent Portal (/parent): Progress Overview + 1,026 MEXT Kanji List + Calendar Tab + Reward Delete + Settings
+    // 5. Dedicated Parent Portal (/parent): Layout A + % Progress Ring Card + On/Kun Breakdown + Calendar + Reward Delete
     await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
     await browser.waitForSelector('[data-testid="pp-progress-overview"]');
     await browser.evaluate(`document.querySelector('[data-testid="pp-tab-kanji"]').click()`);
     await browser.waitForSelector('[data-testid="parent-kanji-coverage"]');
     const parentKanjiCheck = await browser.evaluate(`(() => ({
-      hasAtlasLayout: Boolean(document.querySelector('[data-testid="pk-layout-kanji-atlas-grid"]')),
+      hasLayoutA: Boolean(document.querySelector('[data-testid="pk-layout-weak-first-triage"]')),
+      hasProgressRingCard: Boolean(document.querySelector('[data-testid="pk-progress-ring-card"]')),
+      hasOnKunSummary: Boolean(document.querySelector('[data-testid="pk-onkun-summary"]')),
+      hasLayoutSwitcher: Boolean(document.querySelector('.pk-layout-bar')),
       tileCountG1: document.querySelectorAll('[data-testid="pk-kanji-grid"] button').length,
       hasWeakFilterCount: document.querySelector('[data-testid="pk-filter-weak"]')?.textContent || '',
     }))()`);
-    assert.equal(parentKanjiCheck.hasAtlasLayout, true, 'Selected Layout B must render in /parent');
+    assert.equal(parentKanjiCheck.hasLayoutA, true, 'Parent Portal must use Layout A');
+    assert.equal(parentKanjiCheck.hasProgressRingCard, true, 'Layout A must include Layout B % progress ring card');
+    assert.equal(parentKanjiCheck.hasOnKunSummary, true, 'Parent Portal must display On-yomi / Kun-yomi summary');
+    assert.equal(parentKanjiCheck.hasLayoutSwitcher, false, 'Parent Portal must hide layout design switcher');
     assert.equal(parentKanjiCheck.tileCountG1, 80, 'Grade 1 must list all 80 MEXT kanji');
     assert.match(parentKanjiCheck.hasWeakFilterCount, /にがて \([1-9]/, 'Missed kanji from kid session must show up as weak in /parent');
 

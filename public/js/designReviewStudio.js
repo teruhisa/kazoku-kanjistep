@@ -14,6 +14,7 @@ import {
   APP_LOGO_CANDIDATES,
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
+  HOME_LAYOUT_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
   sanitizeUiPreferences,
@@ -387,6 +388,73 @@ function render() {
         }).join('')}
       </div>
     </section>
+
+    <!-- 5. 3 Horizontal Kid Home Screen Layout Candidates -->
+    <section class="st-section" id="home-layouts">
+      <div class="st-section-head">
+        <h2>🏠 5. 子ども用ホーム画面 横並びレイアウト（3候補）</h2>
+        <span>「つぎのセッション」と「きょうのきろく」を横に並べ、マスコットを下部に配置する3案</span>
+      </div>
+
+      <div class="st-grid-3">
+        ${HOME_LAYOUT_OPTIONS.map((opt) => {
+          const selected = prefs.homeLayout === opt.id;
+          const wireframeHtml =
+            opt.id === 'bento-split'
+              ? `<div style="display:grid;grid-template-columns:1.35fr 1fr;gap:6px;width:100%;font-size:10.5px;font-weight:800;">
+                   <div style="background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;">
+                     <span style="color:#1E3A8A;">📅 きょうの4かい進捗</span>
+                     <span style="background:#2563EB;color:#fff;border-radius:6px;padding:5px 6px;text-align:center;">▶ れんしゅうを はじめる</span>
+                   </div>
+                   <div style="display:flex;flex-direction:column;gap:6px;">
+                     <div style="background:#FEFCE8;border:1.5px solid #FDE047;border-radius:8px;padding:6px;color:#854D0E;">✨ きょうのきろく<br/>🔥 👑 ★</div>
+                     <div style="background:#FFF7ED;border:1.5px solid #FDBA74;border-radius:8px;padding:5px;color:#9A3412;">🐶 こむぎ（右下）</div>
+                   </div>
+                 </div>`
+              : opt.id === 'cockpit-strip'
+                ? `<div style="display:flex;flex-direction:column;gap:6px;width:100%;font-size:10.5px;font-weight:800;">
+                     <div style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-radius:8px;padding:5px 8px;display:flex;justify-content:space-between;color:#0F172A;">
+                       <span>🏷️ タイトル</span><span>📅 1/4かい</span>
+                     </div>
+                     <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:6px;">
+                       <div style="background:#2563EB;color:#fff;border-radius:8px;padding:8px;text-align:center;">▶ はじめる</div>
+                       <div style="background:#FEFCE8;border:1.5px solid #FDE047;border-radius:8px;padding:6px;color:#854D0E;">✨ きろく 🔥👑★</div>
+                     </div>
+                     <div style="background:#FFF7ED;border:1.5px solid #FDBA74;border-radius:8px;padding:5px 8px;color:#9A3412;text-align:center;">🐶 こむぎ（下部ワイド帯）</div>
+                   </div>`
+                : `<div style="display:flex;flex-direction:column;gap:6px;width:100%;font-size:10.5px;font-weight:800;">
+                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                       <div style="background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:8px;padding:7px;color:#1E3A8A;">📅 4かい進捗<br/><span style="display:inline-block;margin-top:4px;background:#2563EB;color:#fff;border-radius:5px;padding:3px 6px;">▶ はじめる</span></div>
+                       <div style="background:#FEFCE8;border:1.5px solid #FDE047;border-radius:8px;padding:7px;color:#854D0E;">✨ きょうのきろく<br/>🔥 / 👑 / ★</div>
+                     </div>
+                     <div style="background:#FFF7ED;border:1.5px solid #FDBA74;border-radius:8px;padding:5px 8px;color:#9A3412;text-align:center;">🐶 こむぎ（下部ゆったり応援）</div>
+                   </div>`;
+          return `
+            <div class="st-choice-card ${selected ? 'is-selected' : ''}" data-testid="home-layout-card-${escapeHtml(opt.id)}">
+              <div class="st-badge-row">
+                <strong>${escapeHtml(opt.labelCode)}：${escapeHtml(opt.nameJa)}</strong>
+                ${
+                  selected
+                    ? '<span class="st-pill is-active">適用中</span>'
+                    : opt.recommended
+                      ? '<span class="st-pill is-rec">おすすめ</span>'
+                      : ''
+                }
+              </div>
+              <div class="st-preview-stage" style="padding:10px;">${wireframeHtml}</div>
+              <p style="margin:0;font-size:12.5px;color:#475569;line-height:1.45;">${escapeHtml(opt.subtitleJa)}</p>
+              <p style="margin:0;font-size:11.5px;color:#1D4ED8;font-weight:700;">💡 ${escapeHtml(opt.strengthJa)}</p>
+              <button type="button"
+                class="btn ${selected ? 'btn-success' : 'btn-primary'}"
+                data-action="apply-home-layout"
+                data-value="${escapeHtml(opt.id)}"
+                data-testid="apply-home-layout-${escapeHtml(opt.id)}">
+                ${selected ? '✅ ホーム画面で適用中' : `${escapeHtml(opt.labelCode)}をホームに適用！`}
+              </button>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>
   `;
 
   rootEl.querySelectorAll('[data-action="apply-coin"]').forEach((btn) => {
@@ -410,6 +478,17 @@ function render() {
       const id = btn.dataset.value;
       const opt = PARENT_KANJI_LAYOUT_OPTIONS.find((o) => o.id === id);
       void applyPatch({ parentKanjiLayout: id }, `漢字リスト画面を「${opt?.labelCode}：${opt?.nameJa}」に変更しました！`);
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="apply-home-layout"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.value;
+      const opt = HOME_LAYOUT_OPTIONS.find((o) => o.id === id);
+      void applyPatch(
+        { homeLayout: id },
+        `子どもホーム画面を「${opt?.labelCode}：${opt?.nameJa}」に変更しました！`
+      );
     });
   });
 

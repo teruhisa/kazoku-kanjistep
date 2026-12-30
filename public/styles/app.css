@@ -6536,3 +6536,156 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   font-size: 11.5px;
   color: #475569;
 }
+
+/* Round 8: On-yomi / Kun-yomi Split Mastery Pills, Mastered Spotlight & Lower-Grade Review Badge */
+.pk-onkun-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.pk-onkun-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #1E293B;
+}
+
+.pk-onkun-pill.is-on {
+  border-color: #93C5FD;
+  background: #EFF6FF;
+  color: #1E3A8A;
+}
+
+.pk-onkun-pill.is-kun {
+  border-color: #86EFAC;
+  background: #F0FDF4;
+  color: #14532D;
+}
+
+.pk-mode-badge.is-na,
+.pk-mini-pill.is-na {
+  background: #F8FAFC;
+  color: #64748B;
+  border: 1px dashed #CBD5E1;
+}
+
+.pk-inspector-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #334155;
+}
+
+.pk-mastered-spotlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.pk-mastered-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1.5px solid #86EFAC;
+  background: #F0FDF4;
+  cursor: pointer;
+  text-align: left;
+  color: #1E293B;
+}
+
+.pk-mastered-card.is-selected {
+  border-color: #2563EB;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+}
+
+.pk-mastered-char {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #FFFFFF;
+  border: 1.5px solid #16A34A;
+  color: #166534;
+  font-size: 22px;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.pk-ledger-head.is-onkun,
+.pk-ledger-row.is-onkun {
+  grid-template-columns: 48px minmax(110px, 1.4fr) 62px 62px 62px;
+}
+
+.lower-grade-review-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  border: 1px solid #F59E0B;
+  color: #92400E;
+  font-family: var(--font-jp);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+/* Horizontal Kid Home Layouts (3 Candidates) & Bottom-Docked Companion Spacing */
+.home-horizontal-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(270px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.home-horizontal-split.is-equal {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.home-right-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.home-cockpit-top {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.home-action-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.home-bottom-companion {
+  margin-top: 2px;
+}
+
+.prompt-pane > .companion-buddy,
+.writing-layout .companion-buddy {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+@media (max-width: 760px) {
+  .home-horizontal-split,
+  .home-horizontal-split.is-equal {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,8 +1,10 @@
 /**
  * Single-responsibility UI renderer: Parent Mode MEXT Kanji Mastery & Weak-Kanji Coverage View.
  *
- * Supports all 3 parent-selectable layout candidates (`weak-first-triage`, `kanji-atlas-grid`,
- * `reading-writing-ledger`) over the same pure `kanjiCoverage` domain payload (1,026 MEXT kanji).
+ * Displays all 1,026 official MEXT elementary kanji with:
+ *  - Progress % ring card (from Layout B) integrated directly into the chosen Layout A (`weak-first-triage`)
+ *  - Clear separate **音読み (On-yomi)**, **訓読み (Kun-yomi)**, and **書き (Writing)** mastery & weak indicators
+ *  - Weak-Kanji Spotlight, Mastered-Kanji summary, clickable tile inspector, and status/On-Kun filter pills
  */
 
 import {
@@ -26,10 +28,11 @@ function statusLabelJa(status) {
   return 'まだ';
 }
 
-function modeSymbolJa(status) {
+function modeSymbolJa(status, hasItems = true) {
   if (status === 'mastered') return { symbol: '◎', label: 'できた', cls: 'is-mastered' };
   if (status === 'weak') return { symbol: '△', label: 'にがて', cls: 'is-weak' };
   if (status === 'studied') return { symbol: '○', label: '出題あり', cls: 'is-studied' };
+  if (!hasItems) return { symbol: '・', label: '問題なし', cls: 'is-na' };
   return { symbol: '―', label: '未出題', cls: 'is-unseen' };
 }
 
@@ -46,27 +49,83 @@ function filterKanjiList(list, filter) {
   if (filter === 'weak') return list.filter((k) => k.status === 'weak');
   if (filter === 'mastered') return list.filter((k) => k.status === 'mastered');
   if (filter === 'studied') return list.filter((k) => k.status !== 'unseen');
+  if (filter === 'onyomi') return list.filter((k) => k.onyomiStatus !== 'unseen' || k.onyomiHasItems);
+  if (filter === 'kunyomi') return list.filter((k) => k.kunyomiStatus !== 'unseen' || k.kunyomiHasItems);
   if (filter === 'unseen') return list.filter((k) => k.status === 'unseen');
   return list;
 }
 
+function renderGradeProgressCard(gradeData) {
+  const studiedPct =
+    gradeData.mextTotal > 0 ? Math.round((gradeData.studiedCount / gradeData.mextTotal) * 100) : 0;
+  const masteredPct =
+    gradeData.mextTotal > 0 ? Math.round((gradeData.masteredCount / gradeData.mextTotal) * 100) : 0;
+  const dashOffset = Math.max(0, 100 - studiedPct);
+  const onSum = gradeData.onyomiSummary || { inPool: 0, studied: 0, mastered: 0, weak: 0 };
+  const kunSum = gradeData.kunyomiSummary || { inPool: 0, studied: 0, mastered: 0, weak: 0 };
+
+  return `
+    <div class="pk-atlas-banner" data-testid="pk-progress-ring-card">
+      <div class="pk-atlas-ring-wrap">
+        <svg class="pk-atlas-ring" viewBox="0 0 48 48" width="60" height="60" aria-hidden="true">
+          <circle cx="24" cy="24" r="19" fill="none" stroke="#E2E8F0" stroke-width="5"/>
+          <circle cx="24" cy="24" r="19" fill="none" stroke="#2563EB" stroke-width="5" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${dashOffset}" stroke-linecap="round" transform="rotate(-90 24 24)"/>
+        </svg>
+        <strong class="pk-atlas-ring-pct" data-testid="pk-progress-pct">${studiedPct}%</strong>
+      </div>
+      <div class="pk-atlas-stats">
+        <div class="pk-atlas-title">${escapeHtml(gradeData.labelJa)} 進捗状況（全${gradeData.mextTotal}字）</div>
+        <div class="pk-atlas-kpis">
+          <span class="pk-kpi is-studied">出題ずみ <strong>${gradeData.studiedCount}字</strong> (${studiedPct}%)</span>
+          <span class="pk-kpi is-mastered">できた <strong>${gradeData.masteredCount}字</strong> (${masteredPct}%)</span>
+          <span class="pk-kpi is-weak">にがて <strong>${gradeData.weakCount}字</strong></span>
+          <span class="pk-kpi is-unseen">まだ <strong>${gradeData.unseenCount}字</strong></span>
+        </div>
+        <div class="pk-onkun-strip" data-testid="pk-onkun-summary">
+          <span class="pk-onkun-pill is-on">
+            <strong>音読み</strong>：出題 ${onSum.studied}・できた ${onSum.mastered}・にがて ${onSum.weak}
+          </span>
+          <span class="pk-onkun-pill is-kun">
+            <strong>訓読み</strong>：出題 ${kunSum.studied}・できた ${kunSum.mastered}・にがて ${kunSum.weak}
+          </span>
+        </div>
+      </div>
+    </div>`;
+}
+
 function renderSelectedInspector(entry) {
   if (!entry) return '';
-  const r = modeSymbolJa(entry.readingStatus);
-  const w = modeSymbolJa(entry.writingStatus);
+  const on = modeSymbolJa(entry.onyomiStatus, entry.onyomiHasItems);
+  const kun = modeSymbolJa(entry.kunyomiStatus, entry.kunyomiHasItems);
+  const w = modeSymbolJa(entry.writingStatus, entry.inCurriculum);
   const reasons = buildReasonChips(entry);
+
+  const onWordsText =
+    entry.onyomiWords && entry.onyomiWords.length > 0
+      ? entry.onyomiWords.map((x) => `${x.vocab}（${x.readingJa}）`).join('・')
+      : '収録なし';
+  const kunWordsText =
+    entry.kunyomiWords && entry.kunyomiWords.length > 0
+      ? entry.kunyomiWords.map((x) => `${x.vocab}（${x.readingJa}）`).join('・')
+      : '収録なし';
+
   return `
     <div class="pk-inspector" data-testid="parent-kanji-inspector">
       <div class="pk-inspector-char is-${escapeHtml(entry.status)}">${escapeHtml(entry.char)}</div>
       <div class="pk-inspector-body">
         <div class="pk-inspector-head">
           <strong>小学${entry.grade}年生・${escapeHtml(statusLabelJa(entry.status))}</strong>
-          ${entry.vocab ? `<span class="pk-inspector-vocab">出題語：${escapeHtml(entry.vocab)}（${escapeHtml(entry.readingJa || '')}）</span>` : '<span class="pk-inspector-vocab">学習データ拡張予定（文科省配当漢字）</span>'}
+          ${entry.vocab ? `<span class="pk-inspector-vocab">代表語：${escapeHtml(entry.vocab)}（${escapeHtml(entry.readingJa || '')}）</span>` : '<span class="pk-inspector-vocab">学習データ拡張予定（文科省配当漢字）</span>'}
         </div>
-        <div class="pk-inspector-modes">
-          <span class="pk-mode-badge ${r.cls}">読み：${r.symbol} ${r.label}</span>
+        <div class="pk-inspector-modes" data-testid="pk-inspector-onkun">
+          <span class="pk-mode-badge ${on.cls}">音読み：${on.symbol} ${on.label}</span>
+          <span class="pk-mode-badge ${kun.cls}">訓読み：${kun.symbol} ${kun.label}</span>
           <span class="pk-mode-badge ${w.cls}">書き：${w.symbol} ${w.label}</span>
           ${reasons.map((tag) => `<span class="pk-reason-chip">${escapeHtml(tag)}</span>`).join('')}
+        </div>
+        <div class="pk-inspector-words">
+          <span><strong>音：</strong>${escapeHtml(onWordsText)}</span>
+          <span><strong>訓：</strong>${escapeHtml(kunWordsText)}</span>
         </div>
       </div>
     </div>`;
@@ -97,11 +156,14 @@ function renderGradeTabs(coverage, activeGrade) {
 }
 
 function renderFilterPills(gradeData, activeFilter) {
+  const onSum = gradeData.onyomiSummary || { inPool: 0 };
+  const kunSum = gradeData.kunyomiSummary || { inPool: 0 };
   const filters = [
     { id: 'all', label: `すべて (${gradeData.mextTotal})` },
     { id: 'weak', label: `にがて (${gradeData.weakCount})` },
     { id: 'mastered', label: `できた (${gradeData.masteredCount})` },
-    { id: 'studied', label: `勉強ずみ (${gradeData.studiedCount})` },
+    { id: 'onyomi', label: `音読み (${onSum.inPool})` },
+    { id: 'kunyomi', label: `訓読み (${kunSum.inPool})` },
     { id: 'unseen', label: `まだ (${gradeData.unseenCount})` },
   ];
   return `
@@ -122,6 +184,16 @@ function renderFilterPills(gradeData, activeFilter) {
     </div>`;
 }
 
+function renderOnKunWritingBadges(k) {
+  const on = modeSymbolJa(k.onyomiStatus, k.onyomiHasItems);
+  const kun = modeSymbolJa(k.kunyomiStatus, k.kunyomiHasItems);
+  const w = modeSymbolJa(k.writingStatus, k.inCurriculum);
+  return `
+    <span class="pk-mini-pill ${on.cls}" title="音読み：${on.label}">音${on.symbol}</span>
+    <span class="pk-mini-pill ${kun.cls}" title="訓読み：${kun.label}">訓${kun.symbol}</span>
+    <span class="pk-mini-pill ${w.cls}" title="書き：${w.label}">書${w.symbol}</span>`;
+}
+
 function renderLayoutA(gradeData, { filter, selectedChar }) {
   const filtered = filterKanjiList(gradeData.kanji, filter);
   const weakCardsHtml =
@@ -131,8 +203,6 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
           ${gradeData.weakKanji
             .slice(0, 12)
             .map((k) => {
-              const r = modeSymbolJa(k.readingStatus);
-              const w = modeSymbolJa(k.writingStatus);
               const reasons = buildReasonChips(k);
               return `
                 <button type="button"
@@ -143,8 +213,7 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
                   <div class="pk-weak-meta">
                     <strong>${escapeHtml(k.vocab || k.char)} <small>${escapeHtml(k.readingJa || '')}</small></strong>
                     <div class="pk-weak-badges">
-                      <span class="pk-mini-pill ${r.cls}">読${r.symbol}</span>
-                      <span class="pk-mini-pill ${w.cls}">書${w.symbol}</span>
+                      ${renderOnKunWritingBadges(k)}
                       ${reasons.slice(0, 2).map((tag) => `<span class="pk-mini-pill is-reason">${escapeHtml(tag)}</span>`).join('')}
                     </div>
                   </div>
@@ -153,14 +222,47 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
             .join('')}
         </div>`;
 
+  const masteredList = gradeData.masteredKanji || [];
+  const masteredHtml =
+    masteredList.length === 0
+      ? `<p class="pk-footnote" style="margin:0;">まだ習得済みの漢字はありません。練習を進めると音読み・訓読み・書きごとに表示されます。</p>`
+      : `<div class="pk-mastered-spotlight-grid" data-testid="pk-mastered-spotlight">
+          ${masteredList
+            .slice(0, 12)
+            .map(
+              (k) => `
+            <button type="button"
+              class="pk-mastered-card ${selectedChar === k.char ? 'is-selected' : ''}"
+              data-action="pk-inspect-char"
+              data-char="${escapeHtml(k.char)}">
+              <span class="pk-mastered-char">${escapeHtml(k.char)}</span>
+              <div class="pk-weak-meta">
+                <strong>${escapeHtml(k.vocab || k.char)} <small>${escapeHtml(k.readingJa || '')}</small></strong>
+                <div class="pk-weak-badges">${renderOnKunWritingBadges(k)}</div>
+              </div>
+            </button>`
+            )
+            .join('')}
+        </div>`;
+
   return `
     <div class="pk-layout pk-layout-triage" data-testid="pk-layout-weak-first-triage">
+      ${renderGradeProgressCard(gradeData)}
+
       <section class="pk-section">
         <div class="pk-section-head">
           <h4>⚠️ いま苦手な漢字（優先復習・${gradeData.weakCount}字）</h4>
-          <span class="pk-section-sub">間違い・ヒント・ギブアップが多い順</span>
+          <span class="pk-section-sub">音読み・訓読み・書き別（△にがて / ◎できた / ―未出題）</span>
         </div>
         ${weakCardsHtml}
+      </section>
+
+      <section class="pk-section">
+        <div class="pk-section-head">
+          <h4>✅ できた漢字（習得済み・${masteredList.length}字）</h4>
+          <span class="pk-section-sub">音・訓・書きの習得内訳つき</span>
+        </div>
+        ${masteredHtml}
       </section>
 
       <section class="pk-section">
@@ -194,31 +296,10 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
 
 function renderLayoutB(gradeData, { filter, selectedChar }) {
   const filtered = filterKanjiList(gradeData.kanji, filter);
-  const studiedPct = gradeData.mextTotal > 0 ? Math.round((gradeData.studiedCount / gradeData.mextTotal) * 100) : 0;
-  const masteredPct = gradeData.mextTotal > 0 ? Math.round((gradeData.masteredCount / gradeData.mextTotal) * 100) : 0;
-  const dashOffset = Math.max(0, 100 - studiedPct);
 
   return `
     <div class="pk-layout pk-layout-atlas" data-testid="pk-layout-kanji-atlas-grid">
-      <div class="pk-atlas-banner">
-        <div class="pk-atlas-ring-wrap">
-          <svg class="pk-atlas-ring" viewBox="0 0 48 48" width="58" height="58" aria-hidden="true">
-            <circle cx="24" cy="24" r="19" fill="none" stroke="#E2E8F0" stroke-width="5"/>
-            <circle cx="24" cy="24" r="19" fill="none" stroke="#2563EB" stroke-width="5" pathLength="100" stroke-dasharray="100" stroke-dashoffset="${dashOffset}" stroke-linecap="round" transform="rotate(-90 24 24)"/>
-          </svg>
-          <strong class="pk-atlas-ring-pct">${studiedPct}%</strong>
-        </div>
-        <div class="pk-atlas-stats">
-          <div class="pk-atlas-title">${escapeHtml(gradeData.labelJa)} 漢字ずかん（全${gradeData.mextTotal}字）</div>
-          <div class="pk-atlas-kpis">
-            <span class="pk-kpi is-studied">出題ずみ <strong>${gradeData.studiedCount}</strong></span>
-            <span class="pk-kpi is-mastered">できた <strong>${gradeData.masteredCount}</strong> (${masteredPct}%)</span>
-            <span class="pk-kpi is-weak">にがて <strong>${gradeData.weakCount}</strong></span>
-            <span class="pk-kpi is-unseen">まだ <strong>${gradeData.unseenCount}</strong></span>
-          </div>
-        </div>
-      </div>
-
+      ${renderGradeProgressCard(gradeData)}
       ${renderFilterPills(gradeData, filter)}
 
       <div class="pk-tile-grid is-atlas" data-testid="pk-kanji-grid">
@@ -252,42 +333,47 @@ function renderLayoutC(gradeData, { filter, selectedChar }) {
       ? studiedList.filter((k) => k.status === 'weak')
       : filter === 'mastered'
         ? studiedList.filter((k) => k.status === 'mastered')
-        : filter === 'unseen'
-          ? []
-          : studiedList;
+        : filter === 'onyomi'
+          ? studiedList.filter((k) => k.onyomiStatus !== 'unseen')
+          : filter === 'kunyomi'
+            ? studiedList.filter((k) => k.kunyomiStatus !== 'unseen')
+            : filter === 'unseen'
+              ? []
+              : studiedList;
 
   return `
     <div class="pk-layout pk-layout-ledger" data-testid="pk-layout-reading-writing-ledger">
+      ${renderGradeProgressCard(gradeData)}
       ${renderFilterPills(gradeData, filter)}
 
       ${
         filter !== 'unseen'
           ? `<div class="pk-ledger-wrap">
-              <div class="pk-ledger-head">
+              <div class="pk-ledger-head is-onkun">
                 <span>漢字</span>
                 <span>出題語</span>
-                <span>読み</span>
+                <span>音読み</span>
+                <span>訓読み</span>
                 <span>書き</span>
-                <span>記録</span>
               </div>
               ${
                 visibleStudied.length === 0
                   ? `<div class="pk-empty-weak">まだこの条件に当てはまる学習済み漢字はありません。</div>`
                   : visibleStudied
                       .map((k) => {
-                        const r = modeSymbolJa(k.readingStatus);
-                        const w = modeSymbolJa(k.writingStatus);
-                        const reasons = buildReasonChips(k);
+                        const on = modeSymbolJa(k.onyomiStatus, k.onyomiHasItems);
+                        const kun = modeSymbolJa(k.kunyomiStatus, k.kunyomiHasItems);
+                        const w = modeSymbolJa(k.writingStatus, k.inCurriculum);
                         return `
                           <button type="button"
-                            class="pk-ledger-row is-${escapeHtml(k.status)} ${selectedChar === k.char ? 'is-selected' : ''}"
+                            class="pk-ledger-row is-onkun is-${escapeHtml(k.status)} ${selectedChar === k.char ? 'is-selected' : ''}"
                             data-action="pk-inspect-char"
                             data-char="${escapeHtml(k.char)}">
                             <span class="pk-ledger-char">${escapeHtml(k.char)}</span>
                             <span class="pk-ledger-vocab">${escapeHtml(k.vocab || '—')} <small>${escapeHtml(k.readingJa || '')}</small></span>
-                            <span class="pk-mode-badge ${r.cls}">${r.symbol}</span>
+                            <span class="pk-mode-badge ${on.cls}">${on.symbol}</span>
+                            <span class="pk-mode-badge ${kun.cls}">${kun.symbol}</span>
                             <span class="pk-mode-badge ${w.cls}">${w.symbol}</span>
-                            <span class="pk-ledger-note">${reasons.length > 0 ? escapeHtml(reasons.join('・')) : k.status === 'mastered' ? 'クリア！' : '出題ずみ'}</span>
                           </button>`;
                       })
                       .join('')
@@ -326,7 +412,7 @@ export function renderParentKanjiCoverageView(
     filter = 'all',
     layout = DEFAULT_PARENT_KANJI_LAYOUT,
     selectedChar = null,
-    showLayoutSwitcher = true,
+    showLayoutSwitcher = false,
   } = {}
 ) {
   if (!kanjiCoverage || !kanjiCoverage.byGrade) return '';
@@ -389,7 +475,7 @@ export function renderParentKanjiCoverageView(
       ${layoutBodyHtml}
 
       <p class="pk-footnote">
-        ※ ${escapeHtml(gradeData.labelJa)}は文部科学省2020年度配当表の全${gradeData.mextTotal}字を表示しています（現在の問題収録：${gradeData.inCurriculumCount}字／枠線付きタイルが収録済み漢字）。
+        ※ ${escapeHtml(gradeData.labelJa)}は文部科学省2020年度配当表の全${gradeData.mextTotal}字を表示しています（現在の問題収録：${gradeData.inCurriculumCount}字／枠線付きタイルが収録済み漢字）。タイルをタップすると音読み・訓読み・書き別の詳細が表示されます。
       </p>
     </div>`;
 }

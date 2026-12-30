@@ -1,11 +1,12 @@
 /**
  * Single-responsibility domain module: Per-Grade MEXT Kanji Mastery & Weak-Kanji Coverage Analyzer.
  *
- * Maps all 1,026 official MEXT 2020 elementary kanji (Grades 1–6) against learner progress:
+ * Maps all 1,026 official MEXT 2020 elementary kanji (Grades 1–6) against learner progress,
+ * separating **音読み (On-yomi)**, **訓読み (Kun-yomi)**, and **書き (Writing)** mastery & weak areas:
  *  - `weak`     : Currently active in `learningBank` (flagged by mistake/hint/give-up/skip)
  *  - `mastered` : Studied & cleanly mastered (and not currently weak)
  *  - `studied`  : Appeared in a study session (attempted/seen, neither weak nor fully mastered)
- *  - `unseen`   : Not yet seen in a study session (also notes `inCurriculum` practice pool status)
+ *  - `unseen`   : Not yet seen in a study session
  */
 
 import {
@@ -19,11 +20,48 @@ import {
 } from './curriculum.js';
 import { makeBankKey } from './reinforcementEngine.js';
 
+/**
+ * Linguistically verified reading classification (`on` = 音読み, `kun` = 訓読み)
+ * for all 72 curriculum reading items across MEXT Grades 1–6.
+ */
+export const KUNYOMI_ITEM_IDS = Object.freeze(
+  new Set([
+    // Grade 1: 花火, 山川, 青空, 右手, 白玉, 子犬, 入口
+    'g1-03',
+    'g1-04',
+    'g1-05',
+    'g1-08',
+    'g1-09',
+    'g1-10',
+    'g1-11',
+    // Grade 2: 春 (はる), 友 (とも), 海風, 星空, 雪国
+    'g2-04',
+    'g2-06',
+    'g2-09',
+    'g2-10',
+    'g2-12',
+    // Grade 3: 橋 (はし)
+    'g3-08',
+    // Grade 4: 大阪, 沖縄
+    'g4-05',
+    'g4-06',
+    // Grade 6: 宝物 (たからもの)
+    'g6-09',
+  ])
+);
+
+export function getReadingKindForItem(item) {
+  if (!item || typeof item.id !== 'string') return 'on';
+  if (item.readingKind === 'kun' || item.readingKind === 'on') return item.readingKind;
+  return KUNYOMI_ITEM_IDS.has(item.id) ? 'kun' : 'on';
+}
+
 function buildCharToItemsIndex() {
   const index = new Map();
   for (const item of getAllCurriculumItems()) {
     const readingPrompt = getReadingPromptForItem(item);
     const writingTargets = getWritingTargetsForItem(item);
+    const readingKind = getReadingKindForItem(item);
     const readingChars = new Set();
     const writingChars = new Set();
 
@@ -35,8 +73,8 @@ function buildCharToItemsIndex() {
     }
     for (const ch of item.targetKanji || []) {
       if (isKanjiCharacter(ch)) {
-        readingChars.add(ch);
-        writingChars.add(ch);
+        if (!item.readingTargetOverride) readingChars.add(ch);
+        if (!item.writingTargetOverride) writingChars.add(ch);
       }
     }
 
@@ -47,6 +85,7 @@ function buildCharToItemsIndex() {
         item,
         readingSurface: readingPrompt?.targetSurface || item.vocab,
         readingExpected: readingPrompt?.expectedReading || item.reading,
+        readingKind,
         hasReading: readingChars.has(ch),
         hasWriting: writingChars.has(ch),
       });
@@ -85,7 +124,12 @@ function collectStudiedStepSet(state) {
   return studied;
 }
 
-function summarizeModeForChar(itemRefs, mode, { studiedSet, masteredIds, learningBank }) {
+function summarizeModeForChar(
+  itemRefs,
+  mode,
+  { studiedSet, masteredIds, learningBank, readingKindFilter = null }
+) {
+  let hasItems = false;
   let hasActiveWeak = false;
   let hasMastered = false;
   let hasStudied = false;
@@ -95,15 +139,23 @@ function summarizeModeForChar(itemRefs, mode, { studiedSet, masteredIds, learnin
   let skipCount = 0;
   let cleanStreak = 0;
   let weakItemId = null;
+  const words = [];
 
   for (const ref of itemRefs) {
-    if (mode === 'reading' && !ref.hasReading) continue;
-    if (mode === 'writing' && !ref.hasWriting) continue;
+    if (mode === 'reading') {
+      if (!ref.hasReading) continue;
+      if (readingKindFilter && ref.readingKind !== readingKindFilter) continue;
+    } else if (!ref.hasWriting) {
+      continue;
+    }
+
+    hasItems = true;
     const stepKey = `${mode}:${ref.item.id}`;
     const bankKey = makeBankKey(ref.item.id, mode);
     const bankEntry = learningBank?.[bankKey] || null;
     const isMastered = Boolean(masteredIds?.[stepKey]);
     const isSeen = studiedSet.has(stepKey) || isMastered || Boolean(bankEntry);
+    const isWeak = Boolean(bankEntry && bankEntry.status === 'active');
 
     if (isSeen) hasStudied = true;
     if (isMastered) hasMastered = true;
@@ -112,12 +164,19 @@ function summarizeModeForChar(itemRefs, mode, { studiedSet, masteredIds, learnin
       hintCount += bankEntry.hintCount || 0;
       giveUpCount += bankEntry.giveUpCount || 0;
       skipCount += bankEntry.skipCount || 0;
-      if (bankEntry.status === 'active') {
+      if (isWeak) {
         hasActiveWeak = true;
         cleanStreak = Math.max(cleanStreak, bankEntry.cleanStreak || 0);
         if (!weakItemId) weakItemId = ref.item.id;
       }
     }
+
+    words.push({
+      itemId: ref.item.id,
+      vocab: ref.readingSurface,
+      readingJa: ref.readingExpected,
+      status: isWeak ? 'weak' : isMastered ? 'mastered' : isSeen ? 'studied' : 'unseen',
+    });
   }
 
   const status = hasActiveWeak
@@ -129,6 +188,7 @@ function summarizeModeForChar(itemRefs, mode, { studiedSet, masteredIds, learnin
         : 'unseen';
 
   return {
+    hasItems,
     status,
     wrongCount,
     hintCount,
@@ -136,6 +196,7 @@ function summarizeModeForChar(itemRefs, mode, { studiedSet, masteredIds, learnin
     skipCount,
     cleanStreak,
     weakItemId,
+    words,
   };
 }
 
@@ -150,6 +211,9 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
   let unseenCount = 0;
   let inCurriculumCount = 0;
 
+  const onyomiSummary = { inPool: 0, studied: 0, mastered: 0, weak: 0 };
+  const kunyomiSummary = { inPool: 0, studied: 0, mastered: 0, weak: 0 };
+
   for (const ch of mextChars) {
     const refs = CHAR_TO_ITEMS_INDEX.get(ch) || [];
     const gradeRefs = refs.filter((r) => r.item.grade === grade);
@@ -162,11 +226,33 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
       masteredIds,
       learningBank,
     });
+    const onyomi = summarizeModeForChar(activeRefs, 'reading', {
+      studiedSet,
+      masteredIds,
+      learningBank,
+      readingKindFilter: 'on',
+    });
+    const kunyomi = summarizeModeForChar(activeRefs, 'reading', {
+      studiedSet,
+      masteredIds,
+      learningBank,
+      readingKindFilter: 'kun',
+    });
     const writing = summarizeModeForChar(activeRefs, 'writing', {
       studiedSet,
       masteredIds,
       learningBank,
     });
+
+    if (onyomi.hasItems) onyomiSummary.inPool += 1;
+    if (onyomi.status !== 'unseen') onyomiSummary.studied += 1;
+    if (onyomi.status === 'mastered') onyomiSummary.mastered += 1;
+    if (onyomi.status === 'weak') onyomiSummary.weak += 1;
+
+    if (kunyomi.hasItems) kunyomiSummary.inPool += 1;
+    if (kunyomi.status !== 'unseen') kunyomiSummary.studied += 1;
+    if (kunyomi.status === 'mastered') kunyomiSummary.mastered += 1;
+    if (kunyomi.status === 'weak') kunyomiSummary.weak += 1;
 
     const isWeak = reading.status === 'weak' || writing.status === 'weak';
     const isMastered = !isWeak && (reading.status === 'mastered' || writing.status === 'mastered');
@@ -210,13 +296,20 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
       inCurriculum,
       readingStatus: reading.status,
       writingStatus: writing.status,
+      onyomiStatus: onyomi.status,
+      onyomiHasItems: onyomi.hasItems,
+      onyomiWords: onyomi.words,
+      kunyomiStatus: kunyomi.status,
+      kunyomiHasItems: kunyomi.hasItems,
+      kunyomiWords: kunyomi.words,
       wrongCount: reading.wrongCount + writing.wrongCount,
       hintCount: reading.hintCount + writing.hintCount,
       giveUpCount: reading.giveUpCount + writing.giveUpCount,
       skipCount: reading.skipCount + writing.skipCount,
       weakScore,
-      vocab: sampleRef ? sampleRef.readingSurface : null,
-      readingJa: sampleRef ? sampleRef.readingExpected : null,
+      vocab: sampleRef ? (sampleRef.hasReading ? sampleRef.readingSurface : sampleRef.item.vocab) : null,
+      readingJa: sampleRef ? (sampleRef.hasReading ? sampleRef.readingExpected : sampleRef.item.reading) : null,
+      readingKind: sampleRef ? sampleRef.readingKind : null,
       meaningEn: sampleRef ? sampleRef.item.vocabMeaningEn : null,
       practiceItemId,
       practiceMode,
@@ -226,6 +319,8 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
   const weakKanji = kanji
     .filter((k) => k.status === 'weak')
     .sort((a, b) => b.weakScore - a.weakScore || a.char.localeCompare(b.char, 'ja'));
+
+  const masteredKanji = kanji.filter((k) => k.status === 'mastered');
 
   return {
     grade,
@@ -237,13 +332,16 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
     masteredCount,
     weakCount,
     unseenCount,
+    onyomiSummary,
+    kunyomiSummary,
     weakKanji,
+    masteredKanji,
     kanji,
   };
 }
 
 /**
- * Computes full Grades 1–6 MEXT kanji mastery & weak-kanji coverage for Parent Mode.
+ * Computes full Grades 1–6 MEXT kanji mastery & weak-kanji coverage (split by 音読み / 訓読み / 書き).
  */
 export function buildKanjiCoverage(state) {
   const studiedSet = collectStudiedStepSet(state);
@@ -256,6 +354,8 @@ export function buildKanjiCoverage(state) {
   let totalMastered = 0;
   let totalWeak = 0;
   let totalInCurriculum = 0;
+  const totalOnyomi = { studied: 0, mastered: 0, weak: 0 };
+  const totalKunyomi = { studied: 0, mastered: 0, weak: 0 };
 
   for (const g of VALID_GRADES) {
     const summary = buildGradeCoverage(g, { studiedSet, masteredIds, learningBank });
@@ -265,6 +365,12 @@ export function buildKanjiCoverage(state) {
     totalMastered += summary.masteredCount;
     totalWeak += summary.weakCount;
     totalInCurriculum += summary.inCurriculumCount;
+    totalOnyomi.studied += summary.onyomiSummary.studied;
+    totalOnyomi.mastered += summary.onyomiSummary.mastered;
+    totalOnyomi.weak += summary.onyomiSummary.weak;
+    totalKunyomi.studied += summary.kunyomiSummary.studied;
+    totalKunyomi.mastered += summary.kunyomiSummary.mastered;
+    totalKunyomi.weak += summary.kunyomiSummary.weak;
   }
 
   return {
@@ -275,6 +381,8 @@ export function buildKanjiCoverage(state) {
       masteredCount: totalMastered,
       weakCount: totalWeak,
       unseenCount: Math.max(0, totalMext - totalStudied),
+      onyomi: totalOnyomi,
+      kunyomi: totalKunyomi,
     },
     byGrade,
   };

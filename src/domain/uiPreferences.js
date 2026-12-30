@@ -8,8 +8,36 @@
 export const DEFAULT_COIN_ICON_STYLE = 'crown-gold';
 export const DEFAULT_PARENT_KANJI_LAYOUT = 'weak-first-triage';
 export const DEFAULT_APP_LOGO_STYLE = 'grid-pencil-emblem';
+export const DEFAULT_HOME_LAYOUT = 'bento-split';
 export const DEFAULT_CORGI_NAME = 'こむぎ';
 export const DEFAULT_CAT_NAME = 'もこ';
+
+export const HOME_LAYOUT_OPTIONS = Object.freeze([
+  Object.freeze({
+    id: 'bento-split',
+    labelCode: '案1',
+    nameJa: '左右2カラム・スタートダッシュ',
+    subtitleJa: '左に「きょうの4かい進捗＋はじめるボタン」、右に「きょうのきろく＋マスコット」を横並び配置',
+    strengthJa: 'iPad横画面でスクロールゼロ！始めるボタンと記録がひと目で並ぶ王道バランス',
+    recommended: true,
+  }),
+  Object.freeze({
+    id: 'cockpit-strip',
+    labelCode: '案2',
+    nameJa: '横長3ブロック・コックピット',
+    subtitleJa: '上段にタイトル＆4かい進捗バーを横1列、中段に「はじめる」と「きろく」を左右分割、下段にマスコット帯',
+    strengthJa: '情報密度がすっきり整理され、次にやる行動がくっきり目立つモダン構成',
+    recommended: false,
+  }),
+  Object.freeze({
+    id: 'poster-columns',
+    labelCode: '案3',
+    nameJa: 'ワイド2カード＋下部マスコット',
+    subtitleJa: '上段に「つぎのセッション」と「きょうのきろく（大カード）」を均等2列、下部にマスコット専用エリア',
+    strengthJa: '記録カードも大きく見やすく、こむぎ・もこが下部でゆったり応援するレイアウト',
+    recommended: false,
+  }),
+]);
 
 export const CORGI_NAME_OPTIONS = Object.freeze([
   Object.freeze({
@@ -215,6 +243,7 @@ const VALID_COIN_STYLES = new Set([
 
 const VALID_PARENT_KANJI_LAYOUTS = new Set(PARENT_KANJI_LAYOUT_OPTIONS.map((opt) => opt.id));
 const VALID_APP_LOGO_STYLES = new Set(['classic', ...APP_LOGO_CANDIDATES.map((opt) => opt.id)]);
+const VALID_HOME_LAYOUTS = new Set(HOME_LAYOUT_OPTIONS.map((opt) => opt.id));
 const VALID_CORGI_NAMES = new Set([
   'あかしろコーギー',
   DEFAULT_CORGI_NAME,
@@ -267,12 +296,22 @@ export function sanitizeCatName(raw, fallback = DEFAULT_CAT_NAME) {
   return isValidCatName(fallback) ? fallback : DEFAULT_CAT_NAME;
 }
 
+export function isValidHomeLayout(raw) {
+  return typeof raw === 'string' && VALID_HOME_LAYOUTS.has(raw);
+}
+
+export function sanitizeHomeLayout(raw, fallback = DEFAULT_HOME_LAYOUT) {
+  if (isValidHomeLayout(raw)) return raw;
+  return isValidHomeLayout(fallback) ? fallback : DEFAULT_HOME_LAYOUT;
+}
+
 export function sanitizeUiPreferences(raw) {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return {
     coinIconStyle: sanitizeCoinIconStyle(obj.coinIconStyle, DEFAULT_COIN_ICON_STYLE),
     parentKanjiLayout: sanitizeParentKanjiLayout(obj.parentKanjiLayout, DEFAULT_PARENT_KANJI_LAYOUT),
     appLogoStyle: sanitizeAppLogoStyle(obj.appLogoStyle, DEFAULT_APP_LOGO_STYLE),
+    homeLayout: sanitizeHomeLayout(obj.homeLayout, DEFAULT_HOME_LAYOUT),
     corgiName: sanitizeCorgiName(obj.corgiName, DEFAULT_CORGI_NAME),
     catName: sanitizeCatName(obj.catName, DEFAULT_CAT_NAME),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : null,

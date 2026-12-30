@@ -123,6 +123,7 @@ async function refreshUiPreferencesFromServer() {
       nextPrefs.coinIconStyle !== uiPrefs.coinIconStyle ||
       nextPrefs.appLogoStyle !== uiPrefs.appLogoStyle ||
       nextPrefs.parentKanjiLayout !== uiPrefs.parentKanjiLayout ||
+      nextPrefs.homeLayout !== uiPrefs.homeLayout ||
       nextPrefs.corgiName !== uiPrefs.corgiName ||
       nextPrefs.catName !== uiPrefs.catName;
     uiPrefs = nextPrefs;
@@ -1957,20 +1958,29 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
   const showRomajiPreview = hasReadingInput && containsRomaji(inputValue);
   const romajiPreviewKana = showRomajiPreview ? romajiToHiragana(inputValue) : '';
 
+  const isLowerGradeReview =
+    payload.sessionProgress?.source === 'curriculum' &&
+    Number.isInteger(card.itemGrade) &&
+    card.itemGrade < payload.preferences.grade;
+  const reviewPillHtml = isLowerGradeReview
+    ? `<span class="lower-grade-review-pill" data-testid="lower-grade-review-pill">${renderUiJa(`小${card.itemGrade}の ふくしゅう`, effectiveGrade)}</span>`
+    : '';
   const eyebrowHtml = BUILDER_MODE || EMBED_MODE
     ? `<div class="card-eyebrow">
          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
            ✓ ${escapeHtml(card.sentence.furiganaRuleLabelJa || `${card.sentence.effectiveGrade}年生より上の かんじに ふりがなが つくよ`)}（${card.sentence.stats.outOfGradeCount}こ）
          </span>
          <span class="furigana-rule-pill">たいしょう：小学${card.itemGrade}年・読み</span>
+         ${reviewPillHtml}
        </div>`
-    : '';
+    : reviewPillHtml
+      ? `<div class="card-eyebrow">${reviewPillHtml}</div>`
+      : '';
 
   return `
     <main class="practice-stage reading-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="reading-card">
         ${eyebrowHtml}
-        ${renderCompanionBuddy(payload.companion, effectiveGrade)}
 
         <div class="sentence-box" data-testid="sentence-display">
           <div class="sentence-box-row">
@@ -2063,6 +2073,7 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
             </button>
           </div>
         </div>
+        ${renderCompanionBuddy(payload.companion, effectiveGrade)}
       </section>
     </main>`;
 }
@@ -2110,6 +2121,13 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
     })
     .join('');
 
+  const isLowerGradeReview =
+    payload.sessionProgress?.source === 'curriculum' &&
+    Number.isInteger(card.itemGrade) &&
+    card.itemGrade < payload.preferences.grade;
+  const reviewPillHtml = isLowerGradeReview
+    ? `<span class="lower-grade-review-pill" data-testid="lower-grade-review-pill">${renderUiJa(`小${card.itemGrade}の ふくしゅう`, effectiveGrade)}</span>`
+    : '';
   const showSwap = designSlug === 'pencil-workbench';
   const eyebrowHtml = BUILDER_MODE || EMBED_MODE
     ? `<div class="card-eyebrow">
@@ -2117,9 +2135,11 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
            ✓ ${escapeHtml(card.sentence.furiganaRuleLabelJa || `${card.sentence.effectiveGrade}年生より上の かんじに ふりがなが つくよ`)}
          </span>
          <span class="furigana-rule-pill" data-testid="writing-target-header">かくことば：「${escapeHtml(card.targetReading)}」</span>
+         ${reviewPillHtml}
        </div>`
     : `<div class="card-eyebrow kid-eyebrow">
          <span class="furigana-rule-pill" data-testid="writing-target-header">✏️ 「${escapeHtml(card.targetReading)}」を かこう</span>
+         ${reviewPillHtml}
        </div>`;
 
   const strokeTabsHtml = ex.showStrokeOrderDemo
@@ -2144,7 +2164,6 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
     <main class="practice-stage writing-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="writing-prompt-pane">
         ${eyebrowHtml}
-        ${renderCompanionBuddy(payload.companion, effectiveGrade)}
 
         <div class="sentence-box" data-testid="sentence-display">
           <div class="sentence-box-row">
@@ -2290,6 +2309,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                </div>`
             : ''
         }
+        ${renderCompanionBuddy(payload.companion, effectiveGrade)}
       </section>
     </main>`;
 }
@@ -2441,8 +2461,8 @@ function renderHomeScreen(payload) {
   } else {
     const labelHtml =
       daily.sessionsCompletedToday > 0
-        ? `▶ つぎの セットを はじめる（${escapeHtml(daily.nextSetLabelJa)}）`
-        : `▶ れんしゅうを はじめる（${escapeHtml(daily.nextSetLabelJa)}）`;
+        ? `▶ ${renderUiJa(`つぎの セットを はじめる（${daily.nextSetLabelJa}）`, grade)}`
+        : `▶ ${renderUiJa(`れんしゅうを はじめる（${daily.nextSetLabelJa}）`, grade)}`;
     ctaHtml = `
       <div class="home-cta-group">
         <button type="button"
@@ -2457,122 +2477,170 @@ function renderHomeScreen(payload) {
                  class="btn btn-hint home-secondary-cta"
                  data-action="start-previous-review"
                  data-testid="home-previous-review-btn">
-                 🔁 まえの れんしゅう（${prevReview.count}もん）
+                 🔁 ${renderUiJa(`まえの れんしゅう（${prevReview.count}もん）`, grade)}
                </button>`
             : quick.bankActiveCount > 0
               ? `<button type="button"
                    class="btn btn-hint home-secondary-cta"
                    data-action="toggle-bank"
                    data-testid="home-practice-bank-btn">
-                   ★ れんしゅうリストから やる（${quick.bankActiveCount}もん）
+                   ★ ${renderUiJa(`れんしゅうリストから やる（${quick.bankActiveCount}もん）`, grade)}
                  </button>`
               : ''
         }
       </div>`;
   }
 
-  return `
-    <main class="home-screen" data-testid="home-screen" tabindex="-1">
-      <section class="card home-hero-card">
-        <div class="home-hero-head">
-          <div class="home-hero-brand">
-            <div class="home-hero-logo" data-testid="home-app-logo">${renderAppLogoSvg(uiPrefs.appLogoStyle, { size: 52 })}</div>
-            <div class="home-hero-copy">
-              <h2 class="home-title">${renderUiJa('きょうの かんじ れんしゅう', grade)}</h2>
-              <p class="home-mode-note" data-testid="home-mode-note">
-                ${renderUiJa(home.modeNoteJaAnnotated || '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）', grade)}
-              </p>
+  const homeLayoutSlug = uiPrefs.homeLayout || 'bento-split';
+  const companionBottomHtml = renderCompanionBuddy(payload.companion, grade, { isHome: true });
+
+  const dailyProgressCardHtml = `
+    <div class="home-daily-card ${daily.dailyLimitReached ? 'is-complete' : ''}" data-testid="home-daily-progress">
+      <div class="home-daily-head">
+        <span class="home-daily-title">📅 ${renderUiJa('きょうの れんしゅう', grade)}</span>
+        <strong class="home-daily-count" data-testid="home-daily-count">${renderUiJa(`${daily.sessionsCompletedToday} / ${daily.limit} かい`, grade)}</strong>
+      </div>
+      ${renderDailySlotsMarkup(displayDaily, { compact: false })}
+      <p class="home-daily-message" data-testid="home-daily-status-message">
+        ${renderUiJa(daily.statusMessageJaAnnotated || daily.statusMessageJa, grade)}
+      </p>
+    </div>`;
+
+  const statsCardHtml = `
+    <div class="card home-summary-card" data-testid="home-stats-card">
+      <div class="home-card-head">
+        <h3 class="home-card-title">✨ ${renderUiJa('きょうの きろく', grade)}</h3>
+      </div>
+      <div class="home-kpi-row">
+        ${
+          BUILDER_MODE
+            ? `<button type="button"
+                 class="home-kpi-btn"
+                 data-action="open-rewards-hub"
+                 data-hub-tab="calendar"
+                 data-testid="home-stat-streak">
+                 <span aria-hidden="true">🔥</span>
+                 <strong>${quick.currentStreak}日</strong>
+                 <small>${renderUiJa('れんぞく', grade)}</small>
+               </button>`
+            : `<div class="home-kpi-btn is-static" data-testid="home-stat-streak">
+                 <span aria-hidden="true">🔥</span>
+                 <strong>${quick.currentStreak}日</strong>
+                 <small>${renderUiJa('れんぞく', grade)}</small>
+               </div>`
+        }
+        <button type="button"
+          class="home-kpi-btn"
+          data-action="open-student-rewards"
+          data-testid="home-stat-coins">
+          ${renderCoin(20)}
+          <strong>${quick.coins}</strong>
+          <small>コイン</small>
+        </button>
+        <button type="button"
+          class="home-kpi-btn"
+          data-action="toggle-bank"
+          data-testid="home-stat-bank">
+          <span aria-hidden="true">★</span>
+          <strong>${quick.bankActiveCount}</strong>
+          <small>${renderUiJa('れんしゅう', grade)}</small>
+        </button>
+      </div>
+    </div>`;
+
+  const builderGradeCardHtml = BUILDER_MODE
+    ? `<div class="card home-summary-card" data-testid="home-grade-card">
+         <div class="home-card-head">
+           <h3 class="home-card-title">🎒 いまの ${renderUiJa('{学年|がくねん}', grade)}</h3>
+           <strong class="home-grade-badge">${escapeHtml(activeGrade.labelJa)}</strong>
+         </div>
+         <p class="home-card-meta">
+           ${renderUiJa(`かんじ ${activeGrade.mextKanjiCount}{字|じ}・1セット ${activeGrade.practiceItemCount}もん`, grade)}
+         </p>
+         <div class="home-grade-chips" aria-label="小学1〜6年生 いちらん">
+           ${gradeChipsHtml}
+         </div>
+         <button type="button"
+           class="btn home-card-action-btn"
+           data-action="open-rewards-hub"
+           data-hub-tab="grade"
+           data-testid="home-change-grade-btn"
+           aria-label="おとな — おとなページを ひらいて 学年を かえる">
+           <span aria-hidden="true">🔒</span>
+           <span>おとな（学年を かえる）</span>
+         </button>
+       </div>`
+    : '';
+
+  const brandHeadHtml = `
+    <div class="home-hero-head">
+      <div class="home-hero-brand">
+        <div class="home-hero-logo" data-testid="home-app-logo">${renderAppLogoSvg(uiPrefs.appLogoStyle, { size: 52 })}</div>
+        <div class="home-hero-copy">
+          <h2 class="home-title">${renderUiJa('きょうの かんじ れんしゅう', grade)}</h2>
+          <p class="home-mode-note" data-testid="home-mode-note">
+            ${renderUiJa(home.modeNoteJaAnnotated || '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）', grade)}
+          </p>
+        </div>
+      </div>
+      ${BUILDER_MODE ? renderCompanionSwitcher(payload) : ''}
+    </div>`;
+
+  if (homeLayoutSlug === 'cockpit-strip') {
+    return `
+      <main class="home-screen home-layout-cockpit-strip" data-testid="home-screen" data-home-layout="cockpit-strip" tabindex="-1">
+        <section class="card home-cockpit-top">
+          ${brandHeadHtml}
+          ${dailyProgressCardHtml}
+        </section>
+        <div class="home-horizontal-split">
+          <section class="card home-action-panel" data-testid="home-primary-cta-area">
+            ${ctaHtml}
+          </section>
+          ${statsCardHtml}
+        </div>
+        ${builderGradeCardHtml}
+        ${companionBottomHtml ? `<div class="home-bottom-companion">${companionBottomHtml}</div>` : ''}
+      </main>`;
+  }
+
+  if (homeLayoutSlug === 'poster-columns') {
+    return `
+      <main class="home-screen home-layout-poster-columns" data-testid="home-screen" data-home-layout="poster-columns" tabindex="-1">
+        <div class="home-horizontal-split is-equal">
+          <section class="card home-hero-card">
+            ${brandHeadHtml}
+            ${dailyProgressCardHtml}
+            <div class="home-cta-area" data-testid="home-primary-cta-area">
+              ${ctaHtml}
             </div>
-          </div>
-          ${renderCompanionSwitcher(payload)}
-        </div>
-
-        ${renderCompanionBuddy(payload.companion, grade, { isHome: true })}
-
-        <div class="home-daily-card ${daily.dailyLimitReached ? 'is-complete' : ''}" data-testid="home-daily-progress">
-          <div class="home-daily-head">
-            <span class="home-daily-title">📅 きょうの れんしゅう</span>
-            <strong class="home-daily-count" data-testid="home-daily-count">${daily.sessionsCompletedToday} / ${daily.limit} かい</strong>
-          </div>
-          ${renderDailySlotsMarkup(displayDaily, { compact: false })}
-          <p class="home-daily-message" data-testid="home-daily-status-message">
-            ${renderUiJa(daily.statusMessageJaAnnotated || daily.statusMessageJa, grade)}
-          </p>
-        </div>
-
-        <div class="home-cta-area" data-testid="home-primary-cta-area">
-          ${ctaHtml}
-        </div>
-      </section>
-
-      <section class="home-summary-grid" aria-label="がくしゅうの まとめ">
-        <div class="card home-summary-card" data-testid="home-grade-card">
-          <div class="home-card-head">
-            <h3 class="home-card-title">🎒 いまの ${renderUiJa('{学年|がくねん}', grade)}</h3>
-            <strong class="home-grade-badge">${escapeHtml(activeGrade.labelJa)}</strong>
-          </div>
-          <p class="home-card-meta">
-            ${renderUiJa(`かんじ ${activeGrade.mextKanjiCount}{字|じ}・1セット ${activeGrade.practiceItemCount}もん`, grade)}
-          </p>
-          <div class="home-grade-chips" aria-label="小学1〜6年生 いちらん">
-            ${gradeChipsHtml}
-          </div>
-          ${
-            BUILDER_MODE
-              ? `<button type="button"
-                   class="btn home-card-action-btn"
-                   data-action="open-rewards-hub"
-                   data-hub-tab="grade"
-                   data-testid="home-change-grade-btn"
-                   aria-label="おとな — おとなページを ひらいて 学年を かえる">
-                   <span aria-hidden="true">🔒</span>
-                   <span>おとな（学年を かえる）</span>
-                 </button>`
-              : ''
-          }
-        </div>
-
-        <div class="card home-summary-card" data-testid="home-stats-card">
-          <div class="home-card-head">
-            <h3 class="home-card-title">✨ きょうの きろく</h3>
-          </div>
-          <div class="home-kpi-row">
-            ${
-              BUILDER_MODE
-                ? `<button type="button"
-                     class="home-kpi-btn"
-                     data-action="open-rewards-hub"
-                     data-hub-tab="calendar"
-                     data-testid="home-stat-streak">
-                     <span aria-hidden="true">🔥</span>
-                     <strong>${quick.currentStreak}日</strong>
-                     <small>れんぞく</small>
-                   </button>`
-                : `<div class="home-kpi-btn is-static" data-testid="home-stat-streak">
-                     <span aria-hidden="true">🔥</span>
-                     <strong>${quick.currentStreak}日</strong>
-                     <small>れんぞく</small>
-                   </div>`
-            }
-            <button type="button"
-              class="home-kpi-btn"
-              data-action="open-student-rewards"
-              data-testid="home-stat-coins">
-              ${renderCoin(20)}
-              <strong>${quick.coins}</strong>
-              <small>コイン</small>
-            </button>
-            <button type="button"
-              class="home-kpi-btn"
-              data-action="toggle-bank"
-              data-testid="home-stat-bank">
-              <span aria-hidden="true">★</span>
-              <strong>${quick.bankActiveCount}</strong>
-              <small>れんしゅう</small>
-            </button>
+          </section>
+          <div class="home-right-stack">
+            ${statsCardHtml}
+            ${builderGradeCardHtml}
           </div>
         </div>
-      </section>
+        ${companionBottomHtml ? `<div class="home-bottom-companion">${companionBottomHtml}</div>` : ''}
+      </main>`;
+  }
+
+  // Default: 案1 `bento-split` (Left = Start/Daily Progress, Right = Today's Stats + Bottom Companion)
+  return `
+    <main class="home-screen home-layout-bento-split" data-testid="home-screen" data-home-layout="bento-split" tabindex="-1">
+      <div class="home-horizontal-split">
+        <section class="card home-hero-card">
+          ${brandHeadHtml}
+          ${dailyProgressCardHtml}
+          <div class="home-cta-area" data-testid="home-primary-cta-area">
+            ${ctaHtml}
+          </div>
+        </section>
+        <div class="home-right-stack">
+          ${statsCardHtml}
+          ${builderGradeCardHtml}
+          ${companionBottomHtml}
+        </div>
+      </div>
     </main>`;
 }
 

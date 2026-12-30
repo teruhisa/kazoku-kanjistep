@@ -8,11 +8,15 @@ import { createInitialAppState, startSession } from '../../src/domain/sessionEng
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
 import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
-import { buildKanjiCoverage } from '../../src/domain/kanjiCoverage.js';
+import { buildKanjiCoverage, getReadingKindForItem } from '../../src/domain/kanjiCoverage.js';
+import { partitionCumulativeGradeItemsVariant, selectFreshCurriculumPlan } from '../../src/domain/sessionPlanner.js';
+import { upgradeLearnedKanjiForGrade, renderGradeAwareUiJaHtml } from '../../src/domain/uiFurigana.js';
+import { getItemById } from '../../src/domain/curriculum.js';
 import {
   APP_LOGO_CANDIDATES,
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
+  HOME_LAYOUT_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
   sanitizeUiPreferences,
@@ -337,4 +341,107 @@ test('Round 7: createLearnerSyncClient persists revision, coalesces rapid pushes
   });
   await resetClient.pull({ allowInitialSeed: false });
   assert.equal(resetClient.getRevision(), 0, 'Downward server reset must align persisted revision back to 0');
+});
+
+test('Round 8: Cumulative lower-grade spiral mixing for Grades 2–6 preserves 0 kanji overlap, 6R+6W=12, and includes lower grades', () => {
+  for (const grade of [2, 3, 4, 5, 6]) {
+    const split = partitionCumulativeGradeItemsVariant(grade, { variant: 0, includeLowerGrades: true });
+    assert.equal(split.overlapKanji.length, 0, `Grade ${grade} spiral split must have 0 kanji overlap`);
+    assert.equal(split.readingItems.length, 6);
+    assert.equal(split.writingItems.length, 6);
+    const lowerCount = [...split.readingItems, ...split.writingItems].filter((it) => it.grade < grade).length;
+    assert.ok(lowerCount >= 4, `Grade ${grade} must include >= 4 lower-grade review items (got ${lowerCount})`);
+  }
+
+  // Specifically verify Grade 3 mixes both Grade 2 and Grade 1 items AND survives stateHydrator round-trip!
+  const g3Plan = selectFreshCurriculumPlan({ grade: 3, sessionOrder: 'interleaved', includeLowerGrades: true });
+  const gradesPresent = new Set(g3Plan.queueSteps.map((s) => getItemById(s.itemId).grade));
+  assert.ok(gradesPresent.has(3), 'Grade 3 session must include Grade 3 items');
+  assert.ok(gradesPresent.has(2), 'Grade 3 session must include Grade 2 review items');
+  assert.ok(gradesPresent.has(1), 'Grade 3 session must include Grade 1 review items');
+
+  // Hydration round-trip for Grades 2–6 must preserve all 12 items including lower-grade items
+  for (const grade of [2, 3, 4, 5, 6]) {
+    const raw = createInitialAppState({ grade });
+    const hydrated = hydrateLearnerState(raw);
+    assert.equal(hydrated.session.queueSteps.length, 12, `Hydrated Grade ${grade} session must keep all 12 items`);
+    const lowerSurvived = hydrated.session.queueSteps.filter((s) => getItemById(s.itemId).grade < grade).length;
+    assert.ok(lowerSurvived >= 4, `Hydrated Grade ${grade} session must preserve lower-grade review items`);
+  }
+
+  // Toggle off via commandDispatcher produces current-grade-only items and hydrates cleanly
+  let st = createInitialAppState({ grade: 3 });
+  st = hydrateLearnerState(applyCommand(st, 'set_include_lower_grades', { includeLowerGrades: false }));
+  assert.equal(st.includeLowerGrades, false);
+  const onlyG3 = st.session.queueSteps.every((s) => getItemById(s.itemId).grade === 3);
+  assert.equal(onlyG3, true);
+});
+
+test('Round 8: Per-kanji On-yomi / Kun-yomi split tracking, Layout A % progress ring card, and grade-adaptive Kanji UI upgrades', () => {
+  // Verify On/Kun reading classification
+  assert.equal(getReadingKindForItem({ id: 'g1-01' }), 'on'); // 学校
+  assert.equal(getReadingKindForItem({ id: 'g1-04' }), 'kun'); // 山川
+
+  // Mark g1-01 (学校 - 音読み) mastered, and g1-04 (山川 - 訓読み) weak
+  let state = createInitialAppState({ grade: 1, mode: 'reading' });
+  state = {
+    ...state,
+    masteredIds: { 'reading:g1-01': true },
+    studiedSteps: { 'reading:g1-01': true, 'reading:g1-04': true },
+    learningBank: {
+      'reading:g1-04': {
+        key: 'reading:g1-04',
+        itemId: 'g1-04',
+        mode: 'reading',
+        grade: 1,
+        status: 'active',
+        box: 1,
+        cleanStreak: 0,
+        wrongCount: 2,
+        hintCount: 1,
+        giveUpCount: 0,
+        skipCount: 0,
+      },
+    },
+  };
+  const cov = buildKanjiCoverage(state);
+  const gaku = cov.byGrade[1].kanji.find((k) => k.char === '学');
+  const yama = cov.byGrade[1].kanji.find((k) => k.char === '山');
+  assert.equal(gaku.onyomiStatus, 'mastered');
+  assert.equal(yama.kunyomiStatus, 'weak');
+  assert.ok(cov.byGrade[1].onyomiSummary.mastered >= 2);
+  assert.ok(cov.byGrade[1].kunyomiSummary.weak >= 2);
+
+  // Layout A renders Layout B's % progress ring card + On/Kun summary + On/Kun badges
+  const htmlA = renderParentKanjiCoverageView(cov, { activeGrade: 1, layout: 'weak-first-triage', selectedChar: '山' });
+  assert.ok(htmlA.includes('data-testid="pk-progress-ring-card"'));
+  assert.ok(htmlA.includes('data-testid="pk-onkun-summary"'));
+  assert.ok(htmlA.includes('音読み：'));
+  assert.ok(htmlA.includes('訓読み：'));
+  assert.ok(htmlA.includes('音読み'));
+  assert.ok(htmlA.includes('訓読み'));
+
+  // Grade-adaptive Kanji UI upgrades (preserving quoted readings & avoiding auxiliary/substring bugs!)
+  assert.equal(upgradeLearnedKanjiForGrade('きょうの かんじ れんしゅう', 1), 'きょうの かんじ れんしゅう');
+  assert.equal(upgradeLearnedKanjiForGrade('きょうの かんじ れんしゅう', 2), '今日の かんじ れんしゅう');
+  assert.equal(upgradeLearnedKanjiForGrade('きょうの かんじ れんしゅう', 3), '今日の 漢字 練習');
+  assert.equal(upgradeLearnedKanjiForGrade('えいご きろく れんぞく', 4), '英語 記録 連続');
+  assert.equal(upgradeLearnedKanjiForGrade('せいかい ふくしゅう', 5), '正解 復習');
+  assert.equal(
+    upgradeLearnedKanjiForGrade('こたえは「もんだい」（問題）。れんしゅうリストに いれたよ！', 3),
+    '答えは「もんだい」（問題）。練習リストに いれたよ！',
+    'Quoted hiragana reading answer must NEVER be converted to Kanji'
+  );
+  assert.equal(
+    upgradeLearnedKanjiForGrade('こたえは「ほしぞら」（星空）。おとなと ほしいものを みてみるにゃ！', 3),
+    '答えは「ほしぞら」（星空）。おとなと ほしいものを みてみるにゃ！',
+    'Must not corrupt ほしぞら, おとな, ほしい, or auxiliary 〜てみる'
+  );
+  assert.ok(renderGradeAwareUiJaHtml('きょうの かんじ れんしゅう', 3).includes('今日の 漢字 練習'));
+
+  // Verify g2-04 (readingTargetOverride: '春') does not leak onto '夏' Kun-yomi
+  const natsu = cov.byGrade[2].kanji.find((k) => k.char === '夏');
+  assert.equal(natsu.kunyomiHasItems, false);
+
+  assert.equal(HOME_LAYOUT_OPTIONS.length, 3);
 });

@@ -124,6 +124,7 @@ export function createInitialAppState({
   studiedSteps = {},
   handPreference = 'right',
   pencilOnly = false,
+  includeLowerGrades = true,
   companionMode = 'none',
   rewards = createInitialRewardsState(),
   studyHistory = {},
@@ -164,6 +165,7 @@ export function createInitialAppState({
     designCandidate,
     handPreference: handPreference === 'left' ? 'left' : 'right',
     pencilOnly: Boolean(pencilOnly),
+    includeLowerGrades: includeLowerGrades !== false,
     companionMode: sanitizeCompanionMode(companionMode),
     learningBank,
     masteredIds, // map of `${mode}:${itemId}` -> true
@@ -497,6 +499,7 @@ export function startSession(
       grade: safeGrade,
       sessionOrder: safeOrder,
       splitFlipped: safeSplitFlipped,
+      includeLowerGrades: state.includeLowerGrades !== false,
       preferredSplitFlipped,
       dailyProgress: nextDailyProgress,
       excludeSignatures,

@@ -1,8 +1,8 @@
 /**
  * Single-responsibility client entrypoint: Dedicated Parent Portal (`/parent`).
  *
- * Completely separates adult controls (Progress Overview, MEXT Kanji Mastery & Weak-Kanji Map,
- * Reward Redemption, Streak Calendar, Grade/Hand/Pencil Settings & Design Studio link) from
+ * Completely separates adult controls (Progress Overview, MEXT Kanji Mastery & On/Kun Weak-Kanji
+ * Map, Reward Redemption, Streak Calendar, and Grade/Mascot/Mixing/Hand/Pencil Settings) from
  * the child's learning page (`/`). Syncs live via `localStorage` + `/api/learner-sync`.
  */
 
@@ -19,6 +19,7 @@ import { createLocalStateStore } from './clientStateStore.js';
 import { createLearnerSyncClient } from './learnerSyncClient.js';
 import { renderAppLogoSvg } from './appLogo.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
+import { renderCompanionMiniIconSvg } from './companionMascot.js';
 import { renderParentKanjiCoverageView } from './parentKanjiView.js';
 
 const rootEl = document.getElementById('parent-portal-root');
@@ -81,34 +82,6 @@ async function fetchUiPreferences() {
     // offline fallback
   }
   return false;
-}
-
-async function saveUiPreferencesPatch(patch) {
-  try {
-    localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
-  } catch {
-    // ignore
-  }
-  try {
-    const res = await fetch('/api/ui-preferences', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.preferences) {
-        uiPrefs = sanitizeUiPreferences(data.preferences);
-        try {
-          localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
-        } catch {
-          // ignore
-        }
-      }
-    }
-  } catch {
-    // ignore
-  }
 }
 
 async function pullSharedLearnerSync() {
@@ -376,6 +349,10 @@ function renderSettingsTab(payload) {
   const activeGrade = payload.preferences?.grade || 1;
   const hand = payload.preferences?.handPreference || 'right';
   const pencilOnly = Boolean(payload.preferences?.pencilOnly);
+  const includeLowerGrades = payload.preferences?.includeLowerGrades !== false;
+  const companionMode = payload.preferences?.companionMode || 'none';
+  const catName = uiPrefs.catName || 'もこ';
+  const corgiName = uiPrefs.corgiName || 'こむぎ';
 
   return `
     <div class="pp-card" data-testid="pp-settings-panel">
@@ -406,25 +383,54 @@ function renderSettingsTab(payload) {
       </div>
     </div>
 
+    <div class="pp-card" data-testid="pp-companion-settings">
+      <h2>🐾 なかまマスコット設定（ねこ・コーギー）</h2>
+      <p style="margin:0 0 10px;font-size:13px;color:#475569;">
+        お子さまの学習画面を応援するマスコットを選びます（お子さま画面では切り替え不可）。
+      </p>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;" role="group" aria-label="マスコット設定">
+        <button type="button"
+          class="btn ${companionMode === 'none' ? 'btn-primary' : ''}"
+          data-action="pp-set-companion"
+          data-companion="none"
+          data-testid="pp-companion-none"
+          aria-pressed="${companionMode === 'none' ? 'true' : 'false'}">
+          📘 なし（シンプル）
+        </button>
+        <button type="button"
+          class="btn ${companionMode === 'cat' ? 'btn-primary' : ''}"
+          data-action="pp-set-companion"
+          data-companion="cat"
+          data-testid="pp-companion-cat"
+          aria-pressed="${companionMode === 'cat' ? 'true' : 'false'}">
+          🐱 ${escapeHtml(catName)}（ねこ）
+        </button>
+        <button type="button"
+          class="btn ${companionMode === 'corgi' ? 'btn-primary' : ''}"
+          data-action="pp-set-companion"
+          data-companion="corgi"
+          data-testid="pp-companion-corgi"
+          aria-pressed="${companionMode === 'corgi' ? 'true' : 'false'}">
+          ${renderCompanionMiniIconSvg('corgi')} ${escapeHtml(corgiName)}（コーギー）
+        </button>
+      </div>
+    </div>
+
     <div class="pp-card">
-      <h2>✏️ 書きとり・入力設定</h2>
+      <h2>📚 出題ルール・書きとり設定</h2>
+      <p style="margin:0 0 10px;font-size:13px;color:#475569;">
+        小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題し、定着を促します。
+      </p>
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+        <button type="button" class="btn ${includeLowerGrades ? 'btn-primary' : ''}" data-action="pp-toggle-lower-grades" data-testid="pp-toggle-lower-grades" aria-pressed="${includeLowerGrades ? 'true' : 'false'}">
+          ${includeLowerGrades ? '📚 下の学年の復習ミックス：オン' : '📘 選択学年のみ出題（オンで復習ミックス）'}
+        </button>
         <button type="button" class="btn ${hand === 'right' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="right" aria-pressed="${hand === 'right' ? 'true' : 'false'}">✋ 右ききモード</button>
         <button type="button" class="btn ${hand === 'left' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="left" aria-pressed="${hand === 'left' ? 'true' : 'false'}">🤚 左ききモード</button>
         <button type="button" class="btn ${pencilOnly ? 'btn-primary' : ''}" data-action="pp-toggle-pencil" aria-pressed="${pencilOnly ? 'true' : 'false'}">
           ${pencilOnly ? '✏️ Apple Pencil専用：オン' : '☝️ 指＋Pencil許可（オンでPencil専用）'}
         </button>
       </div>
-    </div>
-
-    <div class="pp-card">
-      <h2>🎨 ロゴ・コイン・コーギー名前・画面デザイン選択</h2>
-      <p style="margin:0 0 10px;font-size:13px;color:#475569;">
-        アプリアイコン（10案→厳選3案）・コイン6バリエーション・コーギーの名前3案・漢字リスト画面の3デザイン案をプレビューしながら1クリックで変更できます。
-      </p>
-      <a class="btn btn-primary" href="/design-review" style="text-decoration:none;display:inline-flex;align-items:center;gap:6px;">
-        🎨 デザイン・アイコン選択スタジオを開く →
-      </a>
     </div>`;
 }
 
@@ -437,19 +443,16 @@ function render() {
   if (activeTab === 'kanji') {
     bodyHtml = `
       <div class="pp-card">
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-          <div>
-            <h2 style="margin:0;">📖 学年別 必修漢字リスト・習得＆にがてマップ</h2>
-            <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">文部科学省2020年度版 全1,026字の出題・習得・にがて状況を確認できます。</p>
-          </div>
-          <a class="mini-btn" href="/design-review#kanji-layouts" style="text-decoration:none;">🎨 3つのデザイン案を比較する</a>
+        <div style="margin-bottom:10px;">
+          <h2 style="margin:0;">📖 学年別 必修漢字リスト・音訓習得＆にがてカルテ</h2>
+          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">文部科学省2020年度版 全1,026字の出題進捗・音読み／訓読み／書き別の習得とにがて状況を確認できます。</p>
         </div>
         ${renderParentKanjiCoverageView(cov, {
           activeGrade: kanjiGrade,
           filter: kanjiFilter,
-          layout: uiPrefs.parentKanjiLayout || DEFAULT_PARENT_KANJI_LAYOUT,
+          layout: DEFAULT_PARENT_KANJI_LAYOUT,
           selectedChar: selectedKanjiChar,
-          showLayoutSwitcher: true,
+          showLayoutSwitcher: false,
         })}
       </div>`;
   } else if (activeTab === 'rewards') {
@@ -474,7 +477,6 @@ function render() {
       <div class="pp-header-actions">
         <span class="pp-sync-pill" data-testid="pp-sync-status">🔄 ${escapeHtml(syncStatusLabel)}</span>
         <button type="button" class="mini-btn" data-action="pp-refresh-sync">最新を取得</button>
-        <a class="btn" href="/design-review" style="text-decoration:none;">🎨 デザイン選択</a>
         <a class="btn btn-primary" href="/" style="text-decoration:none;">👦 こども学習画面へ</a>
       </div>
     </header>
@@ -570,16 +572,6 @@ function wireEvents() {
     });
   });
 
-  rootEl.querySelectorAll('[data-action="pk-switch-layout"]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const layout = btn.dataset.layout;
-      if (!layout) return;
-      uiPrefs = sanitizeUiPreferences({ ...uiPrefs, parentKanjiLayout: layout });
-      render();
-      await saveUiPreferencesPatch({ parentKanjiLayout: layout });
-    });
-  });
-
   rootEl.querySelectorAll('[data-action="pp-redeem-reward"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       dispatchParentCommand('redeem_reward', { rewardId: btn.dataset.rewardId }, 'ごほうびと交換しました！');
@@ -635,6 +627,32 @@ function wireEvents() {
       const hand = btn.dataset.hand === 'left' ? 'left' : 'right';
       dispatchParentCommand('set_hand_preference', { handPreference: hand }, hand === 'left' ? '左ききモードに変更しました。' : '右ききモードに変更しました。');
     });
+  });
+
+  rootEl.querySelectorAll('[data-action="pp-set-companion"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.companion || 'none';
+      const label =
+        mode === 'corgi'
+          ? `${uiPrefs.corgiName || 'こむぎ'}（コーギー）`
+          : mode === 'cat'
+            ? `${uiPrefs.catName || 'もこ'}（ねこ）`
+            : 'なし';
+      dispatchParentCommand(
+        'set_companion_mode',
+        { companionMode: mode },
+        `マスコットを「${label}」に設定しました（お子さま画面に反映済み）。`
+      );
+    });
+  });
+
+  rootEl.querySelector('[data-action="pp-toggle-lower-grades"]')?.addEventListener('click', () => {
+    const cur = stateStore.getState()?.includeLowerGrades !== false;
+    dispatchParentCommand(
+      'set_include_lower_grades',
+      { includeLowerGrades: !cur },
+      !cur ? '下の学年の復習ミックスをオンにしました。' : '選択学年のみの出題に切り替えました。'
+    );
   });
 
   rootEl.querySelector('[data-action="pp-toggle-pencil"]')?.addEventListener('click', () => {

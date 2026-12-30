@@ -234,6 +234,150 @@ export function partitionGradeItemsDisjoint(grade, { splitFlipped = false } = {}
   });
 }
 
+function getCumulativeLowerQuotaPerHalf(grade) {
+  if (grade <= 1) return 0;
+  if (grade <= 3) return 2; // G2: 4+2 (G1), G3: 4+2 (G2, G1)
+  return 3; // G4..G6: 3 current + 3 lower grades per half (6+6 total)
+}
+
+/**
+ * Deterministically partitions a cumulative spiral curriculum session (6R + 6W = 12) for Grades 2–6:
+ * mixes current-grade items with lower-grade review items (e.g., Grade 3 mixes Grade 2 & Grade 1)
+ * while strictly guaranteeing:
+ *  - ZERO shared target kanji between Reading and Writing halves
+ *  - ZERO duplicate item IDs
+ *  - Symmetric flip between even/odd variants (0 step-key overlap between Session 1 & Session 2)
+ */
+export function partitionCumulativeGradeItemsVariant(
+  grade,
+  { variant = 0, splitFlipped = false, includeLowerGrades = true } = {}
+) {
+  const safeGrade = clampElementaryGrade(grade);
+  const safeVariant = Number.isInteger(variant) && variant >= 0 ? variant : 0;
+  if (!includeLowerGrades || safeGrade <= 1) {
+    return partitionGradeItemsVariant(safeGrade, { variant: safeVariant, splitFlipped });
+  }
+
+  const variantBase = Math.floor(safeVariant / 2);
+  const effectiveFlipped = safeVariant % 2 === 1 ? !splitFlipped : Boolean(splitFlipped);
+  const baseSplit = partitionGradeItemsVariant(safeGrade, {
+    variant: variantBase * 2,
+    splitFlipped: false,
+  });
+
+  const lowerPerHalf = getCumulativeLowerQuotaPerHalf(safeGrade);
+  const curPerHalf = Math.max(1, 6 - lowerPerHalf);
+
+  const rotateSlice = (arr, count, offset) => {
+    if (arr.length === 0 || count <= 0) return [];
+    const start = ((offset % arr.length) + arr.length) % arr.length;
+    const out = [];
+    for (let i = 0; i < Math.min(count, arr.length); i += 1) {
+      out.push(arr[(start + i) % arr.length]);
+    }
+    return out;
+  };
+
+  const setA = rotateSlice(baseSplit.readingItems, curPerHalf, variantBase * 2);
+  const setB = rotateSlice(baseSplit.writingItems, curPerHalf, variantBase * 2);
+
+  const usedIds = new Set([...setA, ...setB].map((it) => it.id));
+  const setAKanji = new Set();
+  for (const it of setA) {
+    for (const ch of getItemAllTargetKanji(it)) setAKanji.add(ch);
+  }
+  const setBKanji = new Set();
+  for (const it of setB) {
+    for (const ch of getItemAllTargetKanji(it)) setBKanji.add(ch);
+  }
+
+  const lowerGrades = [];
+  for (let g = safeGrade - 1; g >= 1; g -= 1) {
+    lowerGrades.push(g);
+  }
+
+  const pickDisjointFromGrade = (targetGrade, oppositeKanjiSet, slotOffset) => {
+    const pool = getItemsForGrade(targetGrade);
+    if (pool.length === 0) return null;
+    const start = ((slotOffset % pool.length) + pool.length) % pool.length;
+    for (let i = 0; i < pool.length; i += 1) {
+      const cand = pool[(start + i) % pool.length];
+      if (usedIds.has(cand.id)) continue;
+      const candKanji = getItemAllTargetKanji(cand);
+      if (candKanji.some((ch) => oppositeKanjiSet.has(ch))) continue;
+      return cand;
+    }
+    return null;
+  };
+
+  // Pick balanced lower-grade review items for Set A and Set B
+  for (let slot = 0; slot < lowerPerHalf; slot += 1) {
+    const lgIdxA = (slot + variantBase) % lowerGrades.length;
+    const lgA = lowerGrades[lgIdxA];
+    const candA =
+      pickDisjointFromGrade(lgA, setBKanji, variantBase * 3 + slot * 2) ||
+      lowerGrades
+        .map((lg) => pickDisjointFromGrade(lg, setBKanji, variantBase * 3 + slot * 2))
+        .find(Boolean) ||
+      null;
+    if (candA) {
+      setA.push(candA);
+      usedIds.add(candA.id);
+      for (const ch of getItemAllTargetKanji(candA)) setAKanji.add(ch);
+    }
+
+    const lgIdxB = (slot + variantBase) % lowerGrades.length;
+    const lgB = lowerGrades[lgIdxB];
+    const candB =
+      pickDisjointFromGrade(lgB, setAKanji, variantBase * 3 + slot * 2 + 1) ||
+      lowerGrades
+        .map((lg) => pickDisjointFromGrade(lg, setAKanji, variantBase * 3 + slot * 2 + 1))
+        .find(Boolean) ||
+      null;
+    if (candB) {
+      setB.push(candB);
+      usedIds.add(candB.id);
+      for (const ch of getItemAllTargetKanji(candB)) setBKanji.add(ch);
+    }
+  }
+
+  // Safety backfill from remaining current-grade disjoint halves so each half always has 6 items
+  for (const it of baseSplit.readingItems) {
+    if (setA.length >= 6) break;
+    if (usedIds.has(it.id)) continue;
+    if (getItemAllTargetKanji(it).some((ch) => setBKanji.has(ch))) continue;
+    setA.push(it);
+    usedIds.add(it.id);
+    for (const ch of getItemAllTargetKanji(it)) setAKanji.add(ch);
+  }
+  for (const it of baseSplit.writingItems) {
+    if (setB.length >= 6) break;
+    if (usedIds.has(it.id)) continue;
+    if (getItemAllTargetKanji(it).some((ch) => setAKanji.has(ch))) continue;
+    setB.push(it);
+    usedIds.add(it.id);
+    for (const ch of getItemAllTargetKanji(it)) setBKanji.add(ch);
+  }
+
+  const readingItems = effectiveFlipped ? setB : setA;
+  const writingItems = effectiveFlipped ? setA : setB;
+  const readingKanjiSet = effectiveFlipped ? setBKanji : setAKanji;
+  const writingKanjiSet = effectiveFlipped ? setAKanji : setBKanji;
+  const overlapKanji = [...readingKanjiSet].filter((ch) => writingKanjiSet.has(ch));
+
+  return {
+    grade: safeGrade,
+    variant: safeVariant,
+    splitFlipped: effectiveFlipped,
+    includeLowerGrades: true,
+    readingItems,
+    writingItems,
+    readingKanji: [...readingKanjiSet],
+    writingKanji: [...writingKanjiSet],
+    overlapKanji,
+  };
+}
+
 /**
  * Orders a list of reading steps and writing steps by strictly alternating R, W, R, W….
  * Any legacy `sessionOrder` argument is ignored so chained sessions always alternate.
@@ -363,6 +507,7 @@ export function buildCurriculumSessionSteps({
   grade,
   sessionOrder = DEFAULT_CHAINED_SESSION_ORDER,
   splitFlipped = false,
+  includeLowerGrades = true,
   variant = null,
   sessionSize = null,
   excludeStepKeys = [],
@@ -401,9 +546,10 @@ export function buildCurriculumSessionSteps({
     });
   }
 
-  const split = partitionGradeItemsVariant(safeGrade, {
+  const split = partitionCumulativeGradeItemsVariant(safeGrade, {
     variant: safeVariant,
     splitFlipped: false,
+    includeLowerGrades,
   });
   let readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
   let writingSteps = split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
@@ -432,6 +578,7 @@ export function selectFreshCurriculumPlan({
   grade,
   sessionOrder = DEFAULT_CHAINED_SESSION_ORDER,
   splitFlipped = false,
+  includeLowerGrades = true,
   preferredSplitFlipped = null,
   dailyProgress = null,
   excludeSignatures = [],
@@ -486,7 +633,11 @@ export function selectFreshCurriculumPlan({
   // Prefer deterministic exact variant when no refresh requested and nothing completed/excluded yet
   if (!forceRefresh && blockedSigSet.size === 0) {
     const variant = splitFlipped ? 1 : 0;
-    const split = partitionGradeItemsVariant(safeGrade, { variant, splitFlipped: false });
+    const split = partitionCumulativeGradeItemsVariant(safeGrade, {
+      variant,
+      splitFlipped: false,
+      includeLowerGrades,
+    });
     let readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
     let writingSteps = split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
     if (shuffle) {
@@ -514,7 +665,11 @@ export function selectFreshCurriculumPlan({
   const seenLocal = new Set();
 
   for (let v = 0; v < MAX_VARIANTS; v += 1) {
-    const split = partitionGradeItemsVariant(safeGrade, { variant: v, splitFlipped: false });
+    const split = partitionCumulativeGradeItemsVariant(safeGrade, {
+      variant: v,
+      splitFlipped: false,
+      includeLowerGrades,
+    });
     const rawSteps = [
       ...split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' })),
       ...split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' })),
@@ -552,7 +707,11 @@ export function selectFreshCurriculumPlan({
   const chosenVariant = best ? best.variant : daily.setIndex % 4;
   const chosenSplit = best
     ? best.split
-    : partitionGradeItemsVariant(safeGrade, { variant: chosenVariant, splitFlipped: false });
+    : partitionCumulativeGradeItemsVariant(safeGrade, {
+        variant: chosenVariant,
+        splitFlipped: false,
+        includeLowerGrades,
+      });
   let readingSteps = chosenSplit.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
   let writingSteps = chosenSplit.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
 
