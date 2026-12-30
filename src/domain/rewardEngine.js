@@ -60,19 +60,20 @@ export const DEFAULT_PARENT_REWARDS = Object.freeze([
 
 const MAX_CATALOG_ITEMS = 24;
 const MAX_REDEMPTIONS = 100;
+const MAX_SAFE_COINS = 999_999_999;
 const ALLOWED_ICONS = new Set(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬', '🎵', '⚽']);
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
-function toSafeNonNegInt(val, fallback = 0) {
+function toSafeNonNegInt(val, fallback = 0, max = Number.MAX_SAFE_INTEGER) {
   if (typeof val === 'number') {
-    return Number.isSafeInteger(val) && val >= 0 ? val : fallback;
+    return Number.isSafeInteger(val) && val >= 0 ? Math.min(max, val) : fallback;
   }
   if (typeof val === 'string' && /^\d+$/.test(val.trim())) {
     const n = Number(val.trim());
-    return Number.isSafeInteger(n) && n >= 0 ? n : fallback;
+    return Number.isSafeInteger(n) && n >= 0 ? Math.min(max, n) : fallback;
   }
   return fallback;
 }
@@ -155,8 +156,8 @@ export function awardCoins(rewardsState, { delta = 0, reason = 'study', breakdow
 
   return {
     ...safeState,
-    coins: safeState.coins + safeDelta,
-    lifetimeCoins: safeState.lifetimeCoins + safeDelta,
+    coins: Math.min(MAX_SAFE_COINS, safeState.coins + safeDelta),
+    lifetimeCoins: Math.min(MAX_SAFE_COINS, safeState.lifetimeCoins + safeDelta),
     lastCoinEvent: {
       delta: safeDelta,
       reason: sanitizeText(reason, 40) || 'study',
@@ -290,9 +291,12 @@ export function sanitizeRewardsState(raw) {
     return createInitialRewardsState();
   }
 
-  const coins = toSafeNonNegInt(raw.coins, 0);
-  const spentCoins = toSafeNonNegInt(raw.spentCoins, 0);
-  const lifetimeCoins = Math.max(coins + spentCoins, toSafeNonNegInt(raw.lifetimeCoins, coins + spentCoins));
+  const coins = toSafeNonNegInt(raw.coins, 0, MAX_SAFE_COINS);
+  const spentCoins = toSafeNonNegInt(raw.spentCoins, 0, MAX_SAFE_COINS);
+  const lifetimeCoins = Math.min(
+    MAX_SAFE_COINS,
+    Math.max(coins + spentCoins, toSafeNonNegInt(raw.lifetimeCoins, coins + spentCoins, MAX_SAFE_COINS))
+  );
 
   let catalog;
   if (Array.isArray(raw.catalog)) {

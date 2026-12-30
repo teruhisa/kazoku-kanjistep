@@ -121,6 +121,12 @@ function renderTalkToParentsCard(payload, selectedReward, coins) {
 function renderSessionReviewSummary(payload) {
   const sp = payload.sessionProgress;
   if (!sp || !sp.finished) return '';
+  if (
+    payload.activeView === 'home' &&
+    (payload.dailySessions?.sessionsCompletedToday ?? 0) === 0
+  ) {
+    return '';
+  }
   const grade = payload.preferences?.grade || 1;
   const totalItems = escapeHtml(String(sp.totalItems || 0));
   const coinsEarned = escapeHtml(String(sp.coinsEarnedThisSession || 0));
@@ -146,9 +152,10 @@ function renderSessionReviewSummary(payload) {
 
 export function renderStudentRewardsDrawer(
   payload,
-  { open = false, selectedRewardId = null } = {}
+  { open = false, entering = false, selectedRewardId = null } = {}
 ) {
   if (!open || !payload) return '';
+  const enterCls = entering ? ' is-entering' : '';
 
   const rewards = payload.rewards || {};
   const coins = rewards.coins || 0;
@@ -197,8 +204,8 @@ export function renderStudentRewardsDrawer(
           .join('');
 
   return `
-    <div class="bank-drawer-backdrop" data-testid="student-rewards-backdrop">
-      <section class="bank-drawer student-rewards-drawer"
+    <div class="bank-drawer-backdrop${enterCls}" data-testid="student-rewards-backdrop">
+      <section class="bank-drawer student-rewards-drawer${enterCls}"
         data-testid="student-rewards-drawer"
         role="dialog"
         aria-modal="true"

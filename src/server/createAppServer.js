@@ -496,9 +496,11 @@ export function createAppServer({
             state.activeView = previewView;
           }
           if (previewGrade || previewMode) {
+            const explicitPreviewMode =
+              previewMode === 'writing' ? 'writing' : previewMode === 'reading' ? 'reading' : undefined;
             state = startSession(state, {
               grade: previewGrade ? clampElementaryGrade(previewGrade) : state.grade,
-              mode: previewMode === 'writing' ? 'writing' : previewMode === 'reading' ? 'reading' : state.mode,
+              ...(explicitPreviewMode ? { mode: explicitPreviewMode } : {}),
               source: 'curriculum',
               activeView: previewView === 'home' ? 'home' : previewView === 'study' ? 'study' : state.activeView,
             });

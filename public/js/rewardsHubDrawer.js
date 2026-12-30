@@ -158,6 +158,7 @@ function renderRewardsTab(
              class="add-reward-input"
              name="titleJa"
              data-testid="new-reward-title-ja"
+             aria-label="ごほうびのなまえ"
              placeholder="例: 公園で30ふん遊ぶ"
              maxlength="60"
              required />
@@ -165,6 +166,7 @@ function renderRewardsTab(
              class="add-reward-cost"
              name="cost"
              data-testid="new-reward-cost"
+             aria-label="ひつようなコイン数"
              placeholder="コイン"
              min="1"
              max="9999"
@@ -435,6 +437,7 @@ export function renderRewardsHubDrawer(
   payload,
   {
     open = false,
+    entering = false,
     activeTab = 'rewards',
     parentUnlocked = false,
     parentGate = createParentGateChallenge(),
@@ -446,6 +449,7 @@ export function renderRewardsHubDrawer(
   } = {}
 ) {
   if (!open || !payload) return '';
+  const enterCls = entering ? ' is-entering' : '';
 
   const safeTab =
     activeTab === 'calendar' || activeTab === 'grade' ? activeTab : 'rewards';
@@ -473,8 +477,8 @@ export function renderRewardsHubDrawer(
           });
 
   return `
-    <div class="bank-drawer-backdrop" data-testid="rewards-hub-backdrop">
-      <section class="bank-drawer rewards-hub-drawer"
+    <div class="bank-drawer-backdrop${enterCls}" data-testid="rewards-hub-backdrop">
+      <section class="bank-drawer rewards-hub-drawer${enterCls}"
         data-testid="rewards-hub-drawer"
         role="dialog"
         aria-modal="true"

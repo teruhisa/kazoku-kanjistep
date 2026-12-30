@@ -10,7 +10,7 @@
 import { tokenizeSentenceForGrade } from './furiganaTokenizer.js';
 
 const ANNOTATED_PAIR_RE = /\{([^|{}]+)\|([^{}]+)\}/g;
-const MASCOT_ENDING_RE = /(ワン[！!]?|にゃ〜[！!]?|にゃ[！!]?)$/u;
+const MASCOT_ENDING_RE = /(ワン[！!？?]*|にゃ〜[！!？?]*|にゃ[！!？?]*)$/u;
 
 /**
  * Strips `{漢字|ふりがな}` annotations down to clean plain Japanese text

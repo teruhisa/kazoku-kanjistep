@@ -142,6 +142,7 @@ export function getMextDatasetMeta() {
     totalElementaryKanji: mextData.total,
     countsByGrade: mextData.counts,
     strokeAttribution: strokeData.attribution,
+    strokeAttributionJa: '書き順データ：KanjiVG（CC BY-SA 3.0）',
     strokeCharacterCount: strokeData.count,
   };
 }

@@ -98,6 +98,7 @@ export function resolveAutoAdvanceTarget(payload) {
       key,
       targetKind: 'complete',
       labelJa: 'おわりの画面まで',
+      labelJaAnnotated: 'おわりの{画面|がめん}まで',
       labelEn: 'Summary in',
       pausedLabelEn: 'Summary paused',
       disabledLabelEn: 'Auto-advance off',
@@ -117,6 +118,9 @@ export function resolveAutoAdvanceTarget(payload) {
       key,
       targetKind: 'writing',
       labelJa: isTransitionFromReading ? 'つぎの書き問題まで' : 'つぎの漢字まで',
+      labelJaAnnotated: isTransitionFromReading
+        ? 'つぎの{書|か}き{問題|もんだい}まで'
+        : 'つぎの{漢字|かんじ}まで',
       labelEn: isTransitionFromReading ? 'Writing challenge in' : 'Next word in',
       pausedLabelEn: isTransitionFromReading ? 'Writing challenge paused' : 'Next word paused',
       disabledLabelEn: 'Auto-advance off',
@@ -127,6 +131,7 @@ export function resolveAutoAdvanceTarget(payload) {
     key,
     targetKind: 'reading',
     labelJa: 'つぎの文まで',
+    labelJaAnnotated: 'つぎの{文|ぶん}まで',
     labelEn: 'Next sentence in',
     pausedLabelEn: 'Next sentence paused',
     disabledLabelEn: 'Auto-advance off',

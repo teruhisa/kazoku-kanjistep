@@ -57,6 +57,14 @@ function resolveMood({ session, card }) {
 }
 
 const CAT_SPEECH = Object.freeze({
+  home: {
+    ja: 'きょうも いっしょに かんじを れんしゅうするにゃ〜！',
+    en: "Ready to practice kanji together today, meow!",
+  },
+  home_limit_reached: {
+    ja: 'きょうの 4かい ぜんぶ がんばったにゃ！また あしたにゃ〜！',
+    en: "You finished all 4 sessions today! See you tomorrow, meow!",
+  },
   study_reading: {
     ja: 'きょうも いっしょに よんでみるにゃ〜！',
     en: "Let's read this sentence together, meow!",
@@ -73,7 +81,11 @@ const CAT_SPEECH = Object.freeze({
     ja: 'だいじょうぶにゃ！もういっかい チャレンジにゃ！',
     en: "It's okay, meow! Let's try one more time!",
   },
-  encourage_gave_up: {
+  encourage_gave_up_reading: {
+    ja: 'こたえを いっしょに おぼえるにゃ！つぎは よめるにゃ！',
+    en: "Let's remember this reading together — you'll get it next time, meow!",
+  },
+  encourage_gave_up_writing: {
     ja: 'かきじゅんを みて なぞって おぼえるにゃ！',
     en: "Let's watch the stroke order and trace together, meow!",
   },
@@ -96,6 +108,14 @@ const CAT_SPEECH = Object.freeze({
 });
 
 const CORGI_SPEECH = Object.freeze({
+  home: {
+    ja: 'しっぽフリフリ！きょうも かんじに チャレンジだワン！',
+    en: "Tail wagging! Let's take on today's kanji, woof!",
+  },
+  home_limit_reached: {
+    ja: 'きょうの 4かい クリアだワン！ゆっくり やすんで また あしたワン！',
+    en: "All 4 sessions done today, woof! Rest up and see you tomorrow!",
+  },
   study_reading: {
     ja: 'げんきに よんでみようワン！おうえんしてるワン！',
     en: "Let's read it together! I'm cheering for you, woof!",
@@ -112,7 +132,11 @@ const CORGI_SPEECH = Object.freeze({
     ja: 'どんまいワン！つぎは きっと できるワン！',
     en: "Don't worry, woof! You'll nail it next try!",
   },
-  encourage_gave_up: {
+  encourage_gave_up_reading: {
+    ja: 'よみかたを おぼえたワン！つぎは バッチリだワン！',
+    en: "Now we know the reading! You'll nail it next time, woof!",
+  },
+  encourage_gave_up_writing: {
     ja: '{お手本|おてほん}を {見|み}て いっしょに なぞってみるワン！',
     en: "Let's watch the strokes and trace together, woof!",
   },
@@ -143,29 +167,40 @@ function pickSpeech(table, { session, card, mode }) {
   }
   const status = card?.attempt?.status || 'pending';
   if (status === 'correct') return table.celebrate;
-  if (status === 'gave_up') return table.encourage_gave_up;
+  if (status === 'gave_up') {
+    return mode === 'writing' ? table.encourage_gave_up_writing : table.encourage_gave_up_reading;
+  }
   if (status === 'incorrect') return table.encourage_incorrect;
   if (card?.hint?.visible || card?.attempt?.choiceHintVisible) return table.hint;
   return mode === 'writing' ? table.study_writing : table.study_reading;
 }
 
-export function buildCompanionPayload(state, { session = null, card = null } = {}) {
+export function buildCompanionPayload(
+  state,
+  { session = null, card = null, dailyLimitReached = false } = {}
+) {
   const companionMode = sanitizeCompanionMode(state?.companionMode);
   const mood = resolveMood({ session, card });
+  const homeMood = dailyLimitReached ? 'celebrate' : 'study';
   const studyMode = state?.mode === 'writing' ? 'writing' : 'reading';
 
   if (companionMode === 'cat') {
     const speech = pickSpeech(CAT_SPEECH, { session, card, mode: studyMode });
+    const homeSpeech = dailyLimitReached ? CAT_SPEECH.home_limit_reached : CAT_SPEECH.home;
     const petJa = 'ごろごろ〜♪ がんばってて えらいにゃ！';
     return {
       mode: 'cat',
       active: true,
       mood,
+      homeMood,
       nameJa: 'もちねこ',
       nameEn: 'Chubby Cat',
       speechJa: stripFuriganaAnnotations(speech.ja),
       speechJaAnnotated: speech.ja,
       speechEn: speech.en,
+      homeSpeechJa: stripFuriganaAnnotations(homeSpeech.ja),
+      homeSpeechJaAnnotated: homeSpeech.ja,
+      homeSpeechEn: homeSpeech.en,
       petCheerJa: stripFuriganaAnnotations(petJa),
       petCheerJaAnnotated: petJa,
       petCheerEn: 'Purr purr~ ♪ You are doing great, meow!',
@@ -176,16 +211,21 @@ export function buildCompanionPayload(state, { session = null, card = null } = {
 
   if (companionMode === 'corgi') {
     const speech = pickSpeech(CORGI_SPEECH, { session, card, mode: studyMode });
+    const homeSpeech = dailyLimitReached ? CORGI_SPEECH.home_limit_reached : CORGI_SPEECH.home;
     const petJa = 'わふっ♪ なでてくれて うれしいワン！';
     return {
       mode: 'corgi',
       active: true,
       mood,
+      homeMood,
       nameJa: 'あかしろコーギー',
       nameEn: 'Red & White Corgi',
       speechJa: stripFuriganaAnnotations(speech.ja),
       speechJaAnnotated: speech.ja,
       speechEn: speech.en,
+      homeSpeechJa: stripFuriganaAnnotations(homeSpeech.ja),
+      homeSpeechJaAnnotated: homeSpeech.ja,
+      homeSpeechEn: homeSpeech.en,
       petCheerJa: stripFuriganaAnnotations(petJa),
       petCheerJaAnnotated: petJa,
       petCheerEn: 'Arf! ♪ Happy tail wags, keep going, woof!',
@@ -198,11 +238,15 @@ export function buildCompanionPayload(state, { session = null, card = null } = {
     mode: 'none',
     active: false,
     mood: 'study',
+    homeMood: 'study',
     nameJa: 'なし',
     nameEn: 'Classic',
     speechJa: '',
     speechJaAnnotated: '',
     speechEn: '',
+    homeSpeechJa: '',
+    homeSpeechJaAnnotated: '',
+    homeSpeechEn: '',
     petCheerJa: '',
     petCheerJaAnnotated: '',
     petCheerEn: '',

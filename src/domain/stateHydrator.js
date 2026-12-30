@@ -51,22 +51,23 @@ const VALID_BANK_REASONS = new Set([
 const VALID_FLAG_REASONS = new Set(['hint_used', 'wrong', 'gave_up', 'skipped']);
 const VALID_SOURCES = new Set(['curriculum', 'reinforcement', 'previous_review']);
 const MAX_STROKE_DETAILS = 40;
+const MAX_FAILED_ATTEMPTS = 999;
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
-function toNonNegativeInt(val, fallback = 0) {
+function toNonNegativeInt(val, fallback = 0, max = Number.MAX_SAFE_INTEGER) {
   if (typeof val === 'number') {
     if (!Number.isFinite(val) || val < 0) return fallback;
-    return Math.floor(val);
+    return Math.min(max, Math.floor(val));
   }
   if (typeof val === 'string') {
     const trimmed = val.trim();
     if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return fallback;
     const n = Number(trimmed);
     if (!Number.isFinite(n) || n < 0) return fallback;
-    return Math.floor(n);
+    return Math.min(max, Math.floor(n));
   }
   return fallback;
 }
@@ -306,8 +307,8 @@ function sanitizeAttempt(rawAttempt) {
     feedbackEn: normalizedFeedback.feedbackEn,
     recordedInBank: Boolean(rawAttempt.recordedInBank),
     coinAward: sanitizeCoinAward(rawAttempt.coinAward),
-    readingFailedAttempts: toNonNegativeInt(rawAttempt.readingFailedAttempts, 0),
-    writingFailedAttempts: toNonNegativeInt(rawAttempt.writingFailedAttempts, 0),
+    readingFailedAttempts: toNonNegativeInt(rawAttempt.readingFailedAttempts, 0, MAX_FAILED_ATTEMPTS),
+    writingFailedAttempts: toNonNegativeInt(rawAttempt.writingFailedAttempts, 0, MAX_FAILED_ATTEMPTS),
     countedInDailyActivity: Boolean(rawAttempt.countedInDailyActivity),
   };
 }
@@ -638,6 +639,31 @@ export function hydrateLearnerState(
   const flaggedSteps = sanitizeFlaggedSteps(rawState.session.flaggedSteps);
   const sanitizedAttempt = sanitizeAttempt(rawState.session.attempt);
   const finished = Boolean(rawState.session.finished);
+
+  // Enforce daily cap strictly even if a persisted/stateless payload arrives with 4/4 and an unfinished session
+  if (dailyLimitReached && !finished) {
+    return buildFinishedCapState(rawState.session, {
+      resolvedSource: sessionSource,
+      resolvedGrade: sessionGrade,
+    });
+  }
+
+  // On calendar day rollover, replace yesterday's finished session summary with a clean Day-2 Home state
+  const rawDailyDateKey =
+    isPlainObject(rawState.dailyProgress) && typeof rawState.dailyProgress.dateKey === 'string'
+      ? rawState.dailyProgress.dateKey
+      : null;
+  if (rawDailyDateKey && rawDailyDateKey !== todayDateKey && finished) {
+    return startSession(baseState, {
+      grade,
+      mode,
+      source: 'curriculum',
+      sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
+      splitFlipped: false,
+      todayDateKey,
+      activeView: 'home',
+    });
+  }
 
   // If a persisted truly untouched curriculum session used a legacy non-alternating order,
   // rebuild it immediately into the alternating queue without discarding hinted/flagged work.

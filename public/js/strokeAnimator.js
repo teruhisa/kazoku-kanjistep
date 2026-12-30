@@ -166,7 +166,7 @@ export class KanjiStrokeAnimator {
     controls.innerHTML = `
       <button type="button" class="mini-btn" data-action="prev" title="まえの かく" aria-label="まえの かく">◀</button>
       <button type="button" class="mini-btn" data-action="next" title="つぎの かく" aria-label="つぎの かく">▶</button>
-      <button type="button" class="mini-btn" data-action="replay" title="かきじゅんを もう1回みる">↻ もう1回</button>
+      <button type="button" class="mini-btn" data-action="replay" title="かきじゅんを もう1かい みる">↻ もう1かい</button>
       <button type="button" class="mini-btn" data-action="speed" title="はやさを かえる" aria-pressed="false">1× ふつう</button>
     `;
 

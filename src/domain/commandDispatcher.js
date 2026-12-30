@@ -337,6 +337,7 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
     case 'activate_choice_hint':
       return activateChoiceHint(normalizedState, nowIso);
     case 'submit_reading':
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       return submitReadingAnswer(
         normalizedState,
         typeof payload.answer === 'string' ? payload.answer : '',
@@ -344,6 +345,7 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
         todayDateKey
       );
     case 'submit_writing':
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       return submitWritingAttempt(
         normalizedState,
         {
@@ -354,10 +356,13 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
         todayDateKey
       );
     case 'give_up':
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       return giveUpCurrentItem(normalizedState, nowIso, todayDateKey);
     case 'skip_item':
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       return skipCurrentItem(normalizedState, nowIso, todayDateKey);
     case 'next_item':
+      assertDailySessionAllowed(dailyProgress, { todayDateKey });
       return advanceToNextItem(normalizedState, nowIso, todayDateKey);
     case 'redeem_reward':
       return {

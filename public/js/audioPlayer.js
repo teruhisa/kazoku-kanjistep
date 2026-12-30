@@ -280,8 +280,9 @@ export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/m
     await speakTextWebSpeech(fallbackText, token);
   }
 
-  async function speakCardAudio(audioSpec) {
+  async function speakCardAudio(audioSpec, { force = false } = {}) {
     if (!audioSpec) return;
+    if (!soundEnabled && !force) return;
     stop();
     const token = playSeqToken;
     isSpeaking = true;

@@ -315,10 +315,6 @@ export function buildSduiPayload(
     todayDateKey,
   });
 
-  const companion = buildCompanionPayload({ ...state, mode: activeMode }, { session, card });
-  const completionTier = resolveCompletionTier(session);
-  const completionStamp = buildCompletionStamp(session, completionTier, companion);
-
   const dailyProgress = ensureDailyProgressForDate(state.dailyProgress, todayDateKey);
   const sessionInProgressRaw = hasActiveInProgressSession(state);
   const activeCurriculum =
@@ -357,6 +353,13 @@ export function buildSduiPayload(
         hasInProgressSession: false,
         nextSetVariant: nextCurriculumPlan.variant,
       });
+
+  const companion = buildCompanionPayload(
+    { ...state, mode: activeMode },
+    { session, card, dailyLimitReached: dailySessions.dailyLimitReached }
+  );
+  const completionTier = resolveCompletionTier(session);
+  const completionStamp = buildCompletionStamp(session, completionTier, companion);
 
   const activeView = state.activeView === 'study' ? 'study' : 'home';
   const sessionSetVariant =

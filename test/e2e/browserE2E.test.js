@@ -1835,8 +1835,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       qa012DrawerAudit.explainer,
       '2かい れんぞくで ヒントなしせいかいすると ★★ マスター！ことばを おすと すぐ れんしゅう できるよ！'
     );
-    assert.match(qa012DrawerAudit.readingBtnText, /読みを れんしゅう \(2\)/);
-    assert.match(qa012DrawerAudit.writingBtnText, /書きを れんしゅう \(1\)/);
+    assert.match(qa012DrawerAudit.readingBtnText, /読(?:よ)?みを れんしゅう \(2\)/);
+    assert.match(qa012DrawerAudit.writingBtnText, /書(?:か)?きを れんしゅう \(1\)/);
 
     await browser.evaluate(`document.querySelector('[data-testid="practice-reading-bank-btn"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
@@ -1948,8 +1948,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }))()`);
     assert.equal(qa012CompleteBoth.summary, 'れんしゅうリスト（読よみ）全ぜん2もん かんりょう！');
     assert.equal(qa012CompleteBoth.summary.includes('1年生'), false);
-    assert.match(qa012CompleteBoth.readingBtn || '', /読みの れんしゅう \(1\)/);
-    assert.match(qa012CompleteBoth.writingBtn || '', /書きの れんしゅう \(1\)/);
+    assert.match(qa012CompleteBoth.readingBtn || '', /読(?:よ)?みの れんしゅう \(1\)/);
+    assert.match(qa012CompleteBoth.writingBtn || '', /書(?:か)?きの れんしゅう \(1\)/);
     assert.equal(qa012CompleteBoth.legacyBtn, false);
 
     // 9e. Graduate last Reading item (g5-01) so Reading Bank = 0 while Writing Bank = 1 on Reading Session Complete:
@@ -1970,7 +1970,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }))()`);
     assert.equal(qa012CompleteEmptyCurrentMode.summary, 'れんしゅうリスト（読よみ）全ぜん1もん かんりょう！');
     assert.equal(qa012CompleteEmptyCurrentMode.hasReadingBtn, false, 'QA-012: Empty Reading Bank must NOT show Review Reading Bank button');
-    assert.match(qa012CompleteEmptyCurrentMode.writingBtnText || '', /書きの れんしゅう \(1\)/);
+    assert.match(qa012CompleteEmptyCurrentMode.writingBtnText || '', /書(?:か)?きの れんしゅう \(1\)/);
 
     await browser.evaluate(`document.querySelector('[data-testid="review-writing-bank-from-complete"]').click()`);
     await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
@@ -6083,7 +6083,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       topbarStreak: document.querySelector('[data-testid="topbar-streak-count"]')?.textContent?.trim(),
     })`);
     assert.match(afterFirstCoin.coinBadgeText, /\+10/);
-    assert.equal(afterFirstCoin.autoAdvanceLabel, 'つぎの書き問題まで');
+    assert.match(afterFirstCoin.autoAdvanceLabel, /^つぎの書(?:か)?き問題(?:もんだい)?まで$/);
     assert.equal(afterFirstCoin.topbarCoins, '10');
     assert.equal(afterFirstCoin.topbarStreak, '1日');
 
@@ -6106,7 +6106,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     const prevReviewBtnText = await browser.evaluate(
       `document.querySelector('[data-testid="start-previous-review-btn"]')?.textContent?.trim()`
     );
-    assert.match(prevReviewBtnText, /前回の復習 \(1\)/);
+    assert.match(prevReviewBtnText, /前回(?:ぜんかい)?の (?:復習|れんしゅう) \(1\)/);
     const flippedCheck = await browser.evaluate(`(() => {
       const s = window.__KANJI_APP__.getState();
       const flipBtn = document.querySelector('[data-testid="flip-split-btn"]');
@@ -6743,7 +6743,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
       const statusAfterGuide = bar?.dataset?.autoAdvanceStatus || '';
       return { labelBefore, statusBefore, hasGuideBtn: Boolean(guideBtn), statusAfterGuide };
     })()`);
-    assert.equal(writeAudit.labelBefore, 'つぎの漢字まで');
+    assert.match(writeAudit.labelBefore, /^つぎの漢字(?:かんじ)?まで$/);
     assert.equal(writeAudit.statusBefore, 'running');
     assert.equal(writeAudit.hasGuideBtn, true);
     assert.equal(writeAudit.statusAfterGuide, 'paused', 'Toggling Teacher Guide on correct writing card must pause auto-advance');
@@ -8797,9 +8797,9 @@ test('FB-009: grade tabs live behind Parent Gate in Parent Hub and are removed f
       assert.match(beforeOpen.triggerAriaLabel, /小3/, `${vp.label}: mobile trigger aria-label includes visible 小3`);
       assert.equal(beforeOpen.currGroupHidden, true, `${vp.label}: curriculum-grade-group collapses cleanly`);
       assert.equal(beforeOpen.orderToggleVisible, true, `${vp.label}: mobile-order-toggle must be visible`);
-      assert.equal(
+      assert.match(
         await browser.evaluate(`document.querySelector('[data-testid="mobile-order-toggle"]')?.textContent?.replace(/\\s+/g, ' ').trim() || ''`),
-        '⇄ セット入替 ▾',
+        /^⇄ セット入替(?:いれかえ)? ▾$/,
         `${vp.label}: mobile-order-toggle must drop sequencing label`
       );
       assert.equal(beforeOpen.orderBarHiddenInitially, true, `${vp.label}: session-order-bar collapses initially`);
@@ -10461,6 +10461,217 @@ test('FB-015: Home Screen default landing, Resume draft preservation, refreshed 
     assert.equal(homeAtCap.acceptedFifth, false, 'FB-015: 5th session on same day must be rejected by command layer');
     assert.match(homeAtCap.inlineError, /4かい/);
     assert.match(homeAtCap.inlineError, /また あした/);
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('QA Round 6 Regressions: audio pauses auto-advance & respects mute, Parent Hub contrast/labels/focus/no-reanimate, landmarks & 360px layout', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-qa6-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  const parseRgb = (str) => {
+    const m = String(str || '').match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const relLum = ([r, g, b]) => {
+    const lin = [r, g, b].map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+  };
+  const contrastRatio = (fg, bg) => {
+    const l1 = relLum(fg);
+    const l2 = relLum(bg);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="home-screen"]');
+
+    // 1. Companion Home speech does not show writing canvas instructions, even after petting timer expires
+    await browser.evaluate(`document.querySelector('[data-testid="companion-btn-cat"]').click()`);
+    await browser.waitForSelector('[data-testid="companion-buddy"]');
+    const homeSpeech = await browser.evaluate(`document.querySelector('[data-testid="companion-speech-ja"]')?.textContent || ''`);
+    assert.equal(homeSpeech.includes('ますの なか'), false);
+    await browser.evaluate(`document.querySelector('[data-action="pet-companion"]')?.click()`);
+    await sleep(2550);
+    const homeSpeechAfterPet = await browser.evaluate(`document.querySelector('[data-testid="companion-speech-ja"]')?.textContent || ''`);
+    assert.equal(homeSpeechAfterPet, homeSpeech, 'QA6-07: Petting companion on Home must restore Home speech after cheer');
+
+    // 2. QA6-10: Clicking listen-sentence-btn on correct card pauses 2s auto-advance & respects mute state
+    await browser.evaluate(`document.querySelector('[data-testid="home-start-session-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    const audioPauseAudit = await browser.evaluate(`(() => {
+      const expected = window.__KANJI_APP__.getState().card.readingExercise.expectedReading;
+      window.__KANJI_APP__.dispatchCommand('submit_reading', { answer: expected });
+      const statusBefore = document.querySelector('[data-testid="auto-advance-bar"]')?.dataset?.autoAdvanceStatus;
+      const listenBtn = document.querySelector('[data-testid="listen-sentence-btn"]');
+      const ariaPressedBefore = listenBtn?.getAttribute('aria-pressed');
+      listenBtn?.click();
+      const statusAfterListen = document.querySelector('[data-testid="auto-advance-bar"]')?.dataset?.autoAdvanceStatus;
+      window.__KANJI_APP__.getAudioPlayer().stop();
+      // Mute sound -> clicking listen-sentence-btn must not speak & must update title/aria-label in place
+      window.__KANJI_APP__.getAudioPlayer().setSoundEnabled(false);
+      const mutedTitle = listenBtn?.title || '';
+      const mutedAriaLabel = listenBtn?.getAttribute('aria-label') || '';
+      listenBtn?.click();
+      const speakingWhenMuted = window.__KANJI_APP__.getAudioPlayer().isSpeaking();
+      window.__KANJI_APP__.getAudioPlayer().setSoundEnabled(true);
+      const unmutedTitle = listenBtn?.title || '';
+      const unmutedAriaLabel = listenBtn?.getAttribute('aria-label') || '';
+      return {
+        statusBefore,
+        ariaPressedBefore,
+        statusAfterListen,
+        speakingWhenMuted,
+        mutedTitle,
+        mutedAriaLabel,
+        unmutedTitle,
+        unmutedAriaLabel,
+      };
+    })()`);
+    assert.equal(audioPauseAudit.statusBefore, 'running');
+    assert.equal(audioPauseAudit.ariaPressedBefore, 'false');
+    assert.equal(audioPauseAudit.statusAfterListen, 'paused', 'QA6-10: Listening on resolved correct card must pause auto-advance');
+    assert.equal(audioPauseAudit.speakingWhenMuted, false, 'QA6-10: Listen button must respect muted sound toggle');
+    assert.match(audioPauseAudit.mutedTitle, /オフ/, 'QA6-10: Listen button title must update in place on mute');
+    assert.equal(audioPauseAudit.mutedAriaLabel, audioPauseAudit.mutedTitle);
+    assert.match(audioPauseAudit.unmutedTitle, /ぶんを きく/, 'QA6-10: Listen button title must restore in place on unmute');
+    assert.equal(audioPauseAudit.unmutedAriaLabel, audioPauseAudit.unmutedTitle);
+
+    // 3. QA6-13: disjoint-split-badge hides in single-mode reading_only
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' })`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    assert.equal(
+      await browser.evaluate(`Boolean(document.querySelector('[data-testid="disjoint-split-badge"]'))`),
+      false,
+      'QA6-13: disjoint-split-badge must hide in single-mode sessions'
+    );
+
+    // 4. QA6-15, QA6-16, QA6-17, QA6-18: Parent Hub contrast, custom reward aria-labels, preserved focus, no re-animate
+    await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="rewards-hub-drawer"]');
+    const initialEntering = await browser.evaluate(
+      `document.querySelector('[data-testid="rewards-hub-drawer"]')?.classList.contains('is-entering')`
+    );
+    assert.equal(initialEntering, true, 'Drawer should animate on initial open');
+
+    const gateQ = await browser.evaluate(`document.querySelector('[data-testid="parent-gate-question"]')?.textContent || ''`);
+    const gm = gateQ.match(/(\d+)\s*×\s*(\d+)/);
+    const gateAns = Number(gm[1]) * Number(gm[2]);
+    await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="parent-gate-input"]');
+      inp.value = '${gateAns}';
+      document.querySelector('[data-testid="parent-gate-unlock-btn"]').click();
+    })()`);
+    await browser.waitForSelector('[data-testid="parent-gate-unlocked"]');
+
+    const hubRewardsAudit = await browser.evaluate(`(() => {
+      const drawer = document.querySelector('[data-testid="rewards-hub-drawer"]');
+      const titleInp = document.querySelector('[data-testid="new-reward-title-ja"]');
+      const costInp = document.querySelector('[data-testid="new-reward-cost"]');
+      return {
+        stillEntering: drawer?.classList.contains('is-entering'),
+        titleAriaLabel: titleInp?.getAttribute('aria-label') || '',
+        costAriaLabel: costInp?.getAttribute('aria-label') || '',
+      };
+    })()`);
+    assert.equal(hubRewardsAudit.stillEntering, false, 'QA6-18: In-drawer unlock must not re-trigger slide-in animation');
+    assert.ok(hubRewardsAudit.titleAriaLabel.length > 0, 'QA6-16: Custom reward title input must have aria-label');
+    assert.ok(hubRewardsAudit.costAriaLabel.length > 0, 'QA6-16: Custom reward cost input must have aria-label');
+
+    // Calendar tab: check prev-month keeps focus & inactive day numbers pass >= 4.5:1 WCAG AA contrast
+    await browser.evaluate(`document.querySelector('[data-testid="hub-tab-calendar"]').click()`);
+    await browser.waitForSelector('[data-testid="streak-calendar-grid"]');
+    await browser.evaluate(`document.querySelector('[data-testid="cal-prev-month-btn"]').click()`);
+    const calAudit = await browser.evaluate(`(() => {
+      const activeTestId = document.activeElement?.dataset?.testid || '';
+      const drawer = document.querySelector('[data-testid="rewards-hub-drawer"]');
+      const inactiveCell = document.querySelector('.cal-cell.status-before_start, .cal-cell.status-future');
+      const numEl = inactiveCell?.querySelector('.cal-day-num');
+      return {
+        activeTestId,
+        stillEntering: drawer?.classList.contains('is-entering'),
+        cellBg: inactiveCell ? getComputedStyle(inactiveCell).backgroundColor : '',
+        numColor: numEl ? getComputedStyle(numEl).color : '',
+        cellOpacity: inactiveCell ? getComputedStyle(inactiveCell).opacity : '',
+      };
+    })()`);
+    assert.equal(calAudit.activeTestId, 'cal-prev-month-btn', 'QA6-17: Calendar Prev Month must keep focus on cal-prev-month-btn');
+    assert.equal(calAudit.stillEntering, false, 'QA6-18: Calendar Prev Month must not re-trigger drawer animation');
+    assert.equal(calAudit.cellOpacity, '1', 'QA6-15: Inactive calendar cells must not use opacity fade');
+    assert.ok(
+      contrastRatio(parseRgb(calAudit.numColor), parseRgb(calAudit.cellBg)) >= 4.5,
+      'QA6-15: Inactive calendar day numbers must pass >= 4.5:1 WCAG AA contrast'
+    );
+    await browser.evaluate(`document.querySelector('[data-testid="close-rewards-hub-btn"]').click()`);
+
+    // 5. QA6-19: Session Complete has <main> landmark; 768x1024 keeps accessible <h1> & hides progress on Home; 360x740 has 0 overflow
+    await browser.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      while (!app.getState().sessionProgress?.finished) {
+        const exp = app.getState().card.readingExercise.expectedReading;
+        app.dispatchCommand('submit_reading', { answer: exp });
+        app.dispatchCommand('next_item', {});
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="session-complete-card"]');
+    assert.equal(await browser.evaluate(`document.querySelectorAll('main').length`), 1, 'QA6-19: Session Complete must render inside <main>');
+
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 768,
+      height: 1024,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('go_home', {})`);
+    await browser.waitForSelector('[data-testid="home-screen"]');
+    const ipadPortraitAudit = await browser.evaluate(`(() => {
+      const h1 = document.querySelector('h1');
+      const trigger = document.querySelector('[data-testid="mobile-grade-trigger"]');
+      return {
+        h1Display: h1 ? getComputedStyle(h1).display : 'none',
+        hasProgressOnHome: Boolean(trigger?.querySelector('.mobile-grade-progress')),
+      };
+    })()`);
+    assert.notEqual(ipadPortraitAudit.h1Display, 'none', 'QA6-19: <h1> must stay in accessibility tree at 768px');
+    assert.equal(ipadPortraitAudit.hasProgressOnHome, false, 'QA6-19: Home screen mobile-grade-trigger must not show stale card progress');
+
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 360,
+      height: 740,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('start_next_session', {})`);
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    const mobile360Overflow = await browser.evaluate(
+      `document.documentElement.scrollWidth > document.documentElement.clientWidth`
+    );
+    assert.equal(mobile360Overflow, false, 'QA6-19: 360px narrow mobile study screen must have 0px horizontal overflow');
 
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

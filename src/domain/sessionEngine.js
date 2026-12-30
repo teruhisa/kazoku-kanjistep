@@ -342,14 +342,19 @@ export function startSession(
     preserveProgress &&
     prevSession &&
     prevSession.source === 'curriculum' &&
-    !prevSession.finished &&
-    prevSession.currentIndex > 0
+    hasActiveInProgressSession({ session: prevSession })
   ) {
     const prevKey = makeCurriculumResumeKey(
       state.grade,
       prevSession.sessionOrder || state.sessionOrder,
       prevSession.splitFlipped ?? state.splitFlipped
     );
+    const altPrevKey = makeCurriculumResumeKey(
+      state.grade,
+      prevSession.sessionOrder || state.sessionOrder,
+      !(prevSession.splitFlipped ?? state.splitFlipped)
+    );
+    delete nextSavedSessions[altPrevKey];
     nextSavedSessions[prevKey] = {
       ...prevSession,
       attempt: prevSession.attempt ? { ...prevSession.attempt } : createFreshItemAttempt(),
@@ -357,29 +362,41 @@ export function startSession(
   }
 
   const targetResumeKey = makeCurriculumResumeKey(safeGrade, safeOrder, safeSplitFlipped);
+  const altTargetResumeKey = makeCurriculumResumeKey(safeGrade, safeOrder, !safeSplitFlipped);
+  const matchedResumeKey =
+    nextSavedSessions[targetResumeKey] &&
+    !nextSavedSessions[targetResumeKey].finished &&
+    Array.isArray(nextSavedSessions[targetResumeKey].queueSteps) &&
+    nextSavedSessions[targetResumeKey].queueSteps.length > 0
+      ? targetResumeKey
+      : nextSavedSessions[altTargetResumeKey] &&
+          !nextSavedSessions[altTargetResumeKey].finished &&
+          Array.isArray(nextSavedSessions[altTargetResumeKey].queueSteps) &&
+          nextSavedSessions[altTargetResumeKey].queueSteps.length > 0
+        ? altTargetResumeKey
+        : null;
   if (
     preserveProgress &&
     source === 'curriculum' &&
     !shuffle &&
     !refreshForSameDay &&
-    nextSavedSessions[targetResumeKey] &&
-    !nextSavedSessions[targetResumeKey].finished &&
-    Array.isArray(nextSavedSessions[targetResumeKey].queueSteps) &&
-    nextSavedSessions[targetResumeKey].queueSteps.length > 0
+    matchedResumeKey
   ) {
-    const restored = nextSavedSessions[targetResumeKey];
-    delete nextSavedSessions[targetResumeKey];
+    const restored = nextSavedSessions[matchedResumeKey];
+    delete nextSavedSessions[matchedResumeKey];
     const clampedIdx = Math.min(
       Math.max(0, restored.currentIndex || 0),
       restored.queueSteps.length - 1
     );
     const restoredMode = restored.queueSteps[clampedIdx]?.mode || singleMode;
+    const restoredSplitFlipped =
+      restored.splitFlipped !== undefined ? Boolean(restored.splitFlipped) : safeSplitFlipped;
     return {
       ...state,
       grade: safeGrade,
       mode: restoredMode,
       sessionOrder: safeOrder,
-      splitFlipped: safeSplitFlipped,
+      splitFlipped: restoredSplitFlipped,
       source: 'curriculum',
       activeView: nextActiveView,
       dailyProgress: nextDailyProgress,
@@ -394,6 +411,7 @@ export function startSession(
 
   if (!preserveProgress && source === 'curriculum') {
     delete nextSavedSessions[targetResumeKey];
+    delete nextSavedSessions[altTargetResumeKey];
   }
 
   let queueSteps = [];
@@ -843,7 +861,7 @@ function computePositiveCoinAward({
     if (didGraduate) {
       delta += COIN_RULES.BANK_GRADUATION_BONUS;
       breakdown.push({
-        labelJa: '復習マスター！',
+        labelJa: 'れんしゅうマスター！',
         labelEn: 'Bank Mastered!',
         amount: COIN_RULES.BANK_GRADUATION_BONUS,
       });
@@ -1456,11 +1474,13 @@ function finalizeCompletedSession(state, nextSession, nowIso, todayDateKey) {
       coinsDelta: completionBonus,
     });
 
-    nextDailyProgress = recordCompletedDailySession(nextDailyProgress, {
-      queueSteps: nextSession.queueSteps,
-      nowIso,
-      todayDateKey,
-    });
+    if (nextSession.source === 'curriculum') {
+      nextDailyProgress = recordCompletedDailySession(nextDailyProgress, {
+        queueSteps: nextSession.queueSteps,
+        nowIso,
+        todayDateKey,
+      });
+    }
   }
 
   // Snapshot flagged steps from this finished session into `lastSessionFlagged` for 復習!

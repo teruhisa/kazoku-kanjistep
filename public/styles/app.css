@@ -1719,6 +1719,9 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   inset: 0;
   z-index: 900;
   background: rgba(15, 23, 42, 0.42);
+}
+
+.bank-drawer-backdrop.is-entering {
   animation: bankBackdropFadeIn 0.16s ease-out;
 }
 
@@ -1742,6 +1745,9 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.bank-drawer.is-entering {
   animation: bankSlideIn 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
@@ -2556,6 +2562,9 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
   [data-testid="swap-hand-btn"] {
     display: none;
   }
+}
+
+@media (max-width: 719px) {
   .reading-choices {
     grid-template-columns: 1fr;
   }
@@ -4550,7 +4559,8 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
 
 .cal-cell.status-before_start,
 .cal-cell.status-future {
-  opacity: 0.55;
+  color: var(--ink-muted);
+  background: var(--surface-muted);
 }
 
 .cal-stamp {
@@ -4686,7 +4696,15 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
     gap: 6px;
   }
   .kid-topbar.is-builder .brand-copy {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
 }
 
@@ -4765,7 +4783,7 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
 
 .mobile-grade-progress {
   font-size: 11px;
-  opacity: 0.9;
+  opacity: 1;
 }
 
 /* Sentence Row + Japanese TTS Listen Button */
@@ -4812,6 +4830,10 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
   background: #ECFDF5;
   border-color: #10B981;
   color: #065F46;
+}
+
+.listen-btn.is-muted {
+  opacity: 0.72;
 }
 
 /* Reading 4-Across Choices on iPad Landscape so Hints + Choices stay above 768px fold (KID-12) */
@@ -4971,7 +4993,7 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
 .bank-stars {
   font-size: 15px;
   letter-spacing: 2px;
-  color: #D97706;
+  color: #B45309;
   font-weight: 800;
 }
 
@@ -5018,7 +5040,15 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
     gap: 6px;
   }
   .kid-topbar .brand-copy {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
   }
   .kid-topbar .brand-mark {
     display: none;
@@ -5071,7 +5101,7 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
   .companion-btn {
     padding: 6px 6px;
     font-size: 11.5px;
-    min-width: 38px;
+    min-width: 44px;
   }
   .session-strip:not(.has-section-transition) {
     display: none;
@@ -5701,5 +5731,12 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   }
   .mode-bank-group {
     gap: 3px;
+  }
+}
+
+@media (max-width: 374px) {
+  .mode-bank-group {
+    flex-wrap: wrap;
+    justify-content: center;
   }
 }
