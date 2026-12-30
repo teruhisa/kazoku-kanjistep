@@ -191,6 +191,7 @@ function renderRewardsTab(
       <div class="coin-rules-strip">
         <span>💮 正解 +${rules.CLEAN_CORRECT}</span>
         <span>💪 がんばり +${rules.EFFORT_CORRECT}</span>
+        <span>↩️ 読み2回目〜 -${rules.READING_RETRY_PENALTY}ずつ (最低+${rules.MIN_EFFORT_COINS})</span>
         <span>🔥 ${rules.COMBO_EVERY}連続 +${rules.COMBO_BONUS}</span>
         <span>🎓 復習クリア +${rules.BANK_GRADUATION_BONUS}</span>
         <span>🏁 完了 +${rules.CHAINED_SESSION_BONUS}</span>

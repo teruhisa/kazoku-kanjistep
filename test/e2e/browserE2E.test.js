@@ -7220,3 +7220,121 @@ test('Track 2 Kid-First Mode & L01 Layout: ?builder=1 gate, masked Listen, 2-tap
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('FB-004: Reading mode incrementally reduces coins & breakdown chip on repeated errors (with hint & across reload)', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-fb004-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  try {
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await browser.evaluate(`window.localStorage.clear()`);
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+
+    // Advance to g1-04 (山川) in Reading mode
+    await browser.evaluate(`(() => {
+      document.querySelector('[data-testid="mode-btn-reading"]').click();
+      while (window.__KANJI_APP__.getState().card?.itemId !== 'g1-04') {
+        document.querySelector('[data-testid="skip-btn"]').click();
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+
+    const submitReading = async (value) => {
+      await browser.evaluate(`(() => {
+        const input = document.querySelector('[data-testid="reading-text-input"]');
+        input.value = ${JSON.stringify(value)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('[data-testid="reading-submit-btn"]').click();
+      })()`);
+    };
+
+    // 2 wrong attempts -> hint -> correct ("やまかわ") => +4 コイン!
+    await submitReading('ちがういち');
+    await submitReading('ちがうに');
+    await browser.evaluate(`document.querySelector('[data-testid="hint-btn"]').click()`);
+    await submitReading('やまかわ');
+    await browser.waitForSelector('[data-testid="coin-award-badge"]');
+
+    const after2Errors = await browser.evaluate(`({
+      itemId: window.__KANJI_APP__.getState().card.itemId,
+      failedAttempts: window.__KANJI_APP__.getState().card.attempt.readingFailedAttempts,
+      badgeDelta: document.querySelector('[data-testid="coin-award-badge"] .coin-delta-pill')?.textContent?.trim(),
+      chipText: document.querySelector('[data-testid="coin-award-badge"] .coin-breakdown-chip')?.textContent?.trim(),
+      topbarCoins: document.querySelector('[data-testid="topbar-coin-count"]')?.textContent?.trim(),
+    })`);
+    assert.deepEqual(after2Errors, {
+      itemId: 'g1-04',
+      failedAttempts: 2,
+      badgeDelta: '🪙 +4 コイン!',
+      chipText: 'がんばりコイン（2かいまちがい） +4',
+      topbarCoins: '4',
+    });
+
+    // Advance to next card -> readingFailedAttempts resets to 0
+    await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    assert.equal(
+      await browser.evaluate(`window.__KANJI_APP__.getState().card.attempt.readingFailedAttempts`),
+      0
+    );
+
+    // 3 wrong attempts -> reload page -> confirm persisted readingFailedAttempts=3 -> solve => +3 コイン! (total 7)
+    await submitReading('まちがい1');
+    await submitReading('まちがい2');
+    await submitReading('まちがい3');
+    await browser.send('Page.reload', { ignoreCache: true });
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    const afterReload = await browser.evaluate(`({
+      failedAttempts: window.__KANJI_APP__.getState().card.attempt.readingFailedAttempts,
+      coins: window.__KANJI_APP__.getState().rewards.coins,
+      expectedReading: window.__KANJI_APP__.getState().card.readingExercise.expectedReading,
+    })`);
+    assert.equal(afterReload.failedAttempts, 3);
+    assert.equal(afterReload.coins, 4);
+
+    await submitReading(afterReload.expectedReading);
+    await browser.waitForSelector('[data-testid="coin-award-badge"]');
+    const after3Errors = await browser.evaluate(`({
+      badgeDelta: document.querySelector('[data-testid="coin-award-badge"] .coin-delta-pill')?.textContent?.trim(),
+      chipText: document.querySelector('[data-testid="coin-award-badge"] .coin-breakdown-chip')?.textContent?.trim(),
+      topbarCoins: document.querySelector('[data-testid="topbar-coin-count"]')?.textContent?.trim(),
+    })`);
+    assert.deepEqual(after3Errors, {
+      badgeDelta: '🪙 +3 コイン!',
+      chipText: 'がんばりコイン（3かいまちがい） +3',
+      topbarCoins: '7',
+    });
+
+    // Rewards Hub coin-rules-strip documents the reading retry rule
+    await browser.evaluate(`document.querySelector('[data-testid="rewards-hub-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="rewards-wallet-hero"]');
+    const rulesStripText = await browser.evaluate(
+      `document.querySelector('.coin-rules-strip')?.textContent || ''`
+    );
+    assert.match(rulesStripText, /読み2回目〜 -1ずつ \(最低\+1\)/);
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

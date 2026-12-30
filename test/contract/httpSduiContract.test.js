@@ -1691,3 +1691,69 @@ test('FB-003: stateless /api/command reading incorrect feedback adapts across al
     await srv.close();
   }
 });
+
+test('FB-004: HTTP /api/command exposes readingFailedAttempts, reduces coins incrementally on g1-04 (with hint), resets on next_item, and defaults legacy states to 0', async () => {
+  const srv = await startTempServer();
+  const postCommand = async (state, command, payload = {}) => {
+    const res = await fetch(`${srv.baseUrl}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state, command, payload }),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+
+  try {
+    const init = await (await fetch(`${srv.baseUrl}/api/state?grade=1&mode=reading`)).json();
+    assert.equal(init.rewards.rules.READING_RETRY_PENALTY, 1);
+    assert.equal(init.rewards.rules.MIN_EFFORT_COINS, 1);
+    assert.equal(init.card.attempt.readingFailedAttempts, 0);
+
+    // Advance to g1-04 (山川)
+    let current = init;
+    while (current.card.itemId !== 'g1-04') {
+      current = await postCommand(current.clientState, 'skip_item');
+    }
+    assert.equal(current.card.vocab, '山川');
+
+    // 3 wrong attempts -> readingFailedAttempts rises 1 -> 2 -> 3, coins remain 0
+    for (let i = 1; i <= 3; i += 1) {
+      current = await postCommand(current.clientState, 'submit_reading', { answer: `ちがう${i}` });
+      assert.equal(current.card.attempt.status, 'incorrect');
+      assert.equal(current.card.attempt.readingFailedAttempts, i);
+      assert.equal(current.rewards.coins, 0);
+    }
+
+    // Activate English Hint -> readingFailedAttempts stays 3
+    current = await postCommand(current.clientState, 'activate_hint');
+    assert.equal(current.card.attempt.readingFailedAttempts, 3);
+
+    // Correct reading after 3 errors + hint -> +3 coins with incremental breakdown chip label
+    current = await postCommand(current.clientState, 'submit_reading', { answer: 'やまかわ' });
+    assert.equal(current.card.attempt.status, 'correct');
+    assert.equal(current.card.attempt.coinAward.delta, 3);
+    assert.deepEqual(current.card.attempt.coinAward.breakdown, [
+      {
+        labelJa: 'がんばりコイン（3かいまちがい）',
+        labelEn: 'Effort Coin (3 errors)',
+        amount: 3,
+      },
+    ]);
+    assert.equal(current.rewards.coins, 3);
+
+    // Advancing resets readingFailedAttempts to 0 on next card
+    const nextCard = await postCommand(current.clientState, 'next_item');
+    assert.equal(nextCard.card.attempt.readingFailedAttempts, 0);
+
+    // Legacy state missing readingFailedAttempts defaults cleanly to 0 via hydration
+    const legacyState = structuredClone(current.clientState);
+    delete legacyState.session.attempt.readingFailedAttempts;
+    legacyState.session.attempt.status = 'pending';
+    legacyState.session.attempt.coinAward = null;
+    const afterLegacy = await postCommand(legacyState, 'submit_reading', { answer: 'ちがう' });
+    assert.equal(afterLegacy.card.attempt.readingFailedAttempts, 1);
+  } finally {
+    await srv.close();
+  }
+});

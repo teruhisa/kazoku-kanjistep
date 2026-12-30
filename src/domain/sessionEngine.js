@@ -36,7 +36,12 @@ import {
   isChainedSessionOrder,
   sanitizeSessionOrder,
 } from './sessionPlanner.js';
-import { awardCoins, COIN_RULES, createInitialRewardsState } from './rewardEngine.js';
+import {
+  awardCoins,
+  COIN_RULES,
+  computeEffortCoinAmount,
+  createInitialRewardsState,
+} from './rewardEngine.js';
 import { recordDailyStudyActivity, toLocalDateKey } from './streakCalendar.js';
 
 const HARMLESS_READING_PUNCT_RE = /[!！?？.。、,，・'"「」『』（）()\s]+/g;
@@ -178,6 +183,7 @@ function createFreshItemAttempt() {
     feedbackEn: '',
     recordedInBank: false,
     coinAward: null,
+    readingFailedAttempts: 0,
     writingFailedAttempts: 0,
     countedInDailyActivity: false,
   };
@@ -708,7 +714,13 @@ export function activateChoiceHint(state, nowIso = new Date().toISOString()) {
   };
 }
 
-function computePositiveCoinAward({ isClean, prevComboStreak, didGraduate }) {
+function computePositiveCoinAward({
+  isClean,
+  prevComboStreak,
+  didGraduate,
+  mode = 'reading',
+  failedAttempts = 0,
+}) {
   const breakdown = [];
   let delta = 0;
   let nextComboStreak = 0;
@@ -738,11 +750,19 @@ function computePositiveCoinAward({ isClean, prevComboStreak, didGraduate }) {
       });
     }
   } else {
-    delta += COIN_RULES.EFFORT_CORRECT;
+    const safeFailedAttempts =
+      Number.isInteger(failedAttempts) && failedAttempts > 0 ? failedAttempts : 0;
+    const effortCoins = computeEffortCoinAmount({ mode, failedAttempts: safeFailedAttempts });
+    const hasExtraReadingErrors = mode === 'reading' && effortCoins < COIN_RULES.EFFORT_CORRECT;
+    delta += effortCoins;
     breakdown.push({
-      labelJa: 'がんばりコイン',
-      labelEn: 'Effort Coin',
-      amount: COIN_RULES.EFFORT_CORRECT,
+      labelJa: hasExtraReadingErrors
+        ? `がんばりコイン（${safeFailedAttempts}かいまちがい）`
+        : 'がんばりコイン',
+      labelEn: hasExtraReadingErrors
+        ? `Effort Coin (${safeFailedAttempts} errors)`
+        : 'Effort Coin',
+      amount: effortCoins,
     });
     nextComboStreak = 0;
   }
@@ -808,7 +828,11 @@ export function submitReadingAnswer(
   }
 
   const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
-  const isRetry = attempt.status === 'incorrect';
+  const priorReadingFails =
+    Number.isInteger(attempt.readingFailedAttempts) && attempt.readingFailedAttempts > 0
+      ? attempt.readingFailedAttempts
+      : 0;
+  const isRetry = attempt.status === 'incorrect' || priorReadingFails > 0;
   const bankKey = makeBankKey(item.id, 'reading');
   const wasActiveInBank = state.learningBank?.[bankKey]?.status === 'active';
   let nextBank = state.learningBank;
@@ -876,6 +900,8 @@ export function submitReadingAnswer(
       isClean,
       prevComboStreak: state.session.comboStreak || 0,
       didGraduate,
+      mode: 'reading',
+      failedAttempts: priorReadingFails,
     });
     const nextRewards = awardCoins(state.rewards, {
       delta: coinCalc.delta,
@@ -910,6 +936,7 @@ export function submitReadingAnswer(
           feedbackJaAnnotated,
           feedbackEn,
           recordedInBank,
+          readingFailedAttempts: priorReadingFails,
           coinAward: {
             delta: coinCalc.delta,
             breakdown: coinCalc.breakdown,
@@ -950,6 +977,7 @@ export function submitReadingAnswer(
         status: 'incorrect',
         submittedReading: trimmedAnswer,
         recordedInBank: true,
+        readingFailedAttempts: priorReadingFails + 1,
         countedInDailyActivity: true,
         ...buildReadingIncorrectFeedback({
           hintVisible: attempt.hintVisible,
@@ -1090,6 +1118,8 @@ export function submitWritingAttempt(
       isClean,
       prevComboStreak: state.session.comboStreak || 0,
       didGraduate,
+      mode: 'writing',
+      failedAttempts: priorWritingFails,
     });
     const nextRewards = awardCoins(state.rewards, {
       delta: coinCalc.delta,

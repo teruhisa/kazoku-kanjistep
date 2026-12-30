@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
-import { createInitialAppState } from '../../src/domain/sessionEngine.js';
+import { createInitialAppState, submitReadingAnswer } from '../../src/domain/sessionEngine.js';
 import { createEmptyLearningBank, recordLearningEvent } from '../../src/domain/reinforcementEngine.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG, isFinalistSlug } from '../../src/data/designCandidates.js';
 
@@ -478,4 +478,62 @@ test('QA-050: hydrateLearnerState prunes active learningBank keys from masteredI
   for (const protoKey of ['__proto__', 'constructor', 'toString', 'reading:toString', 'writing:constructor']) {
     assert.equal(Object.hasOwn(hydrated.masteredIds, protoKey), false);
   }
+});
+
+test('FB-004: hydrateLearnerState safely defaults legacy/invalid readingFailedAttempts and preserves valid counts', () => {
+  // Legacy state missing readingFailedAttempts defaults to 0
+  const legacy = hydrateLearnerState({
+    grade: 1,
+    mode: 'reading',
+    session: {
+      source: 'curriculum',
+      queueItemIds: ['g1-01', 'g1-02'],
+      currentIndex: 0,
+      attempt: {
+        status: 'incorrect',
+        submittedReading: 'ちがう',
+      },
+    },
+  });
+  assert.equal(legacy.session.attempt.readingFailedAttempts, 0);
+  // Solving legacy incorrect card still awards full effort coin (+5)
+  const solvedLegacy = submitReadingAnswer(legacy, 'がっこう');
+  assert.equal(solvedLegacy.session.attempt.coinAward.delta, 5);
+
+  // Corrupt/negative/coerced values sanitize cleanly to 0
+  for (const badCount of [-2, true, false, [3], {}, 'abc', '']) {
+    const clean = hydrateLearnerState({
+      grade: 1,
+      mode: 'reading',
+      session: {
+        source: 'curriculum',
+        queueItemIds: ['g1-01'],
+        currentIndex: 0,
+        attempt: { status: 'incorrect', readingFailedAttempts: badCount },
+      },
+    });
+    assert.equal(clean.session.attempt.readingFailedAttempts, 0);
+  }
+
+  // Valid count is preserved through hydration and reduces subsequent reading coin award
+  const persisted = hydrateLearnerState({
+    grade: 1,
+    mode: 'reading',
+    session: {
+      source: 'curriculum',
+      queueItemIds: ['g1-01', 'g1-02'],
+      currentIndex: 0,
+      attempt: {
+        status: 'incorrect',
+        readingFailedAttempts: 3,
+      },
+    },
+  });
+  assert.equal(persisted.session.attempt.readingFailedAttempts, 3);
+  const solvedAfterHydrate = submitReadingAnswer(persisted, 'がっこう');
+  assert.equal(solvedAfterHydrate.session.attempt.coinAward.delta, 3);
+  assert.equal(
+    solvedAfterHydrate.session.attempt.coinAward.breakdown[0].labelJa,
+    'がんばりコイン（3かいまちがい）'
+  );
 });

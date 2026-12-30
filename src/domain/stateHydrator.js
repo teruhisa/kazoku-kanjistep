@@ -256,6 +256,7 @@ function sanitizeAttempt(rawAttempt) {
       feedbackEn: '',
       recordedInBank: false,
       coinAward: null,
+      readingFailedAttempts: 0,
       writingFailedAttempts: 0,
       countedInDailyActivity: false,
     };
@@ -292,6 +293,7 @@ function sanitizeAttempt(rawAttempt) {
     feedbackEn: normalizedFeedback.feedbackEn,
     recordedInBank: Boolean(rawAttempt.recordedInBank),
     coinAward: sanitizeCoinAward(rawAttempt.coinAward),
+    readingFailedAttempts: toNonNegativeInt(rawAttempt.readingFailedAttempts, 0),
     writingFailedAttempts: toNonNegativeInt(rawAttempt.writingFailedAttempts, 0),
     countedInDailyActivity: Boolean(rawAttempt.countedInDailyActivity),
   };

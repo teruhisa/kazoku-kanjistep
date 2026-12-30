@@ -16,6 +16,7 @@ import {
   COIN_RULES,
   addParentReward,
   awardCoins,
+  computeEffortCoinAmount,
   createInitialRewardsState,
   redeemParentReward,
   removeParentReward,
@@ -29,6 +30,7 @@ import {
   sanitizeStudyHistory,
 } from '../../src/domain/streakCalendar.js';
 import {
+  activateChoiceHint,
   activateHint,
   advanceToNextItem,
   createInitialAppState,
@@ -366,4 +368,110 @@ test('Pure skipping without answering never awards completion bonus or fakes a s
   assert.equal(state.session.completionBonusCoins, 0);
   assert.equal(state.studyHistory['2026-12-29'], undefined, 'Pure skipping must not create a fake studied day on parent calendar');
   assert.equal(state.lastSessionFlagged.steps.length, 12, 'All 12 skipped steps are captured for 復習');
+});
+
+test('FB-004: Reading mode incrementally reduces effort coins on repeated errors (with & without hint), floors at +1, resets per card, and leaves writing unchanged', () => {
+  // Direct helper boundary checks
+  assert.equal(COIN_RULES.READING_RETRY_PENALTY, 1);
+  assert.equal(COIN_RULES.MIN_EFFORT_COINS, 1);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: 0 }), 5);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: 1 }), 5);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: 2 }), 4);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: 3 }), 3);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: 4 }), 2);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: 5 }), 1);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: 100 }), 1);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: -3 }), 5);
+  assert.equal(computeEffortCoinAmount({ mode: 'reading', failedAttempts: Number.NaN }), 5);
+  assert.equal(computeEffortCoinAmount({ mode: 'writing', failedAttempts: 5 }), 5);
+
+  const expectedReadingAward = (errors, { hint = false, hintFirst = false, choiceHint = false } = {}) => {
+    let s = createInitialAppState({ grade: 1, mode: 'reading' });
+    // Advance to g1-04 (山川) to mirror FB-004 context
+    while (getCurrentSessionItem(s)?.id !== 'g1-04') {
+      s = advanceToNextItem(s);
+    }
+    const startingCoins = s.rewards.coins;
+    if (hintFirst && hint) s = activateHint(s);
+    if (hintFirst && choiceHint) s = activateChoiceHint(s);
+
+    // Blank and English-meaning nudges must NOT increment readingFailedAttempts
+    s = submitReadingAnswer(s, '   ');
+    assert.equal(s.session.attempt.readingFailedAttempts, 0);
+    s = submitReadingAnswer(s, 'mountains');
+    assert.equal(s.session.attempt.readingFailedAttempts, 0);
+
+    for (let i = 0; i < errors; i += 1) {
+      s = submitReadingAnswer(s, `まちがい${i}`);
+      assert.equal(s.session.attempt.readingFailedAttempts, i + 1);
+      assert.equal(s.rewards.coins, startingCoins, 'Wrong attempts must never deduct wallet balance');
+    }
+
+    if (!hintFirst && hint) s = activateHint(s);
+    if (!hintFirst && choiceHint) s = activateChoiceHint(s);
+
+    const solved = submitReadingAnswer(s, 'やまかわ');
+    // Double-submit stays strictly idempotent (no duplicate coin award)
+    assert.equal(submitReadingAnswer(solved, 'やまかわ'), solved);
+    return solved;
+  };
+
+  // Without hint: 0 -> 10, 1 -> 5, 2 -> 4, 3 -> 3, 4 -> 2, 5 -> 1, 7 -> 1
+  const noHint0 = expectedReadingAward(0);
+  assert.equal(noHint0.session.attempt.coinAward.delta, 10);
+  assert.equal(noHint0.session.attempt.coinAward.breakdown[0].labelJa, 'はなまるせいかい');
+
+  const noHint1 = expectedReadingAward(1);
+  assert.equal(noHint1.session.attempt.coinAward.delta, 5);
+  assert.equal(noHint1.session.attempt.coinAward.breakdown[0].labelJa, 'がんばりコイン');
+
+  for (const [errors, expectedDelta] of [
+    [2, 4],
+    [3, 3],
+    [4, 2],
+    [5, 1],
+    [7, 1],
+  ]) {
+    const res = expectedReadingAward(errors);
+    assert.equal(res.session.attempt.coinAward.delta, expectedDelta, `Expected +${expectedDelta} for ${errors} errors (no hint)`);
+    assert.equal(res.rewards.coins, expectedDelta);
+    assert.equal(
+      res.session.attempt.coinAward.breakdown[0].labelJa,
+      `がんばりコイン（${errors}かいまちがい）`
+    );
+    assert.equal(
+      res.session.attempt.coinAward.breakdown[0].labelEn,
+      `Effort Coin (${errors} errors)`
+    );
+  }
+
+  // With English hint (both after errors and before errors) and 4-choice hint
+  assert.equal(expectedReadingAward(0, { hint: true }).session.attempt.coinAward.delta, 5);
+  assert.equal(expectedReadingAward(1, { hint: true }).session.attempt.coinAward.delta, 5);
+  assert.equal(expectedReadingAward(2, { hint: true }).session.attempt.coinAward.delta, 4);
+  assert.equal(expectedReadingAward(2, { hint: true, hintFirst: true }).session.attempt.coinAward.delta, 4);
+  assert.equal(expectedReadingAward(3, { hint: true }).session.attempt.coinAward.delta, 3);
+  assert.equal(expectedReadingAward(4, { choiceHint: true, hintFirst: true }).session.attempt.coinAward.delta, 2);
+  assert.equal(expectedReadingAward(6, { hint: true }).session.attempt.coinAward.delta, 1);
+
+  // Advancing to next card resets readingFailedAttempts so clean recall earns full +10
+  const afterCard = advanceToNextItem(expectedReadingAward(4, { hint: true }));
+  assert.equal(afterCard.session.attempt.readingFailedAttempts, 0);
+  const nextClean = submitReadingAnswer(
+    afterCard,
+    getReadingPromptForItem(getCurrentSessionItem(afterCard)).expectedReading
+  );
+  assert.equal(nextClean.session.attempt.coinAward.delta, 10);
+
+  // Writing mode effort award remains flat +5 even after 3 errors
+  let wState = createInitialAppState({ grade: 1, mode: 'writing' });
+  const wItem = getCurrentSessionItem(wState);
+  const slash = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
+  const badStrokes = getWritingTargetsForItem(wItem).map(() => slash);
+  for (let i = 0; i < 3; i += 1) {
+    wState = submitWritingAttempt(wState, { boxStrokes: badStrokes });
+  }
+  wState = submitWritingAttempt(wState, { boxStrokes: getValidStrokesForItem(wItem) });
+  assert.equal(wState.session.attempt.coinAward.delta, COIN_RULES.EFFORT_CORRECT);
+  assert.equal(wState.session.attempt.coinAward.breakdown[0].labelJa, 'がんばりコイン');
 });

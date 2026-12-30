@@ -4,7 +4,9 @@
  * Design principles:
  *  - Strictly positive reinforcement: learners earn coins for clean answers, effort after
  *    hints/retries, combo streaks, Learning Bank graduations, and completing sessions.
- *    Mistakes, hints, give-ups, and skips NEVER deduct coins.
+ *    Wallet balance is never deducted on mistakes, hints, give-ups, or skips; in Reading
+ *    mode, repeated wrong attempts (2+) incrementally reduce that card's effort coin
+ *    award down to a positive floor (`MIN_EFFORT_COINS`).
  *  - Parents can exchange earned coins for real-world rewards (TV time, treats, stories,
  *    or custom rewards) and review the redemption history ledger.
  */
@@ -12,6 +14,8 @@
 export const COIN_RULES = Object.freeze({
   CLEAN_CORRECT: 10,
   EFFORT_CORRECT: 5,
+  READING_RETRY_PENALTY: 1,
+  MIN_EFFORT_COINS: 1,
   COMBO_EVERY: 3,
   COMBO_BONUS: 5,
   BANK_GRADUATION_BONUS: 15,
@@ -95,6 +99,23 @@ export function createInitialRewardsState() {
     redemptions: [],
     lastCoinEvent: null,
   };
+}
+
+/**
+ * Computes positive effort coins for a resolved attempt that used a hint or retry.
+ * In Reading mode, each additional wrong attempt beyond the first reduces the
+ * effort award by `READING_RETRY_PENALTY`, floored at `MIN_EFFORT_COINS`.
+ */
+export function computeEffortCoinAmount({ mode = 'reading', failedAttempts = 0 } = {}) {
+  if (mode !== 'reading') {
+    return COIN_RULES.EFFORT_CORRECT;
+  }
+  const safeFailures = toSafeNonNegInt(failedAttempts, 0);
+  const extraErrors = Math.max(0, safeFailures - 1);
+  return Math.max(
+    COIN_RULES.MIN_EFFORT_COINS,
+    COIN_RULES.EFFORT_CORRECT - extraErrors * COIN_RULES.READING_RETRY_PENALTY
+  );
 }
 
 /**

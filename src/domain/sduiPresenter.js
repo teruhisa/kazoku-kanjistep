@@ -98,6 +98,10 @@ export function buildSduiPayload(
       ? toPureKanaReading(sentenceRaw.slice(targetSplitMatch.index + targetSplitMatch[0].length))
       : '';
     const fullSentenceKana = toPureKanaReading(sentenceRaw);
+    const readingFailedAttempts =
+      Number.isInteger(attempt.readingFailedAttempts) && attempt.readingFailedAttempts > 0
+        ? attempt.readingFailedAttempts
+        : 0;
     const writingFailedAttempts =
       Number.isInteger(attempt.writingFailedAttempts) && attempt.writingFailedAttempts > 0
         ? attempt.writingFailedAttempts
@@ -201,6 +205,7 @@ export function buildSduiPayload(
         feedbackJaAnnotated: attempt.feedbackJaAnnotated || attempt.feedbackJa,
         feedbackEn: attempt.feedbackEn,
         coinAward: attempt.coinAward || null,
+        readingFailedAttempts,
         writingFailedAttempts,
         canAdvance: attempt.status === 'correct' || attempt.status === 'gave_up',
       },
