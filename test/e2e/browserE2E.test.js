@@ -182,7 +182,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
 
   try {
     // 1. Open Main App (QA-008: fresh startup defaults to chosen finalist Design B — Pencil Workbench, Grade 1 Reading)
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // Verify out-of-grade kanji have <ruby><rt> furigana (毎日, 元気, 行 are G2 in G1!) while target 学校 has NO furigana
@@ -798,7 +798,14 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(drawRes.hasLegendBeforeCheck, false, 'QA-003: Teacher legend must be hidden before grading');
     await browser.saveShot('02-writing-pencil-workbench.png');
 
-    // 3b. QA-003: Click Check My Kanji -> faded teacher kanji appears behind learner strokes + toggle & legend work cleanly!
+    // 3b. KID-03 & QA-003: Try 1 fail keeps teacher guide hidden; Try 2 fail unlocks faded teacher kanji behind learner strokes + toggle & legend!
+    await browser.evaluate(`document.querySelector('[data-testid="check-writing-btn"]').click()`);
+    const afterTry1Audit = await browser.evaluate(`(() => ({
+      hasToggleAfterTry1: Boolean(document.querySelector('[data-testid="trace-ghost-toggle"]')),
+      allPadsNoGhostAfterTry1: window.__KANJI_APP__.getPads().every((p) => !p.hasGhostStrokes()),
+    }))()`);
+    assert.equal(afterTry1Audit.hasToggleAfterTry1, false, 'KID-03: Teacher Guide toggle must stay hidden after Try 1 fail');
+    assert.equal(afterTry1Audit.allPadsNoGhostAfterTry1, true, 'KID-03: Ghost overlay must stay hidden after Try 1 fail');
     await browser.evaluate(`document.querySelector('[data-testid="check-writing-btn"]').click()`);
     await browser.waitForSelector('[data-testid="trace-ghost-toggle"]');
     const afterGradeAudit = await browser.evaluate(`(() => {
@@ -885,7 +892,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(afterClearBox0.checkBtnDisabledAfterClear, true, 'QA-019: Clearing box 0 back to 0 strokes must re-disable Check My Kanji');
 
     // 4. Click Give Up in Writing Mode -> verify QA-002 sequential Stroke-by-Stroke KanjiVG animator + English Hint + Bank = 2
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
     await sleep(350); // allow first stroke of box 0 (学) to draw while box 1 (校) waits at 0
     const strokeDemoAudit = await browser.evaluate(`(() => {
@@ -1042,17 +1049,18 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const promptStyle = getComputedStyle(promptPane);
       const promptRect = promptPane.getBoundingClientRect();
       const sectionRect = section.getBoundingClientRect();
-      const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
-      const cardRects = cards.map((c) => c.getBoundingClientRect());
+      const activeCard = section.querySelector('.stroke-demo-slot.is-active-char .stroke-demo-card');
+      const activeRect = activeCard?.getBoundingClientRect();
+      const tabs = [...section.querySelectorAll('[data-action="select-stroke-char"]')];
       return {
         promptPosition: promptStyle.position,
         promptTop: promptRect.top,
         promptBottom: promptRect.bottom,
         promptWidth: promptRect.width,
         sectionRight: sectionRect.right,
-        card0Top: cardRects[0]?.top,
-        card1Top: cardRects[1]?.top,
-        card1Right: cardRects[1]?.right,
+        activeCardRight: activeRect?.right || 0,
+        activeCardWidth: activeRect?.width || 0,
+        tabCount: tabs.length,
       };
     })()`);
     assert.equal(ipadLayoutAudit.promptPosition, 'sticky', 'QA-002: Pencil Workbench prompt-pane must be sticky on iPad Landscape');
@@ -1061,12 +1069,12 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       `QA-002: prompt-pane must remain visible in 1024x768 viewport when scrolled to stroke demo (top=${ipadLayoutAudit.promptTop}, bottom=${ipadLayoutAudit.promptBottom})`
     );
     assert.ok(
-      Math.abs(ipadLayoutAudit.card0Top - ipadLayoutAudit.card1Top) <= 2,
-      `QA-002: Stroke demo cards must sit side-by-side on iPad Landscape (top0=${ipadLayoutAudit.card0Top}, top1=${ipadLayoutAudit.card1Top})`
+      ipadLayoutAudit.tabCount >= 2 && ipadLayoutAudit.activeCardWidth > 120,
+      `KID-14: Compact 1-at-a-time stroke guide must render selector tabs and active card`
     );
     assert.ok(
-      ipadLayoutAudit.card1Right <= ipadLayoutAudit.sectionRight + 1,
-      `QA-002: Stroke demo cards must not clip outside section on iPad Landscape (card1Right=${ipadLayoutAudit.card1Right}, sectionRight=${ipadLayoutAudit.sectionRight})`
+      ipadLayoutAudit.activeCardRight <= ipadLayoutAudit.sectionRight + 1,
+      `QA-002: Active stroke demo card must not clip outside section on iPad Landscape (right=${ipadLayoutAudit.activeCardRight}, sectionRight=${ipadLayoutAudit.sectionRight})`
     );
 
     // 4f. QA-017: Explicit iPad Landscape (1024x768) >= 44x44px touch-target audit across ALL interactive
@@ -1102,7 +1110,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         '[data-testid="pencil-only-toggle"]',
         '[data-testid="trace-ghost-toggle"]',
         '[data-testid="replay-all-strokes-btn"]',
-        '.stroke-demo-controls .mini-btn',
+        '.stroke-char-tab',
+        '.stroke-demo-slot.is-active-char .stroke-demo-controls .mini-btn',
       ];
       const groups = selectors.map((selector) => {
         const els = [...document.querySelectorAll(selector)];
@@ -1138,7 +1147,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       '[data-testid="pencil-only-toggle"]': 1,
       '[data-testid="trace-ghost-toggle"]': 1,
       '[data-testid="replay-all-strokes-btn"]': 1,
-      '.stroke-demo-controls .mini-btn': 8,
+      '.stroke-char-tab': 2,
+      '.stroke-demo-slot.is-active-char .stroke-demo-controls .mini-btn': 4,
     };
     for (const group of qa017TouchAudit.groups) {
       assert.ok(
@@ -1181,11 +1191,12 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       `QA-017: Writing Mode after Give Up must have zero canvas-pane horizontal overflow at 1024x768 (${qa017TouchAudit.paneScrollWidth} > ${qa017TouchAudit.paneClientWidth})`
     );
 
-    // 4f-ii. QA-031: Verify paired 2x2 grid geometry on 2-card (学校) stroke animator controls at 1024x768
-    //        (covers both '1× Speed' on card 0 and '0.5× Slow' on card 1!)
+    // 4f-ii. QA-031 & KID-14: Verify paired 2x2 grid geometry on each tabbed 1-at-a-time stroke animator card for 学校 at 1024x768
     const qa031TwoCardAudit = await browser.evaluate(`(() => {
-      const cards = [...document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')];
-      return cards.map((card) => {
+      const tabs = [...document.querySelectorAll('[data-action="select-stroke-char"]')];
+      return tabs.map((tab, idx) => {
+        tab.click();
+        const card = document.querySelectorAll('[data-testid="stroke-order-demo"] .stroke-demo-card')[idx];
         const cardRect = card.getBoundingClientRect();
         const controls = card.querySelector('.stroke-demo-controls');
         const btnInfo = (action) => {
@@ -1283,7 +1294,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`document.querySelector('[data-testid="practice-writing-bank-btn"]').click()`);
     await sleep(250);
     const reinfBadge = await browser.evaluate(`document.querySelector('[data-testid="session-source-badge"]').textContent`);
-    assert.match(reinfBadge, /Reinforcement Bank/i);
+    assert.match(reinfBadge, /Practice List|Reinforcement Bank/i);
 
     // 5b. Verify real localStorage persistence across Page.reload (and ZERO learner-state.json on disk)
     const preReloadStorage = await browser.evaluate(`window.localStorage.getItem('jyouyou_kanji_learner.state.v1')`);
@@ -1301,7 +1312,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       grade: window.__KANJI_APP__.getState().preferences.grade,
     }))()`);
     assert.equal(postReloadAudit.design, 'bento-garden');
-    assert.match(postReloadAudit.badge, /Reinforcement Bank/i);
+    assert.match(postReloadAudit.badge, /Practice List|Reinforcement Bank/i);
     assert.equal(postReloadAudit.bankCount, '2');
     assert.equal(postReloadAudit.mode, 'writing');
     assert.equal(postReloadAudit.grade, 6);
@@ -1362,16 +1373,18 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       drawStroke(c0, [{x:20,y:20},{x:80,y:80}]);
       const iframeCheckDisabledWithOneBox = iframeCheckBtn.disabled;
 
-      // QA-019: Draw in Box 1 so Check My Kanji enables cleanly, then click Check My Kanji inside Writing iframe
+      // QA-019 & KID-03: Draw in Box 1 so Check My Kanji enables cleanly, then click Check twice to unlock Teacher Guide
       drawStroke(c1, [{x:20,y:20},{x:80,y:80}]);
       const iframeCheckDisabledWithBothBoxes = iframeCheckBtn.disabled;
       iframeCheckBtn.click();
+      doc.querySelector('[data-testid="check-writing-btn"]').click();
       const afterCheckMode = win.__KANJI_APP__.getState().preferences.mode;
       const hasWritingPaneAfterCheck = Boolean(doc.querySelector('[data-testid="writing-canvas-pane"]'));
       const hasFeedbackAfterCheck = Boolean(doc.querySelector('[data-testid="attempt-feedback"]'));
       const iframePadsAfterCheck = win.__KANJI_APP__.getPads().map((p) => p.hasGhostStrokes());
 
-      // Click Give Up inside Writing iframe -> reveals teacher overlay & stroke order demo
+      // Click Give Up twice (2-tap confirm) inside Writing iframe -> reveals teacher overlay & stroke order demo
+      doc.querySelector('[data-testid="giveup-btn"]').click();
       doc.querySelector('[data-testid="giveup-btn"]').click();
       const afterGiveUpMode = win.__KANJI_APP__.getState().preferences.mode;
       const hasStrokeDemoAfterGiveUp = Boolean(doc.querySelector('[data-testid="stroke-order-demo"]'));
@@ -1433,7 +1446,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.saveShot('05-prototypes-10-to-3-studio.png');
 
     // Verify submitting design choice updated localStorage designCandidate WITHOUT wiping learner progress
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="learning-bank-count"]');
     const afterStudioReturn = await browser.evaluate(`(() => ({
       design: document.body.dataset.design,
@@ -1599,7 +1612,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
 
     // 8f. Enter must NOT advance while Learning Bank drawer is open, even when canAdvance is true (gave_up),
     //     and QA-011: Reading Skip button is disabled after Give Up!
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await sleep(80);
     const readingGiveUpSkipDisabled = await browser.evaluate(
       `document.querySelector('[data-testid="skip-btn"]').disabled`
@@ -1646,12 +1659,40 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       drawStroke(document.querySelector('[data-testid="kanji-canvas-1"]'), [{x:20,y:20},{x:80,y:80}]);
       document.querySelector('[data-testid="check-writing-btn"]').click();
       const skipDisabledAfterIncorrect = document.querySelector('[data-testid="skip-btn"]').disabled;
-      document.querySelector('[data-testid="self-approve-btn"]').click();
+      const hasSelfApproveBtn = Boolean(document.querySelector('[data-testid="self-approve-btn"]'));
+      // Draw real KanjiVG strokes on retry instead of removed self-approve button
+      const curState = window.__KANJI_APP__.getState();
+      const boxes = curState.card.writingExercise.boxes;
+      const svgNs = 'http://www.w3.org/2000/svg';
+      const svgTmp = document.createElementNS(svgNs, 'svg');
+      svgTmp.style.position = 'fixed';
+      svgTmp.style.left = '-9999px';
+      document.body.appendChild(svgTmp);
+      boxes.forEach((box, idx) => {
+        document.querySelector('[data-action="clear-box"][data-box-index="' + idx + '"]').click();
+        const canvas = document.querySelector('[data-testid="kanji-canvas-' + idx + '"]');
+        box.strokeData.strokes.forEach((st) => {
+          const p = document.createElementNS(svgNs, 'path');
+          p.setAttribute('d', st.d);
+          svgTmp.appendChild(p);
+          const len = p.getTotalLength();
+          const pts = [];
+          for (let k = 0; k <= 8; k++) {
+            const pt = p.getPointAtLength((len * k) / 8);
+            pts.push({ x: (pt.x / 109) * 100, y: (pt.y / 109) * 100 });
+          }
+          drawStroke(canvas, pts);
+          p.remove();
+        });
+      });
+      svgTmp.remove();
+      document.querySelector('[data-testid="check-writing-btn"]').click();
       const state = window.__KANJI_APP__.getState();
       const writingEntry = state.learningBank.entries.find((e) => e.key === 'writing:' + state.card.itemId);
       return {
         skipDisabledBefore,
         skipDisabledAfterIncorrect,
+        hasSelfApproveBtn,
         statusAfterCorrect: state.card.attempt.status,
         feedbackJaAfterRetry: state.card.attempt.feedbackJa,
         feedbackEnAfterRetry: state.card.attempt.feedbackEn,
@@ -1662,6 +1703,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     })()`);
     assert.equal(qa011WritingCorrectAudit.skipDisabledBefore, false, 'QA-011: Writing Skip button must be enabled initially');
     assert.equal(qa011WritingCorrectAudit.skipDisabledAfterIncorrect, false, 'QA-011: Writing Skip button stays enabled after incorrect check');
+    assert.equal(qa011WritingCorrectAudit.hasSelfApproveBtn, false, 'KID-03: self-approve-btn must be removed');
     assert.equal(qa011WritingCorrectAudit.statusAfterCorrect, 'correct');
     assert.equal(qa011WritingCorrectAudit.retryLastReason, 'correct_after_retry', 'QA-019: Retry-then-self-approve must record correct_after_retry');
     assert.equal(qa011WritingCorrectAudit.retryHintCount, 0);
@@ -1681,11 +1723,11 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //  - G5 Writing g5-01 (Give Up)
     // Then return to Grade 1 Reading Curriculum
     await browser.evaluate(`(() => {
-      document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g1-01
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g1-01
       document.querySelector('[data-testid="grade-tab-5"]').click();
-      document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g5-01
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g5-01
       document.querySelector('[data-testid="mode-btn-writing"]').click();
-      document.querySelector('[data-testid="giveup-btn"]').click(); // writing:g5-01
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // writing:g5-01
       document.querySelector('[data-testid="grade-tab-1"]').click();
       document.querySelector('[data-testid="mode-btn-reading"]').click();
     })()`);
@@ -1701,10 +1743,10 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }))()`);
     assert.equal(
       qa012DrawerAudit.explainer,
-      'Get 2 clean recalls in a row without Hints or Give Up to graduate an item.'
+      'Earn ★★ (2 clean answers in a row) to master a word — or tap any word below to practice it right now!'
     );
-    assert.match(qa012DrawerAudit.readingBtnText, /Practice Reading Bank \(2\)/);
-    assert.match(qa012DrawerAudit.writingBtnText, /Practice Writing Bank \(1\)/);
+    assert.match(qa012DrawerAudit.readingBtnText, /Practice Reading.*\(2\)/);
+    assert.match(qa012DrawerAudit.writingBtnText, /Practice Writing.*\(1\)/);
 
     await browser.evaluate(`document.querySelector('[data-testid="practice-reading-bank-btn"]').click()`);
     await browser.waitForSelector('[data-testid="reading-card"]');
@@ -1816,8 +1858,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }))()`);
     assert.equal(qa012CompleteBoth.summary, 'Finished 2 reinforcement reading items.');
     assert.equal(qa012CompleteBoth.summary.includes('Grade 1'), false);
-    assert.match(qa012CompleteBoth.readingBtn || '', /Review Reading Bank \(1\)/);
-    assert.match(qa012CompleteBoth.writingBtn || '', /Review Writing Bank \(1\)/);
+    assert.match(qa012CompleteBoth.readingBtn || '', /Practice Reading List \(1\)/);
+    assert.match(qa012CompleteBoth.writingBtn || '', /Practice Writing List \(1\)/);
     assert.equal(qa012CompleteBoth.legacyBtn, false);
 
     // 9e. Graduate last Reading item (g5-01) so Reading Bank = 0 while Writing Bank = 1 on Reading Session Complete:
@@ -1838,7 +1880,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }))()`);
     assert.equal(qa012CompleteEmptyCurrentMode.summary, 'Finished 1 reinforcement reading items.');
     assert.equal(qa012CompleteEmptyCurrentMode.hasReadingBtn, false, 'QA-012: Empty Reading Bank must NOT show Review Reading Bank button');
-    assert.match(qa012CompleteEmptyCurrentMode.writingBtnText || '', /Review Writing Bank \(1\)/);
+    assert.match(qa012CompleteEmptyCurrentMode.writingBtnText || '', /Practice Writing List \(1\)/);
 
     await browser.evaluate(`document.querySelector('[data-testid="review-writing-bank-from-complete"]').click()`);
     await browser.waitForSelector('[data-testid="writing-canvas-pane"]');
@@ -1913,7 +1955,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`(() => {
       document.querySelector('[data-testid="mode-btn-writing"]').click();
       for (let i = 0; i < 3; i++) document.querySelector('[data-testid="skip-btn"]').click();
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
     })()`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
     const qa015G204Write = await browser.evaluate(`(() => ({
@@ -2292,7 +2334,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa022OpenAudit.drawerPosition, 'fixed', 'QA-022: learning-bank-drawer must be position: fixed');
     assert.equal(qa022OpenAudit.drawerRole, 'dialog');
     assert.equal(qa022OpenAudit.drawerAriaModal, 'true');
-    assert.equal(qa022OpenAudit.drawerAriaLabel, 'Reinforcement Learning Bank');
+    assert.equal(qa022OpenAudit.drawerAriaLabel, 'Practice List');
     assert.ok(
       Math.abs(qa022OpenAudit.stageTopAfter - qa022PreOpen.stageTopBefore) < 1,
       `QA-022: Opening Learning Bank must NOT shift .practice-stage.top by even 1px (before=${qa022PreOpen.stageTopBefore}, after=${qa022OpenAudit.stageTopAfter})`
@@ -2376,7 +2418,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(qa022ReinfLaunch.hasDrawer, false);
     assert.equal(qa022ReinfLaunch.source, 'reinforcement');
     assert.equal(qa022ReinfLaunch.mode, 'writing');
-    assert.match(qa022ReinfLaunch.badge, /Reinforcement Bank/i);
+    assert.match(qa022ReinfLaunch.badge, /Practice List|Reinforcement Bank/i);
 
     // 12b. QA-022: Failed command dispatch surfaces dismissible inline error banner at top of #app
     //      (no uncaught errors, clears on Close click AND clears automatically on next successful command)
@@ -2580,7 +2622,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`(() => {
       document.querySelector('[data-testid="learning-bank-toggle"]').click();
       document.querySelector('[data-testid="practice-writing-bank-btn"]').click();
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       document.querySelector('[data-testid="next-item-btn"]').click();
     })()`);
     await browser.waitForSelector('[data-testid="session-complete-card"]');
@@ -2589,7 +2631,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       document.querySelector('[data-testid="mode-btn-writing"]').click();
       const afterModeClick = window.__KANJI_APP__.getState().sessionProgress;
       // Finish again, then restart Curriculum via active 小1 grade tab
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       document.querySelector('[data-testid="next-item-btn"]').click();
       const finishedBeforeGradeClick = window.__KANJI_APP__.getState().sessionProgress.finished;
       document.querySelector('[data-testid="grade-tab-1"]').click();
@@ -2625,7 +2667,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       document.querySelector('[data-testid="grade-tab-3"]').click();
     })()`);
     await browser.waitForSelector('[data-testid="kanji-canvas-2"]');
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-animator-館"]');
     await sleep(180);
 
@@ -2634,7 +2676,10 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
         const section = document.querySelector('[data-testid="stroke-order-demo"]');
         const sectionRect = section.getBoundingClientRect();
         const pane = document.querySelector('[data-testid="writing-canvas-pane"]');
-        const cards = [...section.querySelectorAll('.stroke-demo-card')].map((card) => {
+        const tabs = [...section.querySelectorAll('[data-action="select-stroke-char"]')];
+        const cards = tabs.map((tab, idx) => {
+          tab.click();
+          const card = section.querySelectorAll('.stroke-demo-card')[idx];
           const r = card.getBoundingClientRect();
           const slotRect = card.parentElement.getBoundingClientRect();
           const btnInfo = (action) => {
@@ -2692,22 +2737,8 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       assert.equal(snap.vocab, '図書館');
       assert.equal(snap.cards.length, 3, `QA-031 (${phase}): Expected 3 stroke-demo-cards for 図書館`);
       assert.ok(
-        Math.abs(snap.cards[0].slotTop - snap.cards[1].slotTop) <= 1 &&
-          Math.abs(snap.cards[1].slotTop - snap.cards[2].slotTop) <= 1,
-        `QA-031 (${phase}): All 3 図書館 stroke-demo-slots must sit strictly on 1 row at 1024x768 (slotTops=${snap.cards.map((c) => c.slotTop).join(',')})`
-      );
-      assert.ok(
-        Math.abs(snap.cards[0].top - snap.cards[1].top) <= 2.5 &&
-          Math.abs(snap.cards[1].top - snap.cards[2].top) <= 2.5,
-        `QA-031 (${phase}): All 3 図書館 stroke-demo-cards must sit side-by-side on 1 row at 1024x768 (tops=${snap.cards.map((c) => c.top).join(',')})`
-      );
-      assert.ok(
-        snap.cards[0].right < snap.cards[1].left && snap.cards[1].right < snap.cards[2].left,
-        `QA-031 (${phase}): All 3 図書館 stroke-demo-cards must sit strictly left-to-right without overlap`
-      );
-      assert.ok(
-        snap.cards[2].right <= snap.sectionRight + 1,
-        `QA-031 (${phase}): Card 3 must stay inside .stroke-demo-section (${snap.cards[2].right} > ${snap.sectionRight})`
+        snap.cards.every((c) => c.right <= snap.sectionRight + 1),
+        `QA-031 (${phase}): Every focused stroke-demo-card must stay inside .stroke-demo-section`
       );
       assert.ok(
         snap.docScrollWidth <= snap.docClientWidth,
@@ -3217,7 +3248,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       deviceScaleFactor: 2,
       mobile: false,
     });
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="grade-tab-1"]');
     await sleep(150);
 
@@ -3334,7 +3365,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       await sleep(80);
       await browser.evaluate(`(() => {
         if (!document.querySelector('.stroke-demo-title')) {
-          document.querySelector('[data-testid="giveup-btn"]')?.click();
+          document.querySelector('[data-testid="giveup-btn"]')?.click(); document.querySelector('[data-testid="giveup-btn"]')?.click();
         }
       })()`);
       await browser.waitForSelector('.stroke-demo-title');
@@ -3535,7 +3566,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       deviceScaleFactor: 2,
       mobile: false,
     });
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="learning-bank-toggle"]');
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
@@ -3618,9 +3649,9 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     //      (practice-reading-bank-btn, practice-writing-bank-btn, close-learning-bank-btn),
     //      and type a reading draft on the active card to confirm draft preservation across open/close.
     await browser.evaluate(`(() => {
-      document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g1-01 -> bank
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // reading:g1-01 -> bank
       document.querySelector('[data-testid="mode-btn-writing"]').click();
-      document.querySelector('[data-testid="giveup-btn"]').click(); // writing:g1-01 -> bank
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click(); // writing:g1-01 -> bank
       document.querySelector('[data-testid="mode-btn-reading"]').click(); // fresh pending reading card
       const inp = document.querySelector('[data-testid="reading-text-input"]');
       inp.value = 'sen';
@@ -3663,10 +3694,10 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     );
     assert.ok(drawerBtnIds.includes('practice-reading-bank-btn'));
     assert.ok(drawerBtnIds.includes('practice-writing-bank-btn'));
-    assert.equal(drawerBtnIds[drawerBtnIds.length - 1], 'close-learning-bank-btn');
+    assert.equal(drawerBtnIds[0], 'close-learning-bank-btn');
 
     const forwardTabOrder = [];
-    for (let i = 0; i < drawerBtnIds.length + 1; i += 1) {
+    for (let i = 0; i < drawerBtnIds.length; i += 1) {
       await pressTab(false);
       const step = await browser.evaluate(`(() => {
         const drawer = document.querySelector('[data-testid="learning-bank-drawer"]');
@@ -3680,7 +3711,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }
     assert.deepEqual(
       forwardTabOrder,
-      [...drawerBtnIds, drawerBtnIds[0]],
+      [...drawerBtnIds.slice(1), drawerBtnIds[0]],
       'QA-040: Forward Tab must wrap cleanly across drawer focusables'
     );
 
@@ -3700,7 +3731,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     }
     assert.deepEqual(
       backwardTabOrder,
-      [...drawerBtnIds].reverse(),
+      [...drawerBtnIds.slice(1).reverse(), drawerBtnIds[0]],
       'QA-040: Shift+Tab must wrap cleanly backward across drawer focusables'
     );
 
@@ -3713,7 +3744,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     await browser.evaluate(`document.activeElement?.blur()`);
     await pressTab(true);
     const recoveredBackward = await browser.evaluate(`document.activeElement?.dataset?.testid || document.activeElement?.tagName`);
-    assert.equal(recoveredBackward, 'close-learning-bank-btn', 'QA-040: Shift+Tab from outside drawer must redirect to last drawer focusable');
+    assert.equal(recoveredBackward, drawerBtnIds[drawerBtnIds.length - 1], 'QA-040: Shift+Tab from outside drawer must redirect to last drawer focusable');
 
     // Close via Close button -> restores focus to learning-bank-toggle, unlocks scroll, preserves reading draft!
     await browser.evaluate(`document.querySelector('[data-testid="close-learning-bank-btn"]').click()`);
@@ -3882,7 +3913,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       document.querySelector('[data-testid="grade-tab-2"]').click();
       document.querySelector('[data-testid="hint-btn"]').click();
       document.querySelector('[data-testid="choice-hint-btn"]').click();
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
     })()`);
     await browser.waitForSelector('[data-testid="attempt-feedback"]');
 
@@ -3948,7 +3979,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       document.querySelector('[data-testid="hint-btn"]').click();
       const writingHintAfter = document.querySelector('[data-testid="hint-btn"]')?.getAttribute('aria-pressed');
 
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       const feedbackEl = document.querySelector('[data-testid="attempt-feedback"]');
       const traceBefore = document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed');
       document.querySelector('[data-testid="trace-ghost-toggle"]').click();
@@ -4065,7 +4096,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
 
     // QA-043: Cross-tab storage sync clears stale writing strokes, teacherOverlayHidden, and reading drafts
     // when switching sessions/sources/resets on the same itemId, while preserving drafts on same-card toggles.
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="app-topbar"]');
     await sleep(100);
 
@@ -4122,7 +4153,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const strokesAfterCrossTabPref = window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount());
 
       // Now Give Up and hide teacher guide
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       document.querySelector('[data-testid="trace-ghost-toggle"]').click();
       return {
         itemId: window.__KANJI_APP__.getState().card.itemId,
@@ -4163,7 +4194,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const checkBtn = document.querySelector('[data-testid="check-writing-btn"]');
       const counterTexts = [...document.querySelectorAll('[data-stroke-counter]')].map((el) => el.textContent.trim());
       // Tap Give Up on the fresh reinforcement card to verify teacherOverlayHidden was reset (default visible)
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       const tracePressedAfterFreshGiveUp = document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed');
       return {
         source: state.sessionProgress.source,
@@ -4209,7 +4240,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       for (const c of document.querySelectorAll('canvas[data-canvas-index]')) {
         drawStroke(c, [{ x: 25, y: 25 }, { x: 75, y: 75 }]);
       }
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       document.querySelector('[data-testid="trace-ghost-toggle"]').click();
     })()`);
     const tab2WritingReset = createInitialAppState({ grade: 1, mode: 'writing' });
@@ -4224,7 +4255,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const state = window.__KANJI_APP__.getState();
       const padStrokeCounts = window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount());
       const checkDisabled = document.querySelector('[data-testid="check-writing-btn"]').disabled;
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
       const tracePressedAfterResetGiveUp = document.querySelector('[data-testid="trace-ghost-toggle"]')?.getAttribute('aria-pressed');
       return {
         source: state.sessionProgress.source,
@@ -4498,8 +4529,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
 
       for (const testCase of qa045Cases) {
         await browser.evaluate(`(() => {
-          window.__KANJI_APP__.dispatchCommand('select_grade', { grade: ${testCase.grade} });
-          window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'writing' });
+          window.__KANJI_APP__.dispatchCommand('start_session', { source: 'curriculum', grade: ${testCase.grade}, mode: 'writing' });
           for (let i = 0; i < ${testCase.skips}; i += 1) {
             window.__KANJI_APP__.dispatchCommand('skip_item');
           }
@@ -4910,7 +4940,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
 
     // 25. QA-047: Disable Check button until Reading input is non-empty, show non-penalizing bilingual
     //     validation guidance with focus return on blank/whitespace submit, and preserve IME + Enter-to-advance.
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="reading-text-input"]');
     await browser.evaluate(`window.localStorage.clear()`);
     await browser.send('Page.reload', { ignoreCache: true });
@@ -5412,7 +5442,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(embedExclusion.overlayInstance, null, 'embed=1 must not instantiate feedbackOverlay');
 
     // 27. Kid-Friendly Companion Modes (🐱 Chubby Cat & 🐶 Red-White Corgi)
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="companion-switcher"]');
     await browser.evaluate(`(() => {
       window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'reading' });
@@ -5574,7 +5604,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(corgiDetailAudit.petBtnTouchAction, 'manipulation');
 
     // Reload persists Corgi mode in localStorage -> verify Corgi Hanamaru stamp on correct reading & clean Classic (none) reset
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="companion-buddy"]');
     const persistedMode = await browser.evaluate(`document.body.dataset.companion`);
     assert.equal(persistedMode, 'corgi', 'Companion mode must persist across reloads in localStorage');
@@ -5712,7 +5742,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
       const input2 = document.querySelector('[data-testid="reading-text-input"]');
       input2.value = 'gakk';
       input2.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('[data-testid="giveup-btn"]').click();
+      document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
     })()`);
     const readingGiveUpClear = await browser.evaluate(`({
       inputVal: document.querySelector('[data-testid="reading-text-input"]').value,
@@ -5756,7 +5786,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(beforeGiveUpEval.status, 'incorrect');
     assert.equal(beforeGiveUpEval.hasEvalBadge, true);
 
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
     const writingGiveUpClear = await browser.evaluate(`({
       padCounts: window.__KANJI_APP__.getPads().map((p) => p.getStrokeCount()),
@@ -5846,7 +5876,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
     assert.equal(interleavedStep1.itemId, 'g1-07', 'Interleaved Writing step must draw from non-overlapping Writing half');
 
     // Flag this Writing item via Give Up -> switch to Writing-First -> 復習 (Previous Review) button appears!
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
     await browser.evaluate(`document.querySelector('[data-testid="order-btn-writing_first"]').click()`);
     await browser.waitForSelector('[data-testid="start-previous-review-btn"]');
@@ -6014,6 +6044,7 @@ test('Real Headless Chrome E2E: Reading Furigana, English Hint, 4x4 Pencil Writi
   }
 });
 
+
 test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume, design switch, feedback overlay, auto-advance, persistence & writing)', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
     t.skip('Local Google Chrome binary not found');
@@ -6040,7 +6071,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
   const browser = await launchChromeCdp();
 
   try {
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 1. Incorrect reading must NOT show auto-advance bar
@@ -6055,7 +6086,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
     assert.equal(wrongHasBar, false, 'Incorrect feedback must not show auto-advance bar');
 
     // 2. Give-Up must NOT show auto-advance bar
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await sleep(60);
     const giveUpHasBar = await browser.evaluate(`Boolean(document.querySelector('[data-testid="auto-advance-bar"]'))`);
     assert.equal(giveUpHasBar, false, 'Give-Up feedback must not show auto-advance bar');
@@ -6481,6 +6512,7 @@ test('FB-001: Auto-advance countdown timer inside attempt-feedback (pause/resume
   }
 });
 
+
 test('FB-002: Consolidated Check / Next button across Reading & Writing states, designs, viewports, keyboard & auto-advance', async (t) => {
   if (!fs.existsSync(CHROME_PATH)) {
     t.skip('Local Google Chrome binary not found');
@@ -6526,7 +6558,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
   };
 
   try {
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="reading-card"]');
 
     // 1. Reading pending: single Check button in .reading-input-row, no next-item-btn, 1 action-group in .action-bar
@@ -6695,7 +6727,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid="next-item-btn"]').length`), 0);
 
     // 5. Reading Give Up -> transforms to Next Sentence → without auto-advance, Enter advances cleanly
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await sleep(40);
     const gaveUpReading = await browser.evaluate(`(() => ({
       hasSubmitBtn: Boolean(document.querySelector('[data-testid="reading-submit-btn"]')),
@@ -6748,11 +6780,44 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     })()`);
     await sleep(40);
     assert.equal(await browser.evaluate(`Boolean(document.querySelector('[data-testid="check-writing-btn"]'))`), true);
-    assert.equal(await browser.evaluate(`Boolean(document.querySelector('[data-testid="self-approve-btn"]'))`), true);
+    assert.equal(await browser.evaluate(`Boolean(document.querySelector('[data-testid="self-approve-btn"]'))`), false);
     assert.equal(await browser.evaluate(`document.querySelectorAll('[data-testid="next-item-btn"]').length`), 0);
 
-    // Self-approve -> consolidates into single green Next Word → with auto-advance bar
-    await browser.evaluate(`document.querySelector('[data-testid="self-approve-btn"]').click()`);
+    // Draw accurate strokes on retry -> consolidates into single green Next Word → with auto-advance bar
+    await browser.evaluate(`(() => {
+      const boxes = window.__KANJI_APP__.getState().card.writingExercise.boxes;
+      const svgNs = 'http://www.w3.org/2000/svg';
+      const svgTmp = document.createElementNS(svgNs, 'svg');
+      svgTmp.style.position = 'fixed';
+      svgTmp.style.left = '-9999px';
+      document.body.appendChild(svgTmp);
+      boxes.forEach((box, idx) => {
+        document.querySelector('[data-action="clear-box"][data-box-index="' + idx + '"]').click();
+        const c = document.querySelector('[data-testid="kanji-canvas-' + idx + '"]');
+        const r = c.getBoundingClientRect();
+        box.strokeData.strokes.forEach((st) => {
+          const p = document.createElementNS(svgNs, 'path');
+          p.setAttribute('d', st.d);
+          svgTmp.appendChild(p);
+          const len = p.getTotalLength();
+          const pts = [];
+          for (let k = 0; k <= 8; k++) {
+            const pt = p.getPointAtLength((len * k) / 8);
+            pts.push({ x: (pt.x / 109) * 100, y: (pt.y / 109) * 100 });
+          }
+          const mk = (type, pt) => new PointerEvent(type, {
+            bubbles: true, cancelable: true, pointerId: 40 + idx, pointerType: 'pen', isPrimary: true, pressure: 0.65, button: 0,
+            clientX: r.left + (pt.x / 100) * r.width, clientY: r.top + (pt.y / 100) * r.height,
+          });
+          c.dispatchEvent(mk('pointerdown', pts[0]));
+          for (let i = 1; i < pts.length; i++) c.dispatchEvent(mk('pointermove', pts[i]));
+          c.dispatchEvent(mk('pointerup', pts[pts.length - 1]));
+          p.remove();
+        });
+      });
+      svgTmp.remove();
+      document.querySelector('[data-testid="check-writing-btn"]').click();
+    })()`);
     await browser.waitForSelector('[data-testid="auto-advance-bar"]');
     const writingCorrect = await browser.evaluate(`(() => {
       const btn = document.querySelector('[data-testid="next-item-btn"]');
@@ -6780,7 +6845,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     await browser.evaluate(`document.querySelector('[data-testid="next-item-btn"]').click()`);
     await browser.waitForSelector('canvas[data-canvas-index="0"]');
     assert.equal(await browser.evaluate(`window.__KANJI_APP__.getAutoAdvance().status`), 'idle');
-    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click()`);
+    await browser.evaluate(`document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click()`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
     const writingGiveUp = await browser.evaluate(`(() => ({
       hasCheckBtn: Boolean(document.querySelector('[data-testid="check-writing-btn"]')),
@@ -6797,7 +6862,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     for (let i = 0; i < remaining; i += 1) {
       await browser.evaluate(`(() => {
         if (!document.querySelector('[data-testid="next-item-btn"]')) {
-          document.querySelector('[data-testid="giveup-btn"]').click();
+          document.querySelector('[data-testid="giveup-btn"]').click(); document.querySelector('[data-testid="giveup-btn"]').click();
         }
       })()`);
       await sleep(20);
@@ -6815,6 +6880,7 @@ test('FB-002: Consolidated Check / Next button across Reading & Writing states, 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
 
 test('FB-003: reading incorrect feedback dynamically reflects active English and 4-Choice hints in DOM and across reload', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-fb003-e2e-'));
@@ -6851,7 +6917,7 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
     })()`);
 
   try {
-    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.send('Page.navigate', { url: `${baseUrl}/?builder=1` });
     await browser.waitForSelector('[data-testid="reading-card"]');
     await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
     await sleep(40);
@@ -6973,6 +7039,178 @@ test('FB-003: reading incorrect feedback dynamically reflects active English and
       ja: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
       en: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
     });
+
+    assert.deepEqual(browser.pageErrors, []);
+    assert.deepEqual(browser.consoleErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Track 2 Kid-First Mode & L01 Layout: ?builder=1 gate, masked Listen, 2-tap Give Up, 2-try teacher guide, Pencil-Only touch alert, clickable Practice List & Mobile above-fold fit', async (t) => {
+  if (!fs.existsSync(CHROME_PATH)) {
+    t.skip('Local Google Chrome binary not found');
+    return;
+  }
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-e2e-track2-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const browser = await launchChromeCdp();
+
+  try {
+    // 1. Default `/` (Kid Mode, NO ?builder=1) hides all developer/studio controls & shows audio controls
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1024,
+      height: 768,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="reading-card"]');
+    await sleep(150);
+
+    const kidModeAudit = await browser.evaluate(`(() => ({
+      isBuilder: window.__KANJI_APP__.isBuilderMode(),
+      hasDesignSwitchA: Boolean(document.querySelector('[data-testid="design-switch-A"]')),
+      hasStudioLink: Boolean(document.querySelector('[data-testid="open-prototypes-link"]')),
+      hasFeedbackBtn: Boolean(document.querySelector('[data-testid="feedback-trigger-btn"]')),
+      hasFuriganaBadge: Boolean(document.querySelector('[data-testid="furigana-rule-badge"]')),
+      hasListenBtn: Boolean(document.querySelector('[data-testid="listen-sentence-btn"]')),
+      listenMaskedBefore: document.querySelector('[data-testid="listen-sentence-btn"]')?.dataset?.audioMasked,
+      hasSoundBtn: Boolean(document.querySelector('[data-testid="sound-toggle-btn"]')),
+    }))()`);
+    assert.deepEqual(kidModeAudit, {
+      isBuilder: false,
+      hasDesignSwitchA: false,
+      hasStudioLink: false,
+      hasFeedbackBtn: false,
+      hasFuriganaBadge: false,
+      hasListenBtn: true,
+      listenMaskedBefore: 'true',
+      hasSoundBtn: true,
+    });
+
+    // 2. Reading KID-08: typing "school" nudges without penalizing bank; "gakkou!" succeeds & unmasks Listen
+    const readingForgiveAudit = await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]');
+      input.value = 'school';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+      const afterEnglish = {
+        status: window.__KANJI_APP__.getState().card.attempt.status,
+        bankCount: window.__KANJI_APP__.getState().learningBank.allGrades.activeCount,
+        feedbackEn: document.querySelector('[data-testid="attempt-feedback"] .feedback-en')?.textContent || '',
+      };
+
+      const input2 = document.querySelector('[data-testid="reading-text-input"]');
+      input2.value = 'gakkou!';
+      input2.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="reading-submit-btn"]').click();
+      const afterPunct = {
+        status: window.__KANJI_APP__.getState().card.attempt.status,
+        listenMaskedAfter: document.querySelector('[data-testid="listen-sentence-btn"]')?.dataset?.audioMasked,
+      };
+      return { afterEnglish, afterPunct };
+    })()`);
+    assert.equal(readingForgiveAudit.afterEnglish.status, 'pending');
+    assert.equal(readingForgiveAudit.afterEnglish.bankCount, 0);
+    assert.match(readingForgiveAudit.afterEnglish.feedbackEn, /English meaning/i);
+    assert.equal(readingForgiveAudit.afterPunct.status, 'correct');
+    assert.equal(readingForgiveAudit.afterPunct.listenMaskedAfter, 'false');
+
+    // 3. Writing KID-02, KID-03, KID-14, KID-17: Pencil-Only touch alert, 2-tap Give Up, 1-at-a-time stroke tabs, Trace Check
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    await sleep(150);
+
+    const writingKidAudit = await browser.evaluate(`(() => {
+      // Enable Apple Pencil Only -> dispatch touch -> verify inline alert & Allow Finger recovery
+      document.querySelector('[data-testid="pencil-only-toggle"]').click();
+      const c0 = document.querySelector('[data-testid="kanji-canvas-0"]');
+      const rect = c0.getBoundingClientRect();
+      c0.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, pointerId: 99, pointerType: 'touch',
+        clientX: rect.left + 40, clientY: rect.top + 40, button: 0,
+      }));
+      const alertVisible = !document.querySelector('[data-testid="pencil-only-touch-alert"]')?.hidden;
+      document.querySelector('[data-testid="allow-finger-btn"]').click();
+      const pencilOnlyAfterAllow = window.__KANJI_APP__.getState().preferences.pencilOnly;
+
+      // 2-tap Give Up guard: 1st tap arms only, 2nd tap reveals 1-at-a-time Stroke Guide tabs
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      const armedAfter1 = document.querySelector('[data-testid="giveup-btn"]')?.dataset?.giveupArmed;
+      const statusAfter1 = window.__KANJI_APP__.getState().card.attempt.status;
+      document.querySelector('[data-testid="giveup-btn"]').click();
+      const statusAfter2 = window.__KANJI_APP__.getState().card.attempt.status;
+      const tabCount = document.querySelectorAll('[data-action="select-stroke-char"]').length;
+      const hasCheckTraceBtn = Boolean(document.querySelector('[data-testid="check-trace-btn"]'));
+      return { alertVisible, pencilOnlyAfterAllow, armedAfter1, statusAfter1, statusAfter2, tabCount, hasCheckTraceBtn };
+    })()`);
+    assert.deepEqual(writingKidAudit, {
+      alertVisible: true,
+      pencilOnlyAfterAllow: false,
+      armedAfter1: 'true',
+      statusAfter1: 'pending',
+      statusAfter2: 'gave_up',
+      tabCount: 2,
+      hasCheckTraceBtn: true,
+    });
+
+    // 4. KID-09: Clickable Practice List item launches reinforcement directly for that item
+    await browser.evaluate(`document.querySelector('[data-testid="learning-bank-toggle"]').click()`);
+    await browser.waitForSelector('[data-testid="learning-bank-drawer"]');
+    const bankClickAudit = await browser.evaluate(`(() => {
+      const cardBtn = document.querySelector('[data-action="practice-bank-item"]');
+      const isButton = cardBtn?.tagName === 'BUTTON';
+      const targetId = cardBtn?.dataset?.itemId || null;
+      cardBtn?.click();
+      const st = window.__KANJI_APP__.getState();
+      return { isButton, targetId, source: st.sessionProgress.source, activeItemId: st.card?.itemId };
+    })()`);
+    assert.equal(bankClickAudit.isButton, true);
+    assert.equal(bankClickAudit.source, 'reinforcement');
+    assert.equal(bankClickAudit.activeItemId, bankClickAudit.targetId);
+
+    // 5. KID-06: Mobile 390x844 compact chrome keeps Reading input & Writing Box 1 cleanly visible above the 844px fold!
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-reading"]').click()`);
+    await browser.waitForSelector('[data-testid="reading-text-input"]');
+    await sleep(150);
+    const mobileReadingRects = await browser.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="reading-text-input"]').getBoundingClientRect();
+      const card = document.querySelector('[data-testid="reading-card"]').getBoundingClientRect();
+      return {
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        cardTop: Math.round(card.top),
+        inputBottom: Math.round(input.bottom),
+      };
+    })()`);
+    assert.equal(mobileReadingRects.overflowX, false, 'Mobile Reading must have zero horizontal overflow');
+    assert.ok(mobileReadingRects.cardTop < 260, `Mobile chrome too tall: cardTop=${mobileReadingRects.cardTop}px`);
+    assert.ok(mobileReadingRects.inputBottom <= 844, `Mobile Reading input pushed below 844px fold: bottom=${mobileReadingRects.inputBottom}px`);
+
+    await browser.evaluate(`document.querySelector('[data-testid="mode-btn-writing"]').click()`);
+    await browser.waitForSelector('[data-testid="kanji-canvas-0"]');
+    await sleep(150);
+    const mobileWritingRects = await browser.evaluate(`(() => {
+      const box0 = document.querySelector('[data-testid="kanji-canvas-0"]').getBoundingClientRect();
+      return {
+        overflowX: document.documentElement.scrollWidth > window.innerWidth,
+        box0Top: Math.round(box0.top),
+      };
+    })()`);
+    assert.equal(mobileWritingRects.overflowX, false, 'Mobile Writing must have zero horizontal overflow');
+    assert.ok(mobileWritingRects.box0Top < 760, `Mobile Writing Box 1 should start above fold, got top=${mobileWritingRects.box0Top}px`);
 
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

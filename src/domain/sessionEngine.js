@@ -39,10 +39,41 @@ import {
 import { awardCoins, COIN_RULES, createInitialRewardsState } from './rewardEngine.js';
 import { recordDailyStudyActivity, toLocalDateKey } from './streakCalendar.js';
 
+const HARMLESS_READING_PUNCT_RE = /[!！?？.。、,，・'"「」『』（）()\s]+/g;
+
 export function normalizeJapaneseReading(input) {
   if (typeof input !== 'string') return '';
-  // Normalize whitespace, Katakana, and Romaji to Hiragana so bilingual learners get fair credit
-  return romajiToHiragana(input);
+  // Strip harmless punctuation & whitespace, then normalize Katakana & Romaji to Hiragana
+  const cleaned = input.replace(HARMLESS_READING_PUNCT_RE, '');
+  return romajiToHiragana(cleaned);
+}
+
+function matchesEnglishMeaningInput(trimmedRaw, targetMeaningEn) {
+  if (typeof trimmedRaw !== 'string' || typeof targetMeaningEn !== 'string') return false;
+  const raw = trimmedRaw.trim();
+  if (!/^[A-Za-z][A-Za-z\s-]{1,40}$/.test(raw)) return false;
+  const lowered = raw.toLowerCase().replace(/\s+/g, ' ');
+  const phrases = targetMeaningEn
+    .toLowerCase()
+    .split(/[\/,;()]+/)
+    .map((p) => p.trim().replace(/^to\s+/, ''))
+    .filter((p) => p.length >= 2);
+  if (phrases.length === 0) return false;
+  return phrases.some((phrase) => phrase === lowered || phrase.split(/\s+/).includes(lowered));
+}
+
+function simplifyForNearMiss(kana) {
+  return String(kana || '').replace(/[うおいーっ]/g, '');
+}
+
+function isLongVowelOrSokuonNearMiss(normalized, acceptedReadings) {
+  if (!normalized || normalized.length < 2 || !Array.isArray(acceptedReadings)) return false;
+  const simpleUser = simplifyForNearMiss(normalized);
+  if (simpleUser.length < 2) return false;
+  return acceptedReadings.some((reading) => {
+    const normRef = normalizeJapaneseReading(reading);
+    return normRef !== normalized && simplifyForNearMiss(normRef) === simpleUser;
+  });
 }
 
 function deterministicShuffle(list, seedStr) {
@@ -80,6 +111,7 @@ export function createInitialAppState({
   rewards = createInitialRewardsState(),
   studyHistory = {},
   lastSessionFlagged = null,
+  savedSessions = {},
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
 
@@ -114,6 +146,7 @@ export function createInitialAppState({
     rewards,
     studyHistory,
     lastSessionFlagged,
+    savedSessions: savedSessions && typeof savedSessions === 'object' ? { ...savedSessions } : {},
     session: null,
   };
   return startSession(base, {
@@ -123,6 +156,10 @@ export function createInitialAppState({
     sessionOrder: resolvedOrder,
     splitFlipped: Boolean(splitFlipped),
   });
+}
+
+function makeCurriculumResumeKey(grade, sessionOrder, splitFlipped) {
+  return `${clampElementaryGrade(grade)}:${sanitizeSessionOrder(sessionOrder, 'reading_first')}:${splitFlipped ? 'B' : 'A'}`;
 }
 
 function createFreshItemAttempt() {
@@ -137,9 +174,11 @@ function createFreshItemAttempt() {
     writingResult: null,
     showStrokeOrderDemo: false,
     feedbackJa: '',
+    feedbackJaAnnotated: '',
     feedbackEn: '',
     recordedInBank: false,
     coinAward: null,
+    writingFailedAttempts: 0,
     countedInDailyActivity: false,
   };
 }
@@ -210,6 +249,10 @@ export function startSession(
     splitFlipped = state.splitFlipped,
     scope = 'all',
     chainedReinforcement = false,
+    preserveProgress = false,
+    shuffle = false,
+    shuffleSeed = '',
+    focusItemId = null,
     nowIso = new Date().toISOString(),
   } = {}
 ) {
@@ -235,6 +278,66 @@ export function startSession(
     source === 'previous_review'
       ? state.lastSessionFlagged || null
       : snapshotLastSessionFlagged(state, nowIso);
+
+  let nextSavedSessions =
+    state.savedSessions && typeof state.savedSessions === 'object'
+      ? { ...state.savedSessions }
+      : {};
+  const prevSession = state.session;
+  if (
+    preserveProgress &&
+    prevSession &&
+    prevSession.source === 'curriculum' &&
+    !prevSession.finished &&
+    prevSession.currentIndex > 0
+  ) {
+    const prevKey = makeCurriculumResumeKey(
+      state.grade,
+      prevSession.sessionOrder || state.sessionOrder,
+      prevSession.splitFlipped ?? state.splitFlipped
+    );
+    nextSavedSessions[prevKey] = {
+      ...prevSession,
+      attempt: prevSession.attempt ? { ...prevSession.attempt } : createFreshItemAttempt(),
+    };
+  }
+
+  const targetResumeKey = makeCurriculumResumeKey(safeGrade, safeOrder, safeSplitFlipped);
+  if (
+    preserveProgress &&
+    source === 'curriculum' &&
+    !shuffle &&
+    nextSavedSessions[targetResumeKey] &&
+    !nextSavedSessions[targetResumeKey].finished &&
+    Array.isArray(nextSavedSessions[targetResumeKey].queueSteps) &&
+    nextSavedSessions[targetResumeKey].queueSteps.length > 0
+  ) {
+    const restored = nextSavedSessions[targetResumeKey];
+    delete nextSavedSessions[targetResumeKey];
+    const clampedIdx = Math.min(
+      Math.max(0, restored.currentIndex || 0),
+      restored.queueSteps.length - 1
+    );
+    const restoredMode = restored.queueSteps[clampedIdx]?.mode || singleMode;
+    return {
+      ...state,
+      grade: safeGrade,
+      mode: restoredMode,
+      sessionOrder: safeOrder,
+      splitFlipped: safeSplitFlipped,
+      source: 'curriculum',
+      lastSessionFlagged: preservedLastFlagged,
+      savedSessions: nextSavedSessions,
+      session: {
+        ...restored,
+        currentIndex: clampedIdx,
+      },
+    };
+  }
+
+  if (!preserveProgress && source === 'curriculum') {
+    delete nextSavedSessions[targetResumeKey];
+  }
 
   let queueSteps = [];
   let effectiveSource = source;
@@ -292,6 +395,18 @@ export function startSession(
         effectiveSource = 'curriculum';
       }
     }
+
+    if (effectiveSource === 'reinforcement' && typeof focusItemId === 'string' && focusItemId) {
+      const matchIdx = queueSteps.findIndex(
+        (s) => s.itemId === focusItemId && (!explicitMode || s.mode === explicitMode)
+      );
+      if (matchIdx > 0) {
+        const [focused] = queueSteps.splice(matchIdx, 1);
+        queueSteps.unshift(focused);
+      } else if (matchIdx === -1 && getItemById(focusItemId)) {
+        queueSteps.unshift({ itemId: focusItemId, mode: singleMode });
+      }
+    }
   }
 
   if (effectiveSource === 'curriculum') {
@@ -299,6 +414,8 @@ export function startSession(
       grade: safeGrade,
       sessionOrder: safeOrder,
       splitFlipped: safeSplitFlipped,
+      shuffle: Boolean(shuffle),
+      shuffleSeed: shuffleSeed || nowIso,
     });
   }
 
@@ -317,6 +434,7 @@ export function startSession(
     splitFlipped: safeSplitFlipped,
     source: effectiveSource,
     lastSessionFlagged: preservedLastFlagged,
+    savedSessions: nextSavedSessions,
     session: {
       source: effectiveSource,
       sessionOrder: effectiveSessionOrder,
@@ -425,40 +543,78 @@ function logFirstHintForAttempt(state, item, stepMode, nowIso) {
 export function buildReadingIncorrectFeedback({
   hintVisible = false,
   choiceHintVisible = false,
+  nearMiss = false,
 } = {}) {
   const hasEnglishHint = Boolean(hintVisible);
   const hasChoiceHint = Boolean(choiceHintVisible);
+  const nearPrefixJa = nearMiss ? 'すごくおしい！のばす音（う・お）や小さい「っ」をたしかめてみよう。' : '';
+  const nearPrefixEn = nearMiss ? 'So close! Check for a long vowel (u/o) or small っ. ' : '';
 
   if (hasEnglishHint && hasChoiceHint) {
     return {
-      feedbackJa: 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
-      feedbackEn: 'Not quite! Try again, or tap Give Up to see the reading.',
+      feedbackJa: nearMiss
+        ? `${nearPrefixJa}もういちど考えるか、「Give Up」でよみかたを見てみよう。`
+        : 'おしい！もういちど考えるか、「Give Up」でよみかたを見てみよう。',
+      feedbackEn: `${nearPrefixEn}Not quite! Try again, or tap Give Up to see the reading.`,
     };
   }
   if (hasChoiceHint) {
     return {
-      feedbackJa: 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
-      feedbackEn: 'Not quite! Try again, use English Hint, or tap Give Up to see the reading.',
+      feedbackJa: nearMiss
+        ? `${nearPrefixJa}もういちど考えるか、英語ヒントを見てみよう。`
+        : 'おしい！もういちど考えるか、英語ヒントを見てみよう。',
+      feedbackEn: `${nearPrefixEn}Not quite! Try again, use English Hint, or tap Give Up to see the reading.`,
     };
   }
   if (hasEnglishHint) {
     return {
-      feedbackJa: 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
-      feedbackEn: 'Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.',
+      feedbackJa: nearMiss
+        ? `${nearPrefixJa}もういちど考えるか、4択ヒントを見てみよう。`
+        : 'おしい！もういちど考えるか、4択ヒントを見てみよう。',
+      feedbackEn: `${nearPrefixEn}Not quite! Try again, use 4-Choice Hint, or tap Give Up to see the reading.`,
     };
   }
   return {
-    feedbackJa: 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
+    feedbackJa: nearMiss
+      ? `${nearPrefixJa}もういちど考えるか、英語ヒント・4択ヒントを見てみよう。`
+      : 'おしい！もういちど考えるか、英語ヒント・4択ヒントを見てみよう。',
     feedbackEn:
-      'Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.',
+      `${nearPrefixEn}Not quite! Try again, use English Hint or 4-Choice Hint, or tap Give Up to see the reading.`,
   };
 }
 
+export function buildReadingIncorrectFeedbackAnnotated({
+  hintVisible = false,
+  choiceHintVisible = false,
+  nearMiss = false,
+} = {}) {
+  const hasEnglishHint = Boolean(hintVisible);
+  const hasChoiceHint = Boolean(choiceHintVisible);
+  const nearPrefix = nearMiss
+    ? 'すごくおしい！のばす{音|おと}（う・お）や{小|ちい}さい「っ」をたしかめてみよう。'
+    : 'おしい！';
+
+  if (hasEnglishHint && hasChoiceHint) {
+    return `${nearPrefix}もういちど{考|かんが}えるか、「Give Up」でよみかたを{見|み}てみよう。`;
+  }
+  if (hasChoiceHint) {
+    return `${nearPrefix}もういちど{考|かんが}えるか、{英語|えいご}ヒントを{見|み}てみよう。`;
+  }
+  if (hasEnglishHint) {
+    return `${nearPrefix}もういちど{考|かんが}えるか、4つのヒントを{見|み}てみよう。`;
+  }
+  return `${nearPrefix}もういちど{考|かんが}えるか、{英語|えいご}ヒント・4つのヒントを{見|み}てみよう。`;
+}
+
 const READING_INCORRECT_FEEDBACK_JA = new Set([
-  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: false }).feedbackJa,
-  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: true }).feedbackJa,
-  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: false }).feedbackJa,
-  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: true }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: false, nearMiss: false }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: true, nearMiss: false }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: false, nearMiss: false }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: true, nearMiss: false }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: false, nearMiss: true }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: false, choiceHintVisible: true, nearMiss: true }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: false, nearMiss: true }).feedbackJa,
+  buildReadingIncorrectFeedback({ hintVisible: true, choiceHintVisible: true, nearMiss: true }).feedbackJa,
 ]);
 
 export function isReadingIncorrectFeedback(feedbackJa) {
@@ -616,6 +772,7 @@ export function submitReadingAnswer(
         attempt: {
           ...attempt,
           feedbackJa: 'よみかたを入力してからチェックしよう！',
+          feedbackJaAnnotated: 'よみかたを{入力|にゅうりょく}してからチェックしよう！',
           feedbackEn: 'Type the reading before checking.',
         },
       },
@@ -635,6 +792,21 @@ export function submitReadingAnswer(
       : null;
   const isCorrect = Boolean(matchedReading);
 
+  if (!isCorrect && matchesEnglishMeaningInput(trimmedAnswer, activeTarget.targetMeaningEn)) {
+    return {
+      ...state,
+      session: {
+        ...state.session,
+        attempt: {
+          ...attempt,
+          feedbackJa: `「${trimmedAnswer}」は えいごの いみだよ！にほんごの よみかた（ひらがな・ローマ字）を いれてみよう。`,
+          feedbackJaAnnotated: `「${trimmedAnswer}」は {英語|えいご}の いみだよ！にほんごの よみかた（ひらがな・ローマ{字|じ}）を いれてみよう。`,
+          feedbackEn: `"${trimmedAnswer}" is the English meaning! Type how it sounds in Japanese (hiragana or romaji).`,
+        },
+      },
+    };
+  }
+
   const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
   const isRetry = attempt.status === 'incorrect';
   const bankKey = makeBankKey(item.id, 'reading');
@@ -653,6 +825,7 @@ export function submitReadingAnswer(
       : `"${prompt.expectedReading}"`;
 
     let feedbackJa;
+    let feedbackJaAnnotated;
     let feedbackEn;
     let recordedInBank = attempt.recordedInBank;
     const isClean = !usedAnyHint && !isRetry;
@@ -667,6 +840,7 @@ export function submitReadingAnswer(
       });
       nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'reading', item.id, false);
       feedbackJa = `せいかい！「${displayReadingJa}」（ヒントを使ったので復習バンクに記録しました）`;
+      feedbackJaAnnotated = `せいかい！「${displayReadingJa}」（ヒントを{使|つか}ったので れんしゅうリストに いれたよ）`;
       feedbackEn = `Correct! ${displayReadingEn} (Saved to Learning Bank because Hint Mode was used.)`;
       recordedInBank = true;
     } else if (isRetry) {
@@ -679,6 +853,7 @@ export function submitReadingAnswer(
       });
       nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'reading', item.id, false);
       feedbackJa = `せいかい！「${displayReadingJa}」まちがえた問題なので、復習バンクに残しました。`;
+      feedbackJaAnnotated = `せいかい！「${displayReadingJa}」もういちど れんしゅうできるように リストに のこしたよ！`;
       feedbackEn = `Correct! ${displayReadingEn} — ${activeTarget.targetMeaningEn}. Since it took a retry, it stays in your Learning Bank for a clean recall later.`;
       recordedInBank = true;
     } else {
@@ -692,6 +867,7 @@ export function submitReadingAnswer(
       nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'reading', item.id, true);
       cleanCorrectCount += 1;
       feedbackJa = `はなまる！せいかい！「${displayReadingJa}」`;
+      feedbackJaAnnotated = `はなまる！せいかい！「${displayReadingJa}」`;
       feedbackEn = `Great job! ${displayReadingEn} — ${activeTarget.targetMeaningEn}`;
     }
 
@@ -731,6 +907,7 @@ export function submitReadingAnswer(
           status: 'correct',
           submittedReading: trimmedAnswer,
           feedbackJa,
+          feedbackJaAnnotated,
           feedbackEn,
           recordedInBank,
           coinAward: {
@@ -757,6 +934,7 @@ export function submitReadingAnswer(
     itemsDelta: attempt.countedInDailyActivity ? 0 : 1,
     coinsDelta: 0,
   });
+  const nearMiss = isLongVowelOrSokuonNearMiss(normalized, acceptedReadings);
 
   return {
     ...state,
@@ -776,6 +954,12 @@ export function submitReadingAnswer(
         ...buildReadingIncorrectFeedback({
           hintVisible: attempt.hintVisible,
           choiceHintVisible: attempt.choiceHintVisible,
+          nearMiss,
+        }),
+        feedbackJaAnnotated: buildReadingIncorrectFeedbackAnnotated({
+          hintVisible: attempt.hintVisible,
+          choiceHintVisible: attempt.choiceHintVisible,
+          nearMiss,
         }),
       },
     },
@@ -837,9 +1021,14 @@ export function submitWritingAttempt(
     };
   }
 
-  const isRetry = attempt.status === 'incorrect';
-  const canSelfApprove = requestedSelfApprove && isRetry && allBoxesDrawn;
-  const allPassed = canSelfApprove ? true : perBoxResults.every((r) => r.passed);
+  const priorWritingFails =
+    Number.isInteger(attempt.writingFailedAttempts) && attempt.writingFailedAttempts > 0
+      ? attempt.writingFailedAttempts
+      : 0;
+  const isRetry = attempt.status === 'incorrect' || priorWritingFails > 0;
+  // KID-03: Self-check removed; consolidate to single Check button.
+  const canSelfApprove = false;
+  const allPassed = perBoxResults.every((r) => r.passed);
   const usedAnyHint = Boolean(attempt.usedHint || attempt.choiceHintVisible);
 
   const bankKey = makeBankKey(item.id, 'writing');
@@ -850,6 +1039,7 @@ export function submitWritingAttempt(
 
   if (allPassed) {
     let feedbackJa;
+    let feedbackJaAnnotated;
     let feedbackEn;
     let recordedInBank = attempt.recordedInBank;
     const isClean = !usedAnyHint && !isRetry;
@@ -864,6 +1054,7 @@ export function submitWritingAttempt(
       });
       nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'writing', item.id, false);
       feedbackJa = `よく書けました！「${activeTarget.targetSurface}」（ヒントを使ったので復習バンクに記録しました）`;
+      feedbackJaAnnotated = `よく {書|か}けました！「${activeTarget.targetSurface}」（ヒントを {使|つか}ったので れんしゅうリストに いれたよ）`;
       feedbackEn = `Well written! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — saved to Learning Bank since Hint Mode was used.`;
       recordedInBank = true;
     } else if (isRetry) {
@@ -876,6 +1067,7 @@ export function submitWritingAttempt(
       });
       nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'writing', item.id, false);
       feedbackJa = `せいかい！「${activeTarget.targetSurface}」まちがえた問題なので、復習バンクに残しました。`;
+      feedbackJaAnnotated = `せいかい！「${activeTarget.targetSurface}」もういちど れんしゅうできるように リストに のこしたよ！`;
       feedbackEn = `Correct! "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) — since it took a retry, it stays in your Learning Bank for a clean recall later.`;
       recordedInBank = true;
     } else {
@@ -889,6 +1081,7 @@ export function submitWritingAttempt(
       nextMastered = syncMasteredIdsForBankEntry(nextMastered, nextBank, 'writing', item.id, true);
       cleanCorrectCount += 1;
       feedbackJa = `はなまる！「${activeTarget.targetSurface}」をきれいに書けました！`;
+      feedbackJaAnnotated = `はなまる！「${activeTarget.targetSurface}」を きれいに {書|か}けました！`;
       feedbackEn = `Hanamaru! You wrote "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}) cleanly!`;
     }
 
@@ -928,11 +1121,12 @@ export function submitWritingAttempt(
           status: 'correct',
           writingResult: {
             passed: true,
-            averageScore: Math.max(avgScore, canSelfApprove ? 80 : avgScore),
+            averageScore: avgScore,
             selfApproved: canSelfApprove,
             boxes: perBoxResults,
           },
           feedbackJa,
+          feedbackJaAnnotated,
           feedbackEn,
           recordedInBank,
           coinAward: {
@@ -960,7 +1154,36 @@ export function submitWritingAttempt(
     coinsDelta: 0,
   });
 
-  const firstFailed = perBoxResults.find((r) => !r.passed) || perBoxResults[0];
+  const nextWritingFails = priorWritingFails + 1;
+  const failedBoxes = perBoxResults
+    .map((r, idx) => ({ idx: idx + 1, ...r }))
+    .filter((r) => !r.passed);
+  const summaryJa = failedBoxes
+    .map((b) =>
+      b.userStrokeCount !== b.expectedStrokeCount
+        ? `${b.idx}ばんめ（${b.userStrokeCount}/${b.expectedStrokeCount}かく）`
+        : `${b.idx}ばんめ（かたち）`
+    )
+    .join('・');
+  const summaryEn = failedBoxes
+    .map((b) =>
+      b.userStrokeCount !== b.expectedStrokeCount
+        ? `Box ${b.idx} (${b.userStrokeCount}/${b.expectedStrokeCount} strokes)`
+        : `Box ${b.idx} (shape)`
+    )
+    .join(' & ');
+
+  const teacherUnlocked = nextWritingFails >= 2;
+  const feedbackJa = teacherUnlocked
+    ? `おしい！${summaryJa} を おてほん（うすい赤）と見くらべて もういちど書いてみよう！`
+    : `おしい！${summaryJa} を たしかめて もう1回チャレンジしよう！（あと1回で おてほんが見られるよ）`;
+  const feedbackJaAnnotated = teacherUnlocked
+    ? `おしい！${summaryJa} を おてほん（うすい{赤|あか}）と {見|み}くらべて もういちど {書|か}いてみよう！`
+    : `おしい！${summaryJa} を たしかめて もう1{回|かい}チャレンジしよう！（あと1{回|かい}で おてほんが {見|み}られるよ）`;
+  const feedbackEn = teacherUnlocked
+    ? `${summaryEn} need adjustment — the faded Teacher Guide is now unlocked behind the grid!`
+    : `${summaryEn} need another try! (1 more try unlocks the faded Teacher Guide.)`;
+
   return {
     ...state,
     learningBank: nextBank,
@@ -975,15 +1198,16 @@ export function submitWritingAttempt(
         status: 'incorrect',
         recordedInBank: true,
         countedInDailyActivity: true,
+        writingFailedAttempts: nextWritingFails,
         writingResult: {
           passed: false,
           averageScore: avgScore,
           selfApproved: false,
           boxes: perBoxResults,
         },
-        feedbackJa: firstFailed?.feedbackJa || 'もう少し！書きじゅんをたしかめてみよう。',
-        feedbackEn:
-          firstFailed?.feedbackEn || 'Keep trying! Or tap Give Up to watch the stroke-by-stroke order.',
+        feedbackJa,
+        feedbackJaAnnotated,
+        feedbackEn,
       },
     },
   };
@@ -1055,9 +1279,12 @@ export function giveUpCurrentItem(
         feedbackJa: isWriting
           ? `こたえは「${activeTarget.targetSurface}」！書きじゅんアニメを見て、あとで復習バンクでもう一度チャレンジしよう。`
           : `こたえは「${activeTarget.targetReading}」（${activeTarget.targetSurface}）。復習バンクに追加しました！`,
+        feedbackJaAnnotated: isWriting
+          ? `こたえは「${activeTarget.targetSurface}」！かきじゅんを {見|み}て、うすい{赤|あか}の おてほんを なぞって れんしゅうしてみよう！`
+          : `こたえは「${activeTarget.targetReading}」（${activeTarget.targetSurface}）。れんしゅうリストに いれたよ！`,
         feedbackEn: isWriting
-          ? `Answer: "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}). Watch the stroke-by-stroke order below — added to your Learning Bank!`
-          : `Answer: "${activeTarget.targetReading}" (${activeTarget.targetMeaningEn}). Added to your Learning Bank for reinforcement!`,
+          ? `Answer: "${activeTarget.targetSurface}" (${activeTarget.targetMeaningEn}). Watch the stroke order and try tracing in the boxes above!`
+          : `Answer: "${activeTarget.targetReading}" (${activeTarget.targetMeaningEn}). Added to your Practice List!`,
       },
     },
   };
@@ -1114,11 +1341,25 @@ function finalizeCompletedSession(state, nextSession, nowIso, todayDateKey) {
         }
       : null;
 
+  const nextSavedSessions =
+    state.savedSessions && typeof state.savedSessions === 'object'
+      ? { ...state.savedSessions }
+      : {};
+  if (nextSession.source === 'curriculum') {
+    const finishedKey = makeCurriculumResumeKey(
+      state.grade,
+      nextSession.sessionOrder || state.sessionOrder,
+      nextSession.splitFlipped ?? state.splitFlipped
+    );
+    delete nextSavedSessions[finishedKey];
+  }
+
   return {
     ...state,
     rewards: nextRewards,
     studyHistory: nextHistory,
     lastSessionFlagged: nextLastFlagged,
+    savedSessions: nextSavedSessions,
     session: {
       ...nextSession,
       finished: true,

@@ -45,6 +45,7 @@ export function applyCommand(state, command, rawPayload = {}) {
         sessionOrder: state.sessionOrder,
         splitFlipped: state.splitFlipped,
         source: 'curriculum',
+        preserveProgress: true,
       });
     }
     case 'set_mode': {
@@ -62,6 +63,7 @@ export function applyCommand(state, command, rawPayload = {}) {
         splitFlipped: state.splitFlipped,
         source: keepReinforcement ? 'reinforcement' : 'curriculum',
         scope: payload.scope === 'grade' ? 'grade' : 'all',
+        preserveProgress: !keepReinforcement,
       });
     }
     case 'set_session_order': {
@@ -130,6 +132,21 @@ export function applyCommand(state, command, rawPayload = {}) {
               : 'curriculum',
         scope: payload.scope === 'grade' ? 'grade' : 'all',
         chainedReinforcement: Boolean(payload.chained),
+        shuffle: Boolean(payload.shuffle),
+        shuffleSeed: typeof payload.shuffleSeed === 'string' ? payload.shuffleSeed : '',
+      });
+    }
+    case 'practice_bank_item': {
+      const targetMode = payload.mode === 'writing' ? 'writing' : 'reading';
+      const itemId = typeof payload.itemId === 'string' ? payload.itemId.trim() : '';
+      return startSession(state, {
+        grade: state.grade,
+        mode: targetMode,
+        sessionOrder: targetMode === 'writing' ? 'writing_only' : 'reading_only',
+        splitFlipped: state.splitFlipped,
+        source: 'reinforcement',
+        scope: 'all',
+        focusItemId: itemId,
       });
     }
     case 'start_reinforcement': {

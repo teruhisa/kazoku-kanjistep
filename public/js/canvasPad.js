@@ -73,6 +73,7 @@ export class KanjiCanvasPad {
     canvas,
     {
       onChange = null,
+      onTouchRejected = null,
       pencilOnly = false,
       gridColor = '#3A7D7C',
       inkColor = '#1E2430',
@@ -83,6 +84,7 @@ export class KanjiCanvasPad {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onChange = onChange;
+    this.onTouchRejected = typeof onTouchRejected === 'function' ? onTouchRejected : null;
     this.pencilOnly = Boolean(pencilOnly);
     this.gridColor = gridColor;
     this.inkColor = inkColor;
@@ -234,6 +236,9 @@ export class KanjiCanvasPad {
     if (this.pencilOnly && e.pointerType === 'touch') {
       // Palm rejection: prevent iPadOS Safari selection/callout/scroll while ignoring touch strokes
       e.preventDefault();
+      if (this.onTouchRejected) {
+        this.onTouchRejected();
+      }
       return;
     }
     let discardedGradableStroke = false;

@@ -252,9 +252,11 @@ function sanitizeAttempt(rawAttempt) {
       writingResult: null,
       showStrokeOrderDemo: false,
       feedbackJa: '',
+      feedbackJaAnnotated: '',
       feedbackEn: '',
       recordedInBank: false,
       coinAward: null,
+      writingFailedAttempts: 0,
       countedInDailyActivity: false,
     };
   }
@@ -263,11 +265,17 @@ function sanitizeAttempt(rawAttempt) {
   const hintVisible = Boolean(rawAttempt.hintVisible);
   const choiceHintVisible = Boolean(rawAttempt.choiceHintVisible);
   const rawFeedbackJa = typeof rawAttempt.feedbackJa === 'string' ? rawAttempt.feedbackJa : '';
+  const rawFeedbackJaAnnotated =
+    typeof rawAttempt.feedbackJaAnnotated === 'string' ? rawAttempt.feedbackJaAnnotated : '';
   const rawFeedbackEn = typeof rawAttempt.feedbackEn === 'string' ? rawAttempt.feedbackEn : '';
   const normalizedFeedback =
     status === 'incorrect' && isReadingIncorrectFeedback(rawFeedbackJa)
       ? buildReadingIncorrectFeedback({ hintVisible, choiceHintVisible })
-      : { feedbackJa: rawFeedbackJa, feedbackEn: rawFeedbackEn };
+      : {
+          feedbackJa: rawFeedbackJa,
+          feedbackJaAnnotated: rawFeedbackJaAnnotated,
+          feedbackEn: rawFeedbackEn,
+        };
   return {
     hintVisible,
     usedHint: Boolean(rawAttempt.usedHint),
@@ -280,9 +288,11 @@ function sanitizeAttempt(rawAttempt) {
     writingResult: sanitizeWritingResult(rawAttempt.writingResult),
     showStrokeOrderDemo: Boolean(rawAttempt.showStrokeOrderDemo),
     feedbackJa: normalizedFeedback.feedbackJa,
+    feedbackJaAnnotated: normalizedFeedback.feedbackJaAnnotated || '',
     feedbackEn: normalizedFeedback.feedbackEn,
     recordedInBank: Boolean(rawAttempt.recordedInBank),
     coinAward: sanitizeCoinAward(rawAttempt.coinAward),
+    writingFailedAttempts: toNonNegativeInt(rawAttempt.writingFailedAttempts, 0),
     countedInDailyActivity: Boolean(rawAttempt.countedInDailyActivity),
   };
 }
@@ -324,6 +334,48 @@ function sanitizeQueueSteps(rawSession, { sessionSource, grade, fallbackMode }) 
   return steps;
 }
 
+function sanitizeSavedSessions(rawSaved) {
+  const out = {};
+  if (!isPlainObject(rawSaved)) return out;
+  const entries = Object.entries(rawSaved).slice(0, 12);
+  for (const [key, rawSess] of entries) {
+    if (!/^[1-6]:[a-z_]+:[AB]$/.test(key) || !isPlainObject(rawSess)) continue;
+    const grade = clampElementaryGrade(Number(key.split(':')[0]));
+    const order = sanitizeSessionOrder(key.split(':')[1], 'reading_first');
+    const fallbackMode = order === 'writing_only' || order === 'writing_first' ? 'writing' : 'reading';
+    const queueSteps = sanitizeQueueSteps(rawSess, {
+      sessionSource: 'curriculum',
+      grade,
+      fallbackMode,
+    });
+    if (queueSteps.length === 0 || rawSess.finished) continue;
+    const currentIndex = Math.min(toNonNegativeInt(rawSess.currentIndex, 0), queueSteps.length - 1);
+    if (currentIndex <= 0) continue;
+    out[key] = {
+      source: 'curriculum',
+      sessionOrder: order,
+      splitFlipped: key.endsWith(':B'),
+      queueSteps,
+      queueItemIds: queueSteps.map((s) => s.itemId),
+      currentIndex,
+      completedCount: toNonNegativeInt(rawSess.completedCount),
+      answeredCount: toNonNegativeInt(rawSess.answeredCount),
+      cleanCorrectCount: toNonNegativeInt(rawSess.cleanCorrectCount),
+      hintedCount: toNonNegativeInt(rawSess.hintedCount),
+      giveUpCount: toNonNegativeInt(rawSess.giveUpCount),
+      skipCount: toNonNegativeInt(rawSess.skipCount),
+      comboStreak: toNonNegativeInt(rawSess.comboStreak),
+      coinsEarnedThisSession: toNonNegativeInt(rawSess.coinsEarnedThisSession),
+      completionBonusCoins: toNonNegativeInt(rawSess.completionBonusCoins),
+      flaggedSteps: sanitizeFlaggedSteps(rawSess.flaggedSteps),
+      sectionTransitionBanner: sanitizeSectionTransitionBanner(rawSess.sectionTransitionBanner),
+      finished: false,
+      attempt: sanitizeAttempt(rawSess.attempt),
+    };
+  }
+  return out;
+}
+
 /**
  * Validates and hydrates raw learner state into a guaranteed well-formed app state.
  */
@@ -357,6 +409,7 @@ export function hydrateLearnerState(
   const rewards = sanitizeRewardsState(rawState.rewards);
   const studyHistory = sanitizeStudyHistory(rawState.studyHistory);
   const lastSessionFlagged = sanitizeLastSessionFlagged(rawState.lastSessionFlagged);
+  const savedSessions = sanitizeSavedSessions(rawState.savedSessions);
 
   const baseState = {
     grade,
@@ -373,6 +426,7 @@ export function hydrateLearnerState(
     rewards,
     studyHistory,
     lastSessionFlagged,
+    savedSessions,
     session: null,
   };
 

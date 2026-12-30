@@ -50,6 +50,8 @@ const MIME_TYPES = Object.freeze({
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
 });
 
 const MAX_JSON_BODY_BYTES = 512 * 1024;

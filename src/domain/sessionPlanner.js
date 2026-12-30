@@ -201,6 +201,28 @@ export function chainReadingAndWritingSteps(readingSteps, writingSteps, sessionO
   return [...readingSteps, ...writingSteps];
 }
 
+function seededShuffleList(list, seedInput) {
+  const arr = [...list];
+  if (arr.length <= 1) return arr;
+  const seedStr = String(seedInput || 'shuffle');
+  let seed = 2166136261 >>> 0;
+  for (let i = 0; i < seedStr.length; i += 1) {
+    seed ^= seedStr.charCodeAt(i);
+    seed = Math.imul(seed, 16777619) >>> 0;
+  }
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const j = seed % (i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  // Ensure shuffled list actually differs from original when length >= 2
+  if (arr.length >= 2 && arr[0]?.itemId === list[0]?.itemId && arr[0]?.mode === list[0]?.mode) {
+    const first = arr.shift();
+    arr.push(first);
+  }
+  return arr;
+}
+
 /**
  * Builds the step queue `Array<{ itemId: string, mode: 'reading' | 'writing' }>` for a
  * curriculum session in the selected grade and order.
@@ -209,20 +231,28 @@ export function buildCurriculumSessionSteps({
   grade,
   sessionOrder = 'reading_first',
   splitFlipped = false,
+  shuffle = false,
+  shuffleSeed = '',
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
   const safeOrder = sanitizeSessionOrder(sessionOrder, 'reading_first');
 
   if (safeOrder === 'reading_only') {
-    return getItemsForGrade(safeGrade).map((item) => ({ itemId: item.id, mode: 'reading' }));
+    const steps = getItemsForGrade(safeGrade).map((item) => ({ itemId: item.id, mode: 'reading' }));
+    return shuffle ? seededShuffleList(steps, `${safeGrade}:r:${shuffleSeed}`) : steps;
   }
   if (safeOrder === 'writing_only') {
-    return getItemsForGrade(safeGrade).map((item) => ({ itemId: item.id, mode: 'writing' }));
+    const steps = getItemsForGrade(safeGrade).map((item) => ({ itemId: item.id, mode: 'writing' }));
+    return shuffle ? seededShuffleList(steps, `${safeGrade}:w:${shuffleSeed}`) : steps;
   }
 
   const split = partitionGradeItemsDisjoint(safeGrade, { splitFlipped });
-  const readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
-  const writingSteps = split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
+  let readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
+  let writingSteps = split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
+  if (shuffle) {
+    readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:${splitFlipped}:${shuffleSeed}`);
+    writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:${splitFlipped}:${shuffleSeed}`);
+  }
   return chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
 }
 

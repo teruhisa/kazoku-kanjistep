@@ -555,16 +555,17 @@ test('QA-015: Feedback banners and Learning Bank entries use active mode targetS
   assert.equal(g204BankEntry.reading, 'はる・なつ');
   assert.equal(g204BankEntry.vocabMeaningEn, 'spring · summer');
 
-  // 2. g2-04 Writing self-approved correct (after prior failed check) uses "春・夏"
+  // 2. g2-04 Writing retry-then-correct uses "春・夏" (selfApproved is removed in Track 2)
   const g204JunkStrokes = [
     [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
     [[{ x: 20, y: 20 }, { x: 80, y: 80 }]],
   ];
   const g204Failed = submitWritingAttempt(state, { boxStrokes: g204JunkStrokes });
   assert.equal(g204Failed.session.attempt.status, 'incorrect');
+  const haruStrokes = getStrokeDataForChar('春').strokes.map((s) => parseSvgPathToPoints(s.d));
+  const natsuStrokes = getStrokeDataForChar('夏').strokes.map((s) => parseSvgPathToPoints(s.d));
   const g204Correct = submitWritingAttempt(g204Failed, {
-    boxStrokes: g204JunkStrokes,
-    selfApproved: true,
+    boxStrokes: [haruStrokes, natsuStrokes],
   });
   assert.equal(g204Correct.session.attempt.status, 'correct');
   assert.match(g204Correct.session.attempt.feedbackJa, /「春・夏」/);
@@ -819,17 +820,16 @@ test('QA-019: blank/partial writing guard avoids Learning Bank penalty, retry-th
   assert.match(writingRetryAccurate.session.attempt.feedbackEn, /retry/i);
   assert.match(writingRetryAccurate.session.attempt.feedbackEn, /Learning Bank/i);
 
-  // Writing retry-then-selfApproved (after status === 'incorrect' with all boxes drawn) succeeds & logs correct_after_retry
+  // KID-03: Writing selfApproved is permanently disabled (junk scribbles stay incorrect & unlock teacher guide on Try 2)
   const writingRetrySelfApproved = submitWritingAttempt(bypassAttempt, {
     boxStrokes: [sampleLine, sampleLine],
     selfApproved: true,
   });
-  assert.equal(writingRetrySelfApproved.session.attempt.status, 'correct');
-  assert.equal(writingRetrySelfApproved.session.attempt.writingResult.selfApproved, true);
-  assert.equal(writingRetrySelfApproved.learningBank['writing:g1-01'].lastReason, 'correct_after_retry');
-  assert.equal(writingRetrySelfApproved.learningBank['writing:g1-01'].hintCount, 0);
-  assert.equal(writingRetrySelfApproved.session.attempt.feedbackJa.includes('はなまる'), false);
-  assert.match(writingRetrySelfApproved.session.attempt.feedbackEn, /Learning Bank/i);
+  assert.equal(writingRetrySelfApproved.session.attempt.status, 'incorrect');
+  assert.equal(writingRetrySelfApproved.session.attempt.writingResult.selfApproved, false);
+  assert.equal(writingRetrySelfApproved.session.attempt.writingFailedAttempts, 2);
+  const try2Sdui = buildSduiPayload(writingRetrySelfApproved);
+  assert.equal(try2Sdui.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true), true);
 
   // 4. Reading retry-then-correct without Hint logs lastReason='correct_after_retry' (NOT 'hint_used') & honest feedback
   let readingState = createInitialAppState({ grade: 1, mode: 'reading' });

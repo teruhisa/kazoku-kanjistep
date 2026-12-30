@@ -268,7 +268,7 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     assert.equal(partialWritten.card.writingExercise.boxes[0].showTeacherOverlay, false);
     assert.equal(partialWritten.card.writingExercise.boxes[1].showTeacherOverlay, false);
 
-    // 8c. QA-019: selfApproved: true on pending item is ignored and graded normally -> 'incorrect', showTeacherOverlay=true for both drawn boxes
+    // 8c. KID-03 & QA-019: Try 1 fail keeps showTeacherOverlay=false (visual feedback only), Try 2 fail unlocks showTeacherOverlay=true
     const wrongWritten = await (
       await fetch(`${srv.baseUrl}/api/command`, {
         method: 'POST',
@@ -291,9 +291,33 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     assert.equal(wrongWritten.clientState.session.attempt.writingResult.selfApproved, false);
     assert.equal(wrongWritten.learningBank.allGrades.writingCount, 2);
     assert.equal(
-      wrongWritten.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
+      wrongWritten.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false),
       true,
-      'QA-003: showTeacherOverlay must be true after incorrect submit_writing on drawn boxes'
+      'KID-03: showTeacherOverlay must stay false after Try 1 fail (2 tries before revealing)'
+    );
+
+    const wrongWrittenTry2 = await (
+      await fetch(`${srv.baseUrl}/api/command`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          state: clientState,
+          command: 'submit_writing',
+          payload: {
+            boxStrokes: [
+              [[{ x: 20, y: 20 }, { x: 40, y: 40 }]],
+              [[{ x: 20, y: 20 }, { x: 40, y: 40 }]],
+            ],
+          },
+        }),
+      })
+    ).json();
+    clientState = wrongWrittenTry2.clientState;
+    assert.equal(wrongWrittenTry2.card.attempt.status, 'incorrect');
+    assert.equal(
+      wrongWrittenTry2.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true),
+      true,
+      'KID-03: showTeacherOverlay must unlock after 2 failed writing attempts'
     );
 
     // 8d. Correct writing attempt after retry -> logs lastReason='correct_after_retry' (NOT 'hint_used') & keeps showTeacherOverlay=true

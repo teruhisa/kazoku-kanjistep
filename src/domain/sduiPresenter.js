@@ -18,7 +18,8 @@ import { getActiveTargetForItem, tokenizeSentenceForGrade } from './furiganaToke
 import { summarizeLearningBank } from './reinforcementEngine.js';
 import { buildReadingChoices, getCurrentSessionStep } from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
-import { buildCompanionPayload } from './companionPresenter.js';
+import { buildCompanionPayload, resolveCompletionTier } from './companionPresenter.js';
+import { toPureKanaReading } from './uiFurigana.js';
 import {
   AVAILABLE_SESSION_ORDERS,
   isChainedSessionOrder,
@@ -89,6 +90,19 @@ export function buildSduiPayload(
     const writingTargets = getWritingTargetsForItem(item);
     const activeTarget = getActiveTargetForItem(item, activeMode, tokenized.tokens);
 
+    const targetSplitMatch = isReading ? sentenceRaw.match(/\[\[\{[^|{}]+\|([^{}]+)\}\]\]/) : null;
+    const readingPrefixKana = targetSplitMatch
+      ? toPureKanaReading(sentenceRaw.slice(0, targetSplitMatch.index))
+      : '';
+    const readingSuffixKana = targetSplitMatch
+      ? toPureKanaReading(sentenceRaw.slice(targetSplitMatch.index + targetSplitMatch[0].length))
+      : '';
+    const fullSentenceKana = toPureKanaReading(sentenceRaw);
+    const writingFailedAttempts =
+      Number.isInteger(attempt.writingFailedAttempts) && attempt.writingFailedAttempts > 0
+        ? attempt.writingFailedAttempts
+        : 0;
+
     card = {
       itemId: item.id,
       itemGrade: item.grade,
@@ -100,6 +114,24 @@ export function buildSduiPayload(
       targetReading: activeTarget.targetReading,
       targetMeaningEn: activeTarget.targetMeaningEn,
       kanjiNotes: activeTarget.kanjiNotes,
+      audio: {
+        itemId: item.id,
+        mode: activeMode,
+        masked: isReading && !revealTarget,
+        fullSentenceKana,
+        readingPrefixKana,
+        readingSuffixKana,
+        targetReadingKana: activeTarget.targetReading,
+        clipUrls: isReading
+          ? {
+              full: `/audio/${item.id}-reading-full.mp3`,
+              prefix: `/audio/${item.id}-reading-pre.mp3`,
+              suffix: `/audio/${item.id}-reading-post.mp3`,
+            }
+          : {
+              full: `/audio/${item.id}-writing.mp3`,
+            },
+      },
       sentence: {
         tokens: tokenized.tokens,
         stats: tokenized.stats,
@@ -135,6 +167,10 @@ export function buildSduiPayload(
               lineStyle: 'dotted',
               description: '4×4 light dotted square drill grid per character',
             },
+            triesUntilTeacherGuide:
+              attempt.status === 'correct' || attempt.showStrokeOrderDemo
+                ? 0
+                : Math.max(0, 2 - writingFailedAttempts),
             boxes: writingTargets.map((target, idx) => ({
               boxIndex: idx,
               char: target.char,
@@ -143,9 +179,12 @@ export function buildSduiPayload(
               strokeData: target.strokes,
               revealed: revealTarget,
               showTeacherOverlay: Boolean(
-                (attempt.status !== 'pending' &&
-                  attempt.writingResult?.boxes?.[idx]?.userStrokeCount > 0) ||
-                  attempt.showStrokeOrderDemo
+                attempt.showStrokeOrderDemo ||
+                  (attempt.status === 'correct' &&
+                    attempt.writingResult?.boxes?.[idx]?.userStrokeCount > 0) ||
+                  (attempt.status === 'incorrect' &&
+                    writingFailedAttempts >= 2 &&
+                    attempt.writingResult?.boxes?.[idx]?.userStrokeCount > 0)
               ),
               evaluation: attempt.writingResult?.boxes?.[idx] || null,
             })),
@@ -159,8 +198,10 @@ export function buildSduiPayload(
         choiceHintVisible: Boolean(attempt.choiceHintVisible),
         recordedInBank: attempt.recordedInBank,
         feedbackJa: attempt.feedbackJa,
+        feedbackJaAnnotated: attempt.feedbackJaAnnotated || attempt.feedbackJa,
         feedbackEn: attempt.feedbackEn,
         coinAward: attempt.coinAward || null,
+        writingFailedAttempts,
         canAdvance: attempt.status === 'correct' || attempt.status === 'gave_up',
       },
     };
@@ -326,6 +367,7 @@ export function buildSduiPayload(
           sectionTransitionBanner: session.sectionTransitionBanner || null,
           stepsOverview,
           finished: session.finished,
+          completionTier: resolveCompletionTier(session),
           completionSummaryEn,
         }
       : null,

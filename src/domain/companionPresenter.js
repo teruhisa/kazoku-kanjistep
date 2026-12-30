@@ -5,14 +5,21 @@
  *  - 'none'  : Classic clean study view
  *  - 'cat'   : ぽっちゃりねこ (Chubby cute cat)
  *  - 'corgi' : あかしろコーギー (Red & white Pembroke Welsh Corgi)
+ *
+ * All Japanese companion copy is written in elementary-friendly phrasing with
+ * optional `{漢字|ふりがな}` annotations so Grade 1–6 kids never hit unreadable
+ * upper-grade kanji (e.g. `応援` -> `おうえん`), and completion cheer adapts to
+ * score tier (`skipped_all` | `effort` | `hanamaru`).
  */
+
+import { stripFuriganaAnnotations } from './uiFurigana.js';
 
 export const COMPANION_MODES = Object.freeze(['none', 'cat', 'corgi']);
 
 const COMPANION_MODE_SET = new Set(COMPANION_MODES);
 
 export const AVAILABLE_COMPANION_MODES = Object.freeze([
-  Object.freeze({ id: 'none', labelJa: '通常', labelEn: 'Classic', icon: '📘' }),
+  Object.freeze({ id: 'none', labelJa: 'なし', labelEn: 'Classic', icon: '📘' }),
   Object.freeze({ id: 'cat', labelJa: 'ねこ', labelEn: 'Chubby Cat', icon: '🐱' }),
   Object.freeze({ id: 'corgi', labelJa: 'コーギー', labelEn: 'Corgi', icon: '🐶' }),
 ]);
@@ -25,8 +32,23 @@ export function sanitizeCompanionMode(value) {
   return isValidCompanionMode(value) ? value : 'none';
 }
 
+export function resolveCompletionTier(session) {
+  if (!session?.finished) return null;
+  const total = Math.max(1, Array.isArray(session.queueSteps) ? session.queueSteps.length : session.queueItemIds?.length || 1);
+  const answered = session.answeredCount || 0;
+  const clean = session.cleanCorrectCount || 0;
+  const skipped = session.skipCount || 0;
+  if (answered === 0 && skipped > 0) return 'skipped_all';
+  if (answered === 0 && skipped === 0) return 'hanamaru';
+  if (clean >= Math.ceil(total * 0.7)) return 'hanamaru';
+  return 'effort';
+}
+
 function resolveMood({ session, card }) {
-  if (session?.finished) return 'celebrate';
+  if (session?.finished) {
+    const tier = resolveCompletionTier(session);
+    return tier === 'skipped_all' ? 'encourage' : 'celebrate';
+  }
   const status = card?.attempt?.status || 'pending';
   if (status === 'correct') return 'celebrate';
   if (status === 'incorrect' || status === 'gave_up') return 'encourage';
@@ -36,15 +58,15 @@ function resolveMood({ session, card }) {
 
 const CAT_SPEECH = Object.freeze({
   study_reading: {
-    ja: 'きょうもいっしょに よんでみるにゃ〜！',
+    ja: 'きょうも いっしょに よんでみるにゃ〜！',
     en: "Let's read this sentence together, meow!",
   },
   study_writing: {
-    ja: 'ますのなかに ゆっくり かいてみるにゃ！',
+    ja: 'ますの なかに ゆっくり かいてみるにゃ！',
     en: 'Draw slowly inside the 4×4 squares, meow!',
   },
   hint: {
-    ja: 'ヒントをみて ひらめいたかにゃ？',
+    ja: 'ヒントを みて ひらめいたかにゃ？',
     en: 'Did the hint spark an idea, meow?',
   },
   encourage_incorrect: {
@@ -52,22 +74,30 @@ const CAT_SPEECH = Object.freeze({
     en: "It's okay, meow! Let's try one more time!",
   },
   encourage_gave_up: {
-    ja: 'かきじゅんを いっしょに みておぼえるにゃ！',
-    en: "Let's watch the stroke order together, meow!",
+    ja: 'かきじゅんを みて なぞって おぼえるにゃ！',
+    en: "Let's watch the stroke order and trace together, meow!",
   },
   celebrate: {
     ja: 'すごいすごい！はなまる だいにゃ〜！',
     en: 'Pawsome job! Purr-fect hanamaru, meow!',
   },
-  complete: {
+  complete_hanamaru: {
     ja: 'ぜんぶ がんばったにゃ！おやつタイムにゃ〜！',
-    en: 'You finished the whole set! Treat time, meow!',
+    en: 'You aced the set! Treat time, meow!',
+  },
+  complete_effort: {
+    ja: 'よく がんばったにゃ！れんしゅうリストも いっしょに やろうにゃ！',
+    en: "Nice effort, meow! Let's review the tricky ones together!",
+  },
+  complete_skipped_all: {
+    ja: 'つぎは いっしょに すこしずつ チャレンジしてみるにゃ！',
+    en: "Let's try answering a few together next time, meow!",
   },
 });
 
 const CORGI_SPEECH = Object.freeze({
   study_reading: {
-    ja: 'げんきに よんでみようワン！応援してるワン！',
+    ja: 'げんきに よんでみようワン！おうえんしてるワン！',
     en: "Let's read it together! I'm cheering for you, woof!",
   },
   study_writing: {
@@ -75,29 +105,42 @@ const CORGI_SPEECH = Object.freeze({
     en: 'Tail wagging! You can write it neatly in the grid, woof!',
   },
   hint: {
-    ja: 'ヒントはっけん！これでバッチリだワン！',
+    ja: 'ヒントはっけん！これで バッチリだワン！',
     en: 'Hint spotted! You totally got this, woof!',
   },
   encourage_incorrect: {
-    ja: 'どんまいワン！つぎはきっと できるワン！',
+    ja: 'どんまいワン！つぎは きっと できるワン！',
     en: "Don't worry, woof! You'll nail it next try!",
   },
   encourage_gave_up: {
-    ja: 'お手本をみて いっしょに れんしゅうするワン！',
-    en: "Let's watch the strokes and practice together, woof!",
+    ja: '{お手本|おてほん}を {見|み}て いっしょに なぞってみるワン！',
+    en: "Let's watch the strokes and trace together, woof!",
   },
   celebrate: {
     ja: 'やったワン！すっごく じょうずだワン！！',
     en: 'Woof-hoo! Super awesome job!!',
   },
-  complete: {
+  complete_hanamaru: {
     ja: 'ぜんぶクリアだワン！いっしょに おさんぽいこうワン！',
     en: 'All done, woof! Time for a victory walk!',
+  },
+  complete_effort: {
+    ja: 'がんばったワン！つぎは もっと できそうだワン！',
+    en: "Great effort, woof! You'll get even more next round!",
+  },
+  complete_skipped_all: {
+    ja: 'スキップが おおかったワン！こんどは いっしょに といてみようワン！',
+    en: "Looks like we skipped them all — let's try a few together, woof!",
   },
 });
 
 function pickSpeech(table, { session, card, mode }) {
-  if (session?.finished) return table.complete;
+  if (session?.finished) {
+    const tier = resolveCompletionTier(session);
+    if (tier === 'skipped_all') return table.complete_skipped_all;
+    if (tier === 'effort') return table.complete_effort;
+    return table.complete_hanamaru;
+  }
   const status = card?.attempt?.status || 'pending';
   if (status === 'correct') return table.celebrate;
   if (status === 'gave_up') return table.encourage_gave_up;
@@ -113,15 +156,18 @@ export function buildCompanionPayload(state, { session = null, card = null } = {
 
   if (companionMode === 'cat') {
     const speech = pickSpeech(CAT_SPEECH, { session, card, mode: studyMode });
+    const petJa = 'ごろごろ〜♪ がんばってて えらいにゃ！';
     return {
       mode: 'cat',
       active: true,
       mood,
       nameJa: 'もちねこ',
       nameEn: 'Chubby Cat',
-      speechJa: speech.ja,
+      speechJa: stripFuriganaAnnotations(speech.ja),
+      speechJaAnnotated: speech.ja,
       speechEn: speech.en,
-      petCheerJa: 'ごろごろ〜♪ がんばってて えらいにゃ！',
+      petCheerJa: stripFuriganaAnnotations(petJa),
+      petCheerJaAnnotated: petJa,
       petCheerEn: 'Purr purr~ ♪ You are doing great, meow!',
       stampKind: 'cat_paw',
       availableModes: AVAILABLE_COMPANION_MODES,
@@ -130,15 +176,18 @@ export function buildCompanionPayload(state, { session = null, card = null } = {
 
   if (companionMode === 'corgi') {
     const speech = pickSpeech(CORGI_SPEECH, { session, card, mode: studyMode });
+    const petJa = 'わふっ♪ なでてくれて うれしいワン！';
     return {
       mode: 'corgi',
       active: true,
       mood,
       nameJa: 'あかしろコーギー',
       nameEn: 'Red & White Corgi',
-      speechJa: speech.ja,
+      speechJa: stripFuriganaAnnotations(speech.ja),
+      speechJaAnnotated: speech.ja,
       speechEn: speech.en,
-      petCheerJa: 'わふっ♪ なでてくれて うれしいワン！',
+      petCheerJa: stripFuriganaAnnotations(petJa),
+      petCheerJaAnnotated: petJa,
       petCheerEn: 'Arf! ♪ Happy tail wags, keep going, woof!',
       stampKind: 'corgi_paw',
       availableModes: AVAILABLE_COMPANION_MODES,
@@ -149,11 +198,13 @@ export function buildCompanionPayload(state, { session = null, card = null } = {
     mode: 'none',
     active: false,
     mood: 'study',
-    nameJa: '通常',
+    nameJa: 'なし',
     nameEn: 'Classic',
     speechJa: '',
+    speechJaAnnotated: '',
     speechEn: '',
     petCheerJa: '',
+    petCheerJaAnnotated: '',
     petCheerEn: '',
     stampKind: 'hanamaru',
     availableModes: AVAILABLE_COMPANION_MODES,

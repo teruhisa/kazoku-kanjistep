@@ -9,6 +9,7 @@
 
 import { KanjiCanvasPad } from './canvasPad.js';
 import { KanjiStrokeAnimator } from './strokeAnimator.js';
+import { createKanjiAudioPlayer } from './audioPlayer.js';
 import { createLocalStateStore, createMemoryStateStore } from './clientStateStore.js';
 import { buildCardSessionKey, shouldClearLocalCardDrafts } from './cardDraftSync.js';
 import { buildAutoAdvanceKey, createAutoAdvanceController } from './autoAdvanceTimer.js';
@@ -17,6 +18,8 @@ import { renderCompanionMascotSvg, renderCompanionStampSvg } from './companionMa
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
+import { renderGradeAwareUiJaHtml } from '../../src/domain/uiFurigana.js';
+import { evaluateKanjiHandwriting } from '../../src/domain/strokeMatcher.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
 import { containsRomaji, romajiToHiragana } from '../../src/domain/romajiConverter.js';
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
@@ -30,6 +33,7 @@ import {
 const urlParams = new URLSearchParams(window.location.search);
 const EMBED_MODE = urlParams.get('embed') === '1';
 const PREVIEW_MODE = urlParams.get('preview') === '1';
+const BUILDER_MODE = urlParams.get('builder') === '1';
 const ISOLATED_MODE = EMBED_MODE || PREVIEW_MODE;
 const LOCKED_DESIGN = urlParams.get('design') || null;
 const INITIAL_GRADE_OVERRIDE = urlParams.get('grade');
@@ -38,6 +42,7 @@ const INITIAL_MODE_OVERRIDE = urlParams.get('mode');
 if (EMBED_MODE) {
   document.body.classList.add('embed-mode');
 }
+document.body.dataset.builder = BUILDER_MODE ? '1' : '0';
 
 const rootEl = document.getElementById('app');
 const feedbackRootEl = document.getElementById('feedback-root');
@@ -71,6 +76,13 @@ let cachedReadingDraft = '';
 let isRendering = false;
 let lastAutoAdvanceAnnouncementKey = null;
 let lastAutoAdvanceAnnouncementStatus = null;
+let giveUpArmed = false;
+let giveUpArmTimerId = null;
+let touchRejectedBannerVisible = false;
+let touchRejectedTimerId = null;
+let activeStrokeCharIdx = 0;
+let tracePracticeMessage = null;
+let mobileGradeMenuOpen = false;
 
 function resolveBrowserLocalStorage() {
   if (ISOLATED_MODE) return null;
@@ -80,6 +92,23 @@ function resolveBrowserLocalStorage() {
     return null;
   }
 }
+
+const audioPlayer = createKanjiAudioPlayer({
+  storage: resolveBrowserLocalStorage(),
+});
+
+audioPlayer.subscribe(({ soundEnabled, isSpeaking }) => {
+  const soundBtn = rootEl?.querySelector('[data-testid="sound-toggle-btn"]');
+  if (soundBtn) {
+    soundBtn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+    soundBtn.textContent = soundEnabled ? '🔊' : '🔇';
+    soundBtn.title = soundEnabled ? 'Sound & Chimes ON (tap to mute)' : 'Sound & Chimes OFF (tap to unmute)';
+  }
+  const listenBtn = rootEl?.querySelector('[data-testid="listen-sentence-btn"]');
+  if (listenBtn) {
+    listenBtn.classList.toggle('is-speaking', Boolean(isSpeaking));
+  }
+});
 
 function isAutoAdvanceBlocked() {
   return Boolean(
@@ -113,12 +142,63 @@ const SESSION_RESET_COMMANDS = new Set([
   'toggle_split_flip',
   'start_session',
   'start_reinforcement',
+  'practice_bank_item',
   'start_previous_review',
   'give_up',
   'skip_item',
   'next_item',
   'reset_progress',
 ]);
+
+function disarmGiveUp() {
+  giveUpArmed = false;
+  if (giveUpArmTimerId !== null) {
+    clearTimeout(giveUpArmTimerId);
+    giveUpArmTimerId = null;
+  }
+}
+
+function clearTouchRejectedNotice() {
+  touchRejectedBannerVisible = false;
+  if (touchRejectedTimerId !== null) {
+    clearTimeout(touchRejectedTimerId);
+    touchRejectedTimerId = null;
+  }
+}
+
+function syncGiveUpButtonInPlace() {
+  const btn = rootEl.querySelector('[data-testid="giveup-btn"]');
+  if (!btn) return;
+  const isWriting = currentPayload?.card?.mode === 'writing';
+  btn.dataset.giveupArmed = giveUpArmed ? 'true' : 'false';
+  btn.classList.toggle('is-armed', giveUpArmed);
+  if (giveUpArmed) {
+    btn.textContent = isWriting
+      ? '⚠️ Tap again · Show Stroke Order'
+      : '⚠️ Tap again · Show Reading';
+  } else {
+    btn.textContent = isWriting ? '🏳️ Give Up (Stroke Order)' : '🏳️ Give Up (Reading)';
+  }
+}
+
+function showTouchRejectedNoticeInPlace() {
+  touchRejectedBannerVisible = true;
+  if (touchRejectedTimerId !== null) clearTimeout(touchRejectedTimerId);
+  touchRejectedTimerId = setTimeout(() => {
+    touchRejectedTimerId = null;
+    touchRejectedBannerVisible = false;
+    const el = rootEl.querySelector('[data-testid="pencil-only-touch-alert"]');
+    if (el) el.hidden = true;
+  }, 6000);
+  const el = rootEl.querySelector('[data-testid="pencil-only-touch-alert"]');
+  if (el) el.hidden = false;
+}
+
+const CIRCLED_NUMBERS = ['①', '②', '③', '④', '⑤', '⑥'];
+
+function renderUiJa(annotatedOrPlain, grade = 1) {
+  return renderGradeAwareUiJaHtml(annotatedOrPlain || '', grade, escapeHtml);
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -162,16 +242,39 @@ async function initStateStore() {
 function dispatchCommand(command, payload = {}, { focusTarget = null } = {}) {
   if (!stateStore) return false;
   try {
+    const prevStatus = currentPayload?.card?.attempt?.status || 'pending';
+    const prevFinished = Boolean(currentPayload?.sessionProgress?.finished);
     const nextState = applyCommand(stateStore.getState(), command, payload);
     const storedState = stateStore.setState(nextState);
     inlineErrorMessage = null;
     const forceClearDrafts = SESSION_RESET_COMMANDS.has(command);
     if (forceClearDrafts) {
       autoAdvanceController.cancel();
+      audioPlayer.stop();
+      disarmGiveUp();
+      clearTouchRejectedNotice();
+      activeStrokeCharIdx = 0;
+      tracePracticeMessage = null;
       resetWritingCardState();
       clearReadingDraft();
     }
-    render(buildSduiPayload(storedState), { focusTarget, forceClearDrafts });
+    const nextPayload = buildSduiPayload(storedState);
+    const nextStatus = nextPayload?.card?.attempt?.status || 'pending';
+    const nextFinished = Boolean(nextPayload?.sessionProgress?.finished);
+
+    if (!prevFinished && nextFinished) {
+      if (nextPayload.sessionProgress?.completionTier !== 'skipped_all') {
+        void audioPlayer.playChime('complete');
+      }
+    } else if (command === 'submit_reading' || command === 'submit_writing') {
+      if (nextStatus === 'correct' && prevStatus !== 'correct') {
+        void audioPlayer.playChime('correct');
+      } else if (nextStatus === 'incorrect') {
+        void audioPlayer.playChime('incorrect');
+      }
+    }
+
+    render(nextPayload, { focusTarget, forceClearDrafts });
     return true;
   } catch (err) {
     inlineErrorMessage =
@@ -472,6 +575,22 @@ function cancelStrokeSequence(animators = activeAnimators, { stopAnimators = tru
   }
 }
 
+function setActiveStrokeAnimatorTab(index) {
+  if (!Array.isArray(activeAnimators) || activeAnimators.length === 0) return;
+  const clamped = Math.max(0, Math.min(activeAnimators.length - 1, index));
+  activeStrokeCharIdx = clamped;
+  const slots = rootEl.querySelectorAll('.stroke-demo-slot');
+  slots.forEach((slot, idx) => {
+    slot.classList.toggle('is-active-char', idx === clamped);
+  });
+  const tabs = rootEl.querySelectorAll('[data-action="select-stroke-char"]');
+  tabs.forEach((tab, idx) => {
+    const isActive = idx === clamped;
+    tab.classList.toggle('active', isActive);
+    tab.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+}
+
 function playAnimatorsInOrder(animators) {
   cancelStrokeSequence(animators, { stopAnimators: true });
   if (!Array.isArray(animators) || animators.length === 0) return;
@@ -485,6 +604,7 @@ function playAnimatorsInOrder(animators) {
     if (token !== strokeSequenceToken) return;
     if (index >= animators.length) return;
 
+    setActiveStrokeAnimatorTab(index);
     const current = animators[index];
     current.play({
       onComplete: () => {
@@ -584,7 +704,8 @@ function submitReadingFormValue(rawValue) {
     return;
   }
   cachedReadingDraft = trimmed;
-  dispatchCommand('submit_reading', { answer: trimmed }, { focusTarget: 'reading-input-select' });
+  // KID-08: Place cursor at the end on retry instead of select-all wiping the child's word
+  dispatchCommand('submit_reading', { answer: trimmed }, { focusTarget: 'reading-input-end' });
 }
 
 function getWritingBoxStrokeProgress() {
@@ -627,16 +748,11 @@ function syncCheckWritingButtonState() {
     }
   }
 
-  const selfApproveBtn = rootEl.querySelector('[data-testid="self-approve-btn"]');
-  if (selfApproveBtn) {
-    const selfDisabled = locked || !allDrawn;
-    selfApproveBtn.disabled = selfDisabled;
-    selfApproveBtn.setAttribute('aria-disabled', selfDisabled ? 'true' : 'false');
-    if (!locked && !allDrawn) {
-      selfApproveBtn.title = EMPTY_BOXES_CHECK_HINT;
-    } else {
-      selfApproveBtn.removeAttribute('title');
-    }
+  const traceCheckBtn = rootEl.querySelector('[data-testid="check-trace-btn"]');
+  if (traceCheckBtn) {
+    const anyDrawn = drawnCount > 0;
+    traceCheckBtn.disabled = !anyDrawn;
+    traceCheckBtn.setAttribute('aria-disabled', anyDrawn ? 'false' : 'true');
   }
 }
 
@@ -711,16 +827,10 @@ function renderTopbar(payload, designSlug) {
     )
     .join('');
 
-  return `
-    <header class="topbar" data-testid="app-topbar">
-      <div class="brand-group">
-        <div class="brand-mark">漢</div>
-        <div>
-          <h1 class="brand-title">小学生かんじ学習 · Elementary Kanji Learner</h1>
-          <p class="brand-sub">MEXT 2020 Curriculum (Grades 1–6 · 1,026 Kanji · Middle School Excluded for MVP)</p>
-        </div>
-      </div>
-      <div class="topbar-controls">
+  const soundOn = audioPlayer.isSoundEnabled();
+  const builderControls = BUILDER_MODE
+    ? `
+      <div class="topbar-controls builder-controls" data-testid="builder-controls">
         <div class="design-switcher" role="group" aria-label="Switch Top 3 Product Designs">
           ${designButtons}
         </div>
@@ -736,7 +846,77 @@ function renderTopbar(payload, designSlug) {
           💬 Feedback
           <span class="feedback-badge" data-testid="feedback-badge" hidden></span>
         </button>
+      </div>`
+    : '';
+
+  const coins = payload.rewards?.coins || 0;
+  const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
+  const totalBank = payload.learningBank.allGrades.activeCount;
+  const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
+  const sp = payload.sessionProgress;
+  const progressShort = sp ? `${Math.min(sp.currentIndex + 1, sp.totalItems)}/${sp.totalItems}` : '';
+
+  return `
+    <header class="topbar kid-topbar ${BUILDER_MODE ? 'is-builder' : ''}" data-testid="app-topbar">
+      <div class="brand-group">
+        <div class="brand-mark">漢</div>
+        <div class="brand-copy">
+          <h1 class="brand-title">${renderUiJa('{小学生|しょうがくせい}かんじ{学習|がくしゅう}', payload.preferences.grade)}</h1>
+          ${BUILDER_MODE ? '<p class="brand-sub">MEXT 2020 Curriculum (Grades 1–6 · Builder Mode)</p>' : ''}
+        </div>
+        <button type="button"
+          class="mobile-grade-trigger"
+          data-action="toggle-mobile-grades"
+          data-testid="mobile-grade-trigger"
+          aria-expanded="${mobileGradeMenuOpen ? 'true' : 'false'}">
+          <span>${escapeHtml(activeGradeObj.shortJa)}</span>
+          <span class="mobile-grade-progress">${escapeHtml(progressShort)}</span>
+          <span aria-hidden="true">${mobileGradeMenuOpen ? '▴' : '▾'}</span>
+        </button>
       </div>
+
+      <div class="topbar-kid-actions">
+        <div class="gamify-pills" role="group" aria-label="Coins and Study Streak">
+          <button type="button"
+            class="coin-wallet-btn"
+            data-action="open-rewards-hub"
+            data-hub-tab="rewards"
+            data-testid="rewards-hub-toggle"
+            aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
+            title="Open Parent Reward Shop (exchange coins for TV time & treats)">
+            <span aria-hidden="true">🪙</span>
+            <strong data-testid="topbar-coin-count">${coins}</strong>
+          </button>
+          <button type="button"
+            class="streak-cal-btn"
+            data-action="open-rewards-hub"
+            data-hub-tab="calendar"
+            data-testid="streak-calendar-toggle"
+            aria-expanded="${rewardsHubOpen && rewardsHubTab === 'calendar' ? 'true' : 'false'}"
+            title="Open Parent Learning Streak Calendar">
+            <span aria-hidden="true">🔥</span>
+            <strong data-testid="topbar-streak-count">${streakDays}日</strong>
+          </button>
+        </div>
+        <button type="button"
+          class="bank-trigger-btn ${totalBank === 0 ? 'empty' : ''}"
+          data-action="toggle-bank"
+          data-testid="learning-bank-toggle"
+          aria-expanded="${bankDrawerOpen ? 'true' : 'false'}">
+          <span>★ ${renderUiJa('れんしゅう', payload.preferences.grade)}</span>
+          <span class="bank-count-pill" data-testid="learning-bank-count">${totalBank}</span>
+        </button>
+        <button type="button"
+          class="sound-toggle-btn ${soundOn ? 'active' : ''}"
+          data-action="toggle-sound"
+          data-testid="sound-toggle-btn"
+          aria-pressed="${soundOn ? 'true' : 'false'}"
+          aria-label="${soundOn ? 'Mute sound and chimes' : 'Unmute sound and chimes'}"
+          title="${soundOn ? 'Sound & Chimes ON (tap to mute)' : 'Sound & Chimes OFF (tap to unmute)'}">
+          ${soundOn ? '🔊' : '🔇'}
+        </button>
+      </div>
+      ${builderControls}
     </header>`;
 }
 
@@ -744,6 +924,10 @@ function renderCurriculumBar(payload) {
   const gradeTabs = payload.grades
     .map((g) => {
       const bankBadge = g.bankActiveCount > 0 ? `<span class="grade-bank-dot">${g.bankActiveCount}</span>` : '';
+      const masteredCards = Math.min(g.practiceItemCount || 12, Math.max(g.readingMastered || 0, g.writingMastered || 0));
+      const countText = BUILDER_MODE
+        ? `G${g.grade} (${g.mextKanjiCount})`
+        : `${masteredCards}/${g.practiceItemCount || 12}`;
       return `
         <button type="button"
           class="grade-tab ${g.active ? 'active' : ''}"
@@ -751,20 +935,17 @@ function renderCurriculumBar(payload) {
           aria-selected="${g.active ? 'true' : 'false'}"
           data-action="select-grade"
           data-grade="${g.grade}"
-          data-testid="grade-tab-${g.grade}">
+          data-testid="grade-tab-${g.grade}"
+          title="Grade ${g.grade} (${g.mextKanjiCount} MEXT kanji)">
           <span>${escapeHtml(g.shortJa)}</span>
-          <span class="grade-count">G${g.grade} (${g.mextKanjiCount})</span>
+          <span class="grade-count">${countText}</span>
           ${bankBadge}
         </button>`;
     })
     .join('');
 
-  const totalBank = payload.learningBank.allGrades.activeCount;
-  const effectiveDesignSlug = getEffectiveDesignSlug(payload);
-  const bankLabel = effectiveDesignSlug === 'kokugo-notebook' ? '苦手ノート · Bank' : 'Learning Bank';
-
   return `
-    <section class="curriculum-bar" aria-label="Grade and Mode Controls">
+    <section class="curriculum-bar ${mobileGradeMenuOpen ? 'mobile-grades-open' : ''}" aria-label="Grade and Mode Controls">
       <div class="grade-tabs" role="tablist" aria-label="Elementary Grades 1 to 6">
         ${gradeTabs}
       </div>
@@ -777,7 +958,7 @@ function renderCurriculumBar(payload) {
             data-action="set-mode"
             data-mode="reading"
             data-testid="mode-btn-reading">
-            📖 Reading (読み)
+            📖 ${renderUiJa('{読|よ}み', payload.preferences.grade)} · Read
           </button>
           <button type="button"
             class="mode-btn ${payload.preferences.mode === 'writing' ? 'active' : ''}"
@@ -786,17 +967,10 @@ function renderCurriculumBar(payload) {
             data-action="set-mode"
             data-mode="writing"
             data-testid="mode-btn-writing">
-            ✏️ Writing (書き)
+            ✏️ ${renderUiJa('{書|か}き', payload.preferences.grade)} · Write
           </button>
         </div>
-        <button type="button"
-          class="bank-trigger-btn ${totalBank === 0 ? 'empty' : ''}"
-          data-action="toggle-bank"
-          data-testid="learning-bank-toggle"
-          aria-expanded="${bankDrawerOpen ? 'true' : 'false'}">
-          <span>${bankLabel}</span>
-          <span class="bank-count-pill" data-testid="learning-bank-count">${totalBank}</span>
-        </button>
+        ${renderCompanionSwitcher(payload)}
       </div>
     </section>`;
 }
@@ -846,7 +1020,7 @@ function renderCompanionSwitcher(payload) {
     </div>`;
 }
 
-function renderCompanionBuddy(companion) {
+function renderCompanionBuddy(companion, effectiveGrade = 1) {
   if (EMBED_MODE || !companion || !companion.active) return '';
   const mode = companion.mode;
   const mood = companion.mood || 'study';
@@ -867,7 +1041,7 @@ function renderCompanionBuddy(companion) {
           <span class="companion-name-pill">${escapeHtml(companion.nameJa)}</span>
           <span class="companion-pet-hint">なでてみて♪ · Tap to pet</span>
         </div>
-        <p class="companion-speech-ja" data-testid="companion-speech-ja">${escapeHtml(companion.speechJa)}</p>
+        <p class="companion-speech-ja" data-testid="companion-speech-ja">${renderUiJa(companion.speechJaAnnotated || companion.speechJa, effectiveGrade)}</p>
         <p class="companion-speech-en" data-testid="companion-speech-en">${escapeHtml(companion.speechEn)}</p>
       </div>
     </div>`;
@@ -886,45 +1060,17 @@ function renderSessionStrip(payload) {
   let badgeLabel = `📚 ${escapeHtml(payload.activeGradeMeta.labelJa)} (${escapeHtml(payload.activeGradeMeta.labelEn)})`;
   let badgeClass = 'session-badge';
   if (isPrevReview) {
-    badgeLabel = '🔁 前回の復習 (Previous Review)';
+    badgeLabel = `🔁 ${renderUiJa('{前回|ぜんかい}の れんしゅう', payload.preferences.grade)} (Review)`;
     badgeClass = 'session-badge prev-review';
   } else if (isReinf) {
-    badgeLabel = '🔁 Reinforcement Bank Review';
+    badgeLabel = '🔁 れんしゅうリスト · Practice List';
     badgeClass = 'session-badge reinforcement';
   }
 
-  const coins = payload.rewards?.coins || 0;
-  const streakDays = payload.streakCalendar?.stats?.currentStreak || 0;
   const comboBadge =
     sp.comboStreak >= 2
-      ? `<span class="combo-pill" data-testid="combo-streak-pill">🔥 ${sp.comboStreak}連続</span>`
+      ? `<span class="combo-pill" data-testid="combo-streak-pill">🔥 ${sp.comboStreak}れんぞく</span>`
       : '';
-
-  const gamifyTriggers = EMBED_MODE
-    ? ''
-    : `
-      <div class="gamify-pills" role="group" aria-label="Coins and Study Streak">
-        <button type="button"
-          class="coin-wallet-btn"
-          data-action="open-rewards-hub"
-          data-hub-tab="rewards"
-          data-testid="rewards-hub-toggle"
-          aria-expanded="${rewardsHubOpen && rewardsHubTab === 'rewards' ? 'true' : 'false'}"
-          title="Open Parent Reward Shop (exchange coins for TV time & treats)">
-          <span aria-hidden="true">🪙</span>
-          <strong data-testid="topbar-coin-count">${coins}</strong>
-        </button>
-        <button type="button"
-          class="streak-cal-btn"
-          data-action="open-rewards-hub"
-          data-hub-tab="calendar"
-          data-testid="streak-calendar-toggle"
-          aria-expanded="${rewardsHubOpen && rewardsHubTab === 'calendar' ? 'true' : 'false'}"
-          title="Open Parent Learning Streak Calendar">
-          <span aria-hidden="true">🔥</span>
-          <strong data-testid="topbar-streak-count">${streakDays}日</strong>
-        </button>
-      </div>`;
 
   return `
     <div class="session-strip" data-testid="session-strip">
@@ -944,8 +1090,6 @@ function renderSessionStrip(payload) {
         aria-valuenow="${pct}">
         <div class="progress-fill" style="width:${pct}%"></div>
       </div>
-      ${gamifyTriggers}
-      ${renderCompanionSwitcher(payload)}
     </div>`;
 }
 
@@ -1244,7 +1388,7 @@ function syncAutoAdvanceUiInPlace() {
   }
 }
 
-function renderFeedbackBanner(attempt, companion = null, autoAdvanceSnapshot = null) {
+function renderFeedbackBanner(attempt, companion = null, autoAdvanceSnapshot = null, effectiveGrade = 1) {
   if (!attempt.feedbackJa) return '';
   const isCorrect = attempt.status === 'correct';
   const coinAward = attempt.coinAward;
@@ -1263,7 +1407,7 @@ function renderFeedbackBanner(attempt, companion = null, autoAdvanceSnapshot = n
       <div class="feedback-banner-main">
         ${isCorrect ? renderCompanionStampSvg(companion?.stampKind) : ''}
         <div style="flex:1;min-width:0;">
-          <p class="feedback-ja">${escapeHtml(attempt.feedbackJa)}</p>
+          <p class="feedback-ja">${renderUiJa(attempt.feedbackJaAnnotated || attempt.feedbackJa, effectiveGrade)}</p>
           <p class="feedback-en">${escapeHtml(attempt.feedbackEn)}</p>
           ${coinHtml}
         </div>
@@ -1273,6 +1417,10 @@ function renderFeedbackBanner(attempt, companion = null, autoAdvanceSnapshot = n
 }
 
 function renderMorphemeTiles(card) {
+  // KID-11: Hide mysterious "？ G1" placeholder chips in Writing Mode until Hint or Answer Reveal
+  if (card.mode === 'writing' && !card.hint.visible && !card.attempt.canAdvance) {
+    return '';
+  }
   const showChars = card.mode === 'reading' || card.attempt.canAdvance;
   const chips = card.kanjiNotes
     .map(
@@ -1292,11 +1440,31 @@ function renderMorphemeTiles(card) {
     </div>`;
 }
 
+function renderListenButton(card) {
+  if (!card?.audio) return '';
+  const isMasked = Boolean(card.audio.masked);
+  const label = isMasked ? '🔊 きく ♪' : '🔊 きく';
+  const title = isMasked
+    ? 'Listen to sentence (target kanji masked with chime ♪)'
+    : 'Listen to full Japanese sentence';
+  return `
+    <button type="button"
+      class="listen-btn ${isMasked ? 'is-masked' : ''}"
+      data-action="listen-sentence"
+      data-testid="listen-sentence-btn"
+      data-audio-masked="${isMasked ? 'true' : 'false'}"
+      title="${title}"
+      aria-label="${title}">
+      ${label}
+    </button>`;
+}
+
 function renderReadingStage(payload, autoAdvanceSnapshot = null) {
   const card = payload.card;
   const ex = card.readingExercise;
   const attempt = card.attempt;
   const locked = attempt.canAdvance;
+  const effectiveGrade = card.sentence?.effectiveGrade || payload.preferences.grade;
   const showChoices = Boolean(ex.choiceHintVisible) && Array.isArray(ex.choices) && ex.choices.length > 0;
 
   const normalizedSubmitted = ex.submittedReading ? romajiToHiragana(ex.submittedReading) : '';
@@ -1332,26 +1500,32 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
   const showRomajiPreview = hasReadingInput && containsRomaji(inputValue);
   const romajiPreviewKana = showRomajiPreview ? romajiToHiragana(inputValue) : '';
 
+  const eyebrowHtml = BUILDER_MODE || EMBED_MODE
+    ? `<div class="card-eyebrow">
+         <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
+           ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)} (${card.sentence.stats.outOfGradeCount} auto-furigana)
+         </span>
+         <span class="furigana-rule-pill">Target: Grade ${card.itemGrade} · Reading</span>
+       </div>`
+    : '';
+
   return `
     <main class="practice-stage reading-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="reading-card">
-        <div class="card-eyebrow">
-          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
-            ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)} (${card.sentence.stats.outOfGradeCount} auto-furigana)
-          </span>
-          <span class="furigana-rule-pill">Target: Grade ${card.itemGrade} · Reading</span>
-        </div>
-
+        ${eyebrowHtml}
         ${renderSectionTransitionBanner(payload)}
-        ${renderCompanionBuddy(payload.companion)}
+        ${renderCompanionBuddy(payload.companion, effectiveGrade)}
 
         <div class="sentence-box" data-testid="sentence-display">
-          <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
+          <div class="sentence-box-row">
+            <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
+            ${renderListenButton(card)}
+          </div>
         </div>
 
         ${renderMorphemeTiles(card)}
         ${renderHintPanel(card)}
-        ${renderFeedbackBanner(attempt, payload.companion, autoAdvanceSnapshot)}
+        ${renderFeedbackBanner(attempt, payload.companion, autoAdvanceSnapshot, effectiveGrade)}
 
         <form class="reading-input-block" data-action="reading-form" autocomplete="off">
           <label class="reading-input-label" for="reading-text-input">
@@ -1400,8 +1574,8 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
           showChoices
             ? `<div class="choice-hint-section" data-testid="choice-hint-panel">
                  <div class="choice-hint-header">
-                   <span>🎯 4-Choice Hint Mode</span>
-                   ${card.hint.visible ? '' : '<span class="choice-hint-bank-note">★ Saved to Learning Bank</span>'}
+                   <span>🎯 4つのヒント · 4-Choice Hint</span>
+                   ${card.hint.visible ? '' : '<span class="choice-hint-bank-note">★ Saved to Practice List</span>'}
                  </div>
                  <div class="reading-choices" data-testid="reading-choices">
                    ${choicesHtml}
@@ -1410,7 +1584,7 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
             : ''
         }
 
-        <div class="action-bar">
+        <div class="action-bar split-action-bar">
           <div class="action-group">
             <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
               💡 ${escapeHtml(card.hint.buttonLabel)}
@@ -1418,10 +1592,17 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
             <button type="button" class="btn btn-hint" data-action="activate-choice-hint" data-testid="choice-hint-btn" aria-pressed="${ex.choiceHintVisible ? 'true' : 'false'}" ${ex.choiceHintVisible || locked ? 'disabled' : ''}>
               🎯 ${escapeHtml(ex.choiceHintButtonLabel)}
             </button>
-            <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
-              🏳️ Give Up (Show Reading)
+          </div>
+          <div class="secondary-escape-group">
+            <button type="button"
+              class="btn btn-giveup btn-quiet-escape ${giveUpArmed ? 'is-armed' : ''}"
+              data-action="give-up"
+              data-testid="giveup-btn"
+              data-giveup-armed="${giveUpArmed ? 'true' : 'false'}"
+              ${locked ? 'disabled' : ''}>
+              ${giveUpArmed ? '⚠️ Tap again · Show Reading' : '🏳️ Give Up (Reading)'}
             </button>
-            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
+            <button type="button" class="btn btn-quiet-escape" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
               ⏭ Skip
             </button>
           </div>
@@ -1435,6 +1616,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
   const ex = card.writingExercise;
   const attempt = card.attempt;
   const locked = attempt.canAdvance;
+  const effectiveGrade = card.sentence?.effectiveGrade || payload.preferences.grade;
   const hasTeacherOverlay = isAnyTeacherOverlayAvailable(ex);
   const teacherOverlayVisible = isTeacherOverlayCurrentlyVisible(ex);
 
@@ -1452,10 +1634,11 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
              <span>Teacher style behind your ink</span>
            </div>`
         : '';
+      const circled = CIRCLED_NUMBERS[box.boxIndex] || `#${box.boxIndex + 1}`;
       return `
         <div class="writing-box-wrapper" data-testid="writing-box-${box.boxIndex}">
           <div class="writing-box-label">
-            <span>Char ${box.boxIndex + 1} ${box.revealed ? `(${escapeHtml(box.char)})` : '(4×4 dotted grid)'}</span>
+            <span class="writing-box-num">${circled}${box.revealed ? ` ${escapeHtml(box.char)}` : ''}</span>
             <span data-stroke-counter="${box.boxIndex}">0 strokes</span>
           </div>
           <div class="kanji-canvas-frame">
@@ -1472,48 +1655,79 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
     .join('');
 
   const showSwap = designSlug === 'pencil-workbench';
+  const eyebrowHtml = BUILDER_MODE || EMBED_MODE
+    ? `<div class="card-eyebrow">
+         <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
+           ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)}
+         </span>
+         <span class="furigana-rule-pill" data-testid="writing-target-header">Write Vocab: 「${escapeHtml(card.targetReading)}」</span>
+       </div>`
+    : `<div class="card-eyebrow kid-eyebrow">
+         <span class="furigana-rule-pill" data-testid="writing-target-header">✏️ 「${escapeHtml(card.targetReading)}」を かこう</span>
+       </div>`;
+
+  const strokeTabsHtml = ex.showStrokeOrderDemo
+    ? ex.boxes
+        .map((box, idx) => {
+          const circled = CIRCLED_NUMBERS[idx] || `#${idx + 1}`;
+          return `
+            <button type="button"
+              class="mini-btn stroke-char-tab ${idx === activeStrokeCharIdx ? 'active' : ''}"
+              role="tab"
+              aria-selected="${idx === activeStrokeCharIdx ? 'true' : 'false'}"
+              data-action="select-stroke-char"
+              data-stroke-char-idx="${idx}"
+              data-testid="stroke-tab-${idx}">
+              ${circled} ${escapeHtml(box.char)}
+            </button>`;
+        })
+        .join('')
+    : '';
 
   return `
     <main class="practice-stage writing-layout" tabindex="-1">
       <section class="card prompt-pane" data-testid="writing-prompt-pane">
-        <div class="card-eyebrow">
-          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
-            ✓ ${escapeHtml(card.sentence.furiganaRuleLabel)}
-          </span>
-          <span class="furigana-rule-pill" data-testid="writing-target-header">Write Vocab: 「${escapeHtml(card.targetReading)}」</span>
-        </div>
-
+        ${eyebrowHtml}
         ${renderSectionTransitionBanner(payload)}
+        ${renderCompanionBuddy(payload.companion, effectiveGrade)}
 
         <div class="sentence-box" data-testid="sentence-display">
-          <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
+          <div class="sentence-box-row">
+            <p class="sentence-jp">${renderSentenceTokens(card.sentence.tokens)}</p>
+            ${renderListenButton(card)}
+          </div>
         </div>
 
         ${renderMorphemeTiles(card)}
         ${renderHintPanel(card)}
-        ${renderFeedbackBanner(attempt, payload.companion, autoAdvanceSnapshot)}
+        ${renderFeedbackBanner(attempt, payload.companion, autoAdvanceSnapshot, effectiveGrade)}
 
-        <div class="action-bar" style="border-top:none;padding-top:4px;">
+        <div class="action-bar split-action-bar" style="border-top:none;padding-top:4px;">
           <div class="action-group">
             <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
               💡 ${escapeHtml(card.hint.buttonLabel)}
             </button>
-            <button type="button" class="btn btn-giveup" data-action="give-up" data-testid="giveup-btn" ${locked ? 'disabled' : ''}>
-              🏳️ Give Up (Show Stroke Order)
+          </div>
+          <div class="secondary-escape-group">
+            <button type="button"
+              class="btn btn-giveup btn-quiet-escape ${giveUpArmed ? 'is-armed' : ''}"
+              data-action="give-up"
+              data-testid="giveup-btn"
+              data-giveup-armed="${giveUpArmed ? 'true' : 'false'}"
+              ${locked ? 'disabled' : ''}>
+              ${giveUpArmed ? '⚠️ Tap again · Show Stroke Order' : '🏳️ Give Up (Stroke Order)'}
             </button>
-            <button type="button" class="btn" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
+            <button type="button" class="btn btn-quiet-escape" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
               ⏭ Skip
             </button>
           </div>
         </div>
-
-        ${renderCompanionBuddy(payload.companion)}
       </section>
 
       <section class="card canvas-pane" data-testid="writing-canvas-pane">
         <div class="writing-toolbar">
           <span class="pencil-badge" data-testid="grid-spec-label">
-            ✏️ Free-Form Apple Pencil / Touch · 4×4 Light Dotted Square Grid
+            ${BUILDER_MODE || EMBED_MODE ? '✏️ Free-Form Apple Pencil / Touch · 4×4 Light Dotted Square Grid' : '✏️ 4×4 ますに かこう'}
           </span>
           <div class="hand-controls">
             ${
@@ -1523,7 +1737,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      data-action="toggle-hand"
                      data-testid="swap-hand-btn"
                      aria-pressed="${payload.preferences.handPreference === 'left' ? 'true' : 'false'}">
-                     ⇄ ${payload.preferences.handPreference === 'left' ? 'Left-Hand Layout' : 'Right-Hand Layout'}
+                     ⇄ ${payload.preferences.handPreference === 'left' ? 'Left-Hand' : 'Right-Hand'}
                    </button>`
                 : ''
             }
@@ -1532,7 +1746,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
               data-action="toggle-pencil-only"
               data-testid="pencil-only-toggle"
               aria-pressed="${payload.preferences.pencilOnly ? 'true' : 'false'}">
-              ✎ ${payload.preferences.pencilOnly ? 'Apple Pencil Only (Palm Reject ON)' : 'Pencil + Finger'}
+              ✎ ${payload.preferences.pencilOnly ? 'Apple Pencil Only (ON)' : 'Pencil + Finger'}
             </button>
             ${
               hasTeacherOverlay
@@ -1548,6 +1762,13 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
           </div>
         </div>
 
+        <div class="pencil-touch-alert" data-testid="pencil-only-touch-alert" role="alert"${touchRejectedBannerVisible ? '' : ' hidden'}>
+          <span>✏️ Apple Pencil Only is ON — finger drawing is paused.</span>
+          <button type="button" class="mini-btn active" data-action="disable-pencil-only" data-testid="allow-finger-btn">
+            Allow Finger
+          </button>
+        </div>
+
         <div class="writing-boxes-grid" data-box-count="${ex.boxes.length}" data-testid="writing-boxes-grid">
           ${boxesHtml}
         </div>
@@ -1561,7 +1782,19 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      data-action="next-item"
                      data-testid="next-item-btn">
                      Next Word →
-                   </button>`
+                   </button>
+                   ${
+                     ex.showStrokeOrderDemo
+                       ? `<button type="button"
+                            class="btn btn-hint"
+                            data-action="check-trace"
+                            data-testid="check-trace-btn"
+                            disabled
+                            aria-disabled="true">
+                            ✏️ Check My Trace
+                          </button>`
+                       : ''
+                   }`
                 : `<button type="button"
                      class="btn btn-primary"
                      data-action="check-writing"
@@ -1575,35 +1808,30 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
             <span class="check-boxes-hint" data-testid="check-boxes-hint" aria-live="polite"${locked ? ' hidden' : ''}>
               0/${ex.boxes.length} boxes · Write in every box
             </span>
-            ${
-              attempt.status === 'incorrect'
-                ? `<button type="button"
-                     class="btn"
-                     data-action="self-approve-writing"
-                     data-testid="self-approve-btn"
-                     disabled
-                     aria-disabled="true"
-                     title="${EMPTY_BOXES_CHECK_HINT}">
-                     👍 Looks Right (Self-Check)
-                   </button>`
-                : ''
-            }
           </div>
         </div>
 
         ${
+          tracePracticeMessage
+            ? `<div class="trace-practice-banner" data-testid="trace-practice-feedback" role="status">${escapeHtml(tracePracticeMessage)}</div>`
+            : ''
+        }
+
+        ${
           ex.showStrokeOrderDemo
-            ? `<div class="stroke-demo-section" data-testid="stroke-order-demo">
+            ? `<div class="stroke-demo-section is-compact-tabs" data-testid="stroke-order-demo">
                  <div class="stroke-demo-title">
-                   <span data-testid="stroke-demo-heading">🖌️ Stroke-by-Stroke Order Guide (書きじゅん) — ${escapeHtml(card.targetSurface)}</span>
+                   <span data-testid="stroke-demo-heading">🖌️ かきじゅん (Stroke Order) — ${escapeHtml(card.targetSurface)}</span>
                    <div class="stroke-demo-title-actions">
-                     <span class="stroke-demo-subtitle">Follow kanji in order (1st → 2nd → …)</span>
+                     <div class="stroke-char-tabs" role="tablist" aria-label="Select kanji stroke order">
+                       ${strokeTabsHtml}
+                     </div>
                      <button type="button" class="mini-btn stroke-replay-all-btn" data-action="replay-all-strokes" data-testid="replay-all-strokes-btn">
-                       ↻ Replay All in Order
+                       ↻ Replay 1→${ex.boxes.length}
                      </button>
                    </div>
                  </div>
-                 <div class="stroke-demo-list" id="stroke-demo-list"></div>
+                 <div class="stroke-demo-list is-single-focus" id="stroke-demo-list"></div>
                </div>`
             : ''
         }
@@ -1613,6 +1841,8 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
 
 function renderSessionComplete(payload) {
   const sp = payload.sessionProgress;
+  const tier = sp?.completionTier || 'hanamaru';
+  const isSkippedAll = tier === 'skipped_all';
   const isReinf = sp?.source === 'reinforcement' || Boolean(sp?.isReinforcement);
   const readingCount = payload.learningBank.allGrades.readingCount;
   const writingCount = payload.learningBank.allGrades.writingCount;
@@ -1625,11 +1855,17 @@ function renderSessionComplete(payload) {
       ? `Finished ${sp.totalItems} reinforcement ${payload.preferences.mode} items.`
       : `Finished ${sp.totalItems} ${payload.preferences.mode} items for ${payload.activeGradeMeta.labelEn}.`);
 
+  const headingHtml = isSkippedAll
+    ? 'つぎは いっしょに やってみよう！ Ready to Try?'
+    : tier === 'effort'
+      ? 'よく がんばったね！ Nice Effort!'
+      : 'おつかれさま！Session Complete!';
+
   return `
-    <section class="card complete-card" data-testid="session-complete-card">
-      ${renderCompanionStampSvg(payload.companion?.stampKind)}
-      <h2>おつかれさま！Session Complete!</h2>
-      ${renderCompanionBuddy(payload.companion)}
+    <section class="card complete-card tier-${escapeHtml(tier)}" data-testid="session-complete-card" data-completion-tier="${escapeHtml(tier)}">
+      ${isSkippedAll ? '<div class="complete-nudge-icon" aria-hidden="true">🌱</div>' : renderCompanionStampSvg(payload.companion?.stampKind)}
+      <h2>${headingHtml}</h2>
+      ${renderCompanionBuddy(payload.companion, payload.preferences.grade)}
       <p style="color:var(--ink-muted);margin:0;" data-testid="session-complete-summary">
         ${escapeHtml(summaryText)}
       </p>
@@ -1651,7 +1887,7 @@ function renderSessionComplete(payload) {
         ${
           prevReview?.available
             ? `<button type="button" class="btn btn-giveup" data-action="start-previous-review" data-testid="start-previous-review-from-complete">
-                 🔁 前回の復習をする (${prevReview.count}問)
+                 🔁 まえの れんしゅう (${prevReview.count})
                </button>`
             : ''
         }
@@ -1665,25 +1901,30 @@ function renderSessionComplete(payload) {
                </button>`
             : ''
         }
-        <button type="button" class="btn" data-action="restart-curriculum" data-testid="restart-session-btn">
-          ↻ Practice Grade ${payload.preferences.grade} Again
+        <button type="button" class="btn ${isSkippedAll ? 'btn-primary' : ''}" data-action="restart-curriculum" data-testid="restart-session-btn">
+          🔀 Practice Grade ${payload.preferences.grade} Again (Shuffle)
         </button>
         ${
           readingCount > 0
             ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="review-reading-bank-from-complete">
-                 📖 Review Reading Bank (${readingCount})
+                 📖 Practice Reading List (${readingCount})
                </button>`
             : ''
         }
         ${
           writingCount > 0
             ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="review-writing-bank-from-complete">
-                 ✏️ Review Writing Bank (${writingCount})
+                 ✏️ Practice Writing List (${writingCount})
                </button>`
             : ''
         }
       </div>
     </section>`;
+}
+
+function renderStarMeter(cleanStreak) {
+  const filled = Math.max(0, Math.min(2, Number(cleanStreak) || 0));
+  return `${'★'.repeat(filled)}${'☆'.repeat(2 - filled)}`;
 }
 
 function renderLearningBankDrawer(payload) {
@@ -1693,7 +1934,7 @@ function renderLearningBankDrawer(payload) {
 
   const itemsHtml =
     entries.length === 0
-      ? `<p style="color:var(--ink-muted);margin:6px 0;">Your Learning Bank is currently clear! Items where you use <strong>English Hint</strong>, <strong>4-Choice Hint</strong>, <strong>Give Up</strong>, or <strong>Skip</strong> will appear here for reinforcement learning.</p>`
+      ? `<p style="color:var(--ink-muted);margin:6px 0;">Your Practice List is all clear! Words where you use a Hint, Give Up, or Skip will show up here so you can earn ★★ stars on them.</p>`
       : `<div class="bank-list">
           ${entries
             .map((e) => {
@@ -1702,18 +1943,28 @@ function renderLearningBankDrawer(payload) {
               if (e.giveUpCount > 0) tags.push(`<span class="bank-tag reason">Give Up ×${e.giveUpCount}</span>`);
               if (e.skipCount > 0) tags.push(`<span class="bank-tag reason">Skip ×${e.skipCount}</span>`);
               if (e.wrongCount > 0) tags.push(`<span class="bank-tag reason">Retry ×${e.wrongCount}</span>`);
+              const stars = renderStarMeter(e.cleanStreak);
               return `
-                <div class="bank-item-card" data-testid="bank-entry-${escapeHtml(e.key)}">
+                <button type="button"
+                  class="bank-item-card is-clickable"
+                  data-action="practice-bank-item"
+                  data-item-id="${escapeHtml(e.itemId)}"
+                  data-mode="${escapeHtml(e.mode)}"
+                  data-testid="bank-entry-${escapeHtml(e.key)}"
+                  title="Tap to practice ${escapeHtml(e.vocab)} now">
                   <div class="bank-item-top">
                     <span class="bank-item-vocab">${escapeHtml(e.vocab)} <small class="bank-item-reading">(${escapeHtml(e.reading)})</small></span>
                     <span class="bank-tag mode-${e.mode}">${e.mode === 'reading' ? 'Reading' : 'Writing'} · G${e.grade}</span>
                   </div>
-                  <div style="font-size:12px;color:var(--ink-muted);">${escapeHtml(e.vocabMeaningEn)}</div>
+                  <div class="bank-item-mid">
+                    <span style="font-size:12px;color:var(--ink-muted);">${escapeHtml(e.vocabMeaningEn)}</span>
+                    <span class="bank-stars" aria-label="${e.cleanStreak} of 2 stars">${stars}</span>
+                  </div>
                   <div class="bank-tag-row">
                     ${tags.join('')}
-                    <span class="bank-tag">Streak: ${e.cleanStreak}/2 to graduate</span>
+                    <span class="bank-tag bank-tap-cta">Tap to practice →</span>
                   </div>
-                </div>`;
+                </button>`;
             })
             .join('')}
         </div>`;
@@ -1724,48 +1975,57 @@ function renderLearningBankDrawer(payload) {
         data-testid="learning-bank-drawer"
         role="dialog"
         aria-modal="true"
-        aria-label="Reinforcement Learning Bank"
+        aria-label="Practice List"
         tabindex="-1">
         <div class="bank-drawer-header">
-          <div>
-            <h2 class="bank-drawer-title">🔁 Reinforcement Learning Bank (苦手ノート)</h2>
-            <span style="font-size:12.5px;color:var(--ink-muted);">
-              Active: <strong>${bank.allGrades.activeCount}</strong> (Reading: ${bank.allGrades.readingCount}, Writing: ${bank.allGrades.writingCount}) · Graduated: <strong>${bank.allGrades.graduatedCount}</strong>
-            </span>
-            <p class="bank-graduation-note" data-testid="bank-graduation-explainer" style="font-size:12px;color:var(--ink-muted);margin:4px 0 0;">
-              Get 2 clean recalls in a row without Hints or Give Up to graduate an item.
-            </p>
+          <div class="bank-drawer-head-row">
+            <div>
+              <h2 class="bank-drawer-title">★ れんしゅうリスト · Practice List</h2>
+              <span style="font-size:12.5px;color:var(--ink-muted);">
+                To practice: <strong>${bank.allGrades.activeCount}</strong> (Read: ${bank.allGrades.readingCount}, Write: ${bank.allGrades.writingCount}) · Mastered: <strong>${bank.allGrades.graduatedCount}</strong>
+              </span>
+              <p class="bank-graduation-note" data-testid="bank-graduation-explainer" style="font-size:12px;color:var(--ink-muted);margin:4px 0 0;">
+                Earn ★★ (2 clean answers in a row) to master a word — or tap any word below to practice it right now!
+              </p>
+            </div>
+            <button type="button" class="mini-btn bank-close-x" data-action="toggle-bank" data-testid="close-learning-bank-btn" aria-label="Close Practice List">✕</button>
           </div>
           <div class="action-group bank-drawer-actions">
             ${
               payload.previousReview?.available
                 ? `<button type="button" class="btn btn-success" data-action="start-previous-review" data-testid="practice-previous-review-drawer-btn">
-                     🔁 前回の復習 (${payload.previousReview.count})
+                     🔁 まえの れんしゅう (${payload.previousReview.count})
                    </button>`
                 : ''
             }
             ${
               bank.allGrades.readingCount > 0 && bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="chained" data-scope="all" data-testid="practice-chained-bank-btn">
-                     ⚡ 読み＋書き復習 (${bank.allGrades.activeCount})
+                     ⚡ Read + Write (${bank.allGrades.activeCount})
                    </button>`
                 : ''
             }
             ${
               bank.allGrades.readingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
-                     📖 Practice Reading Bank (${bank.allGrades.readingCount})
+                     📖 Practice Reading (${bank.allGrades.readingCount})
                    </button>`
                 : ''
             }
             ${
               bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="practice-writing-bank-btn">
-                     ✏️ Practice Writing Bank (${bank.allGrades.writingCount})
+                     ✏️ Practice Writing (${bank.allGrades.writingCount})
                    </button>`
                 : ''
             }
-            <button type="button" class="btn" data-action="toggle-bank" data-testid="close-learning-bank-btn">Close</button>
+            ${
+              BUILDER_MODE && (bank.allGrades.activeCount > 0 || bank.allGrades.graduatedCount > 0)
+                ? `<button type="button" class="mini-btn" data-action="reset-all-progress" data-testid="reset-progress-btn">
+                     🗑️ Reset All
+                   </button>`
+                : ''
+            }
           </div>
         </div>
         ${itemsHtml}
@@ -1792,6 +2052,9 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
       inkColor,
       teacherColor: '#C94A38',
       teacherAlpha: 0.28,
+      onTouchRejected: () => {
+        showTouchRejectedNoticeInPlace();
+      },
       onChange: ({ strokeCount }) => {
         if (counterEl) {
           counterEl.textContent = `${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
@@ -1821,15 +2084,15 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
 
   syncCheckWritingButtonState();
 
-  // Mount Stroke-by-Stroke Order Animators when learner Gave Up!
+  // Mount Stroke-by-Stroke Order Animators when learner Gave Up (compact 1-at-a-time tabs)!
   if (card.writingExercise.showStrokeOrderDemo) {
     const demoList = rootEl.querySelector('#stroke-demo-list');
     if (demoList) {
       const accentColor = getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#C94A38';
-      for (const box of card.writingExercise.boxes) {
-        if (!box.strokeData) continue;
+      card.writingExercise.boxes.forEach((box, idx) => {
+        if (!box.strokeData) return;
         const slot = document.createElement('div');
-        slot.className = 'stroke-demo-slot';
+        slot.className = `stroke-demo-slot ${idx === activeStrokeCharIdx ? 'is-active-char' : ''}`;
         demoList.appendChild(slot);
         const animator = new KanjiStrokeAnimator(slot, box.strokeData, {
           accentColor,
@@ -1838,16 +2101,42 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
           onManualInteract: () => cancelStrokeSequence(activeAnimators, { stopAnimators: true }),
         });
         activeAnimators.push(animator);
-      }
+      });
       playAnimatorsInOrder(activeAnimators);
-      demoList.closest('.stroke-demo-section')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }
 }
 
 function wireEvents(payload) {
+  rootEl.querySelectorAll('[data-action="toggle-mobile-grades"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mobileGradeMenuOpen = !mobileGradeMenuOpen;
+      const bar = rootEl.querySelector('.curriculum-bar');
+      if (bar) bar.classList.toggle('mobile-grades-open', mobileGradeMenuOpen);
+      btn.setAttribute('aria-expanded', mobileGradeMenuOpen ? 'true' : 'false');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="toggle-sound"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const enabled = audioPlayer.toggleSound();
+      if (enabled) {
+        void audioPlayer.playChime('pet', { force: true });
+      }
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="listen-sentence"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (currentPayload?.card?.audio) {
+        void audioPlayer.speakCardAudio(currentPayload.card.audio);
+      }
+    });
+  });
+
   rootEl.querySelectorAll('[data-action="select-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      mobileGradeMenuOpen = false;
       const targetGrade = Number(btn.dataset.grade);
       if (
         targetGrade === payload.preferences.grade &&
@@ -1932,17 +2221,23 @@ function wireEvents(payload) {
       // Force reflow so rapid taps replay the playful wiggle animation cleanly
       void buddy.offsetWidth;
       buddy.classList.add('is-petted');
+      void audioPlayer.playChime('pet');
 
       const speechJaEl = buddy.querySelector('[data-testid="companion-speech-ja"]');
       const speechEnEl = buddy.querySelector('[data-testid="companion-speech-en"]');
-      if (speechJaEl && companion.petCheerJa) speechJaEl.textContent = companion.petCheerJa;
+      const grade = payload.card?.sentence?.effectiveGrade || payload.preferences.grade;
+      if (speechJaEl && companion.petCheerJa) {
+        speechJaEl.innerHTML = renderUiJa(companion.petCheerJaAnnotated || companion.petCheerJa, grade);
+      }
       if (speechEnEl && companion.petCheerEn) speechEnEl.textContent = companion.petCheerEn;
 
       if (petCheerTimerId !== null) clearTimeout(petCheerTimerId);
       petCheerTimerId = setTimeout(() => {
         petCheerTimerId = null;
         buddy.classList.remove('is-petted');
-        if (speechJaEl) speechJaEl.textContent = companion.speechJa;
+        if (speechJaEl) {
+          speechJaEl.innerHTML = renderUiJa(companion.speechJaAnnotated || companion.speechJa, grade);
+        }
         if (speechEnEl) speechEnEl.textContent = companion.speechEn;
       }, 2400);
     });
@@ -2212,11 +2507,53 @@ function wireEvents(payload) {
     });
   });
 
-  rootEl.querySelectorAll('[data-action="back-to-curriculum"], [data-action="restart-curriculum"]').forEach((btn) => {
+  rootEl.querySelectorAll('[data-action="practice-bank-item"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const launchedFromDrawer = bankDrawerOpen;
+      bankDrawerOpen = false;
+      if (rewardsHubOpen) {
+        rewardsHubOpen = false;
+        resetParentHubTransientState();
+      }
+      resetWritingCardState();
+      clearReadingDraft();
+      dispatchCommand(
+        'practice_bank_item',
+        {
+          itemId: btn.dataset.itemId,
+          mode: btn.dataset.mode || payload.preferences.mode,
+        },
+        { focusTarget: launchedFromDrawer ? 'practice-stage' : null }
+      );
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="reset-all-progress"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      bankDrawerOpen = false;
+      resetWritingCardState();
+      clearReadingDraft();
+      dispatchCommand('reset_progress');
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="back-to-curriculum"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('start_session', { source: 'curriculum' });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="restart-curriculum"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      resetWritingCardState();
+      clearReadingDraft();
+      dispatchCommand('start_session', {
+        source: 'curriculum',
+        shuffle: true,
+        shuffleSeed: String(Date.now()),
+      });
     });
   });
 
@@ -2240,6 +2577,19 @@ function wireEvents(payload) {
 
   rootEl.querySelectorAll('[data-action="give-up"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (currentPayload?.card?.attempt?.canAdvance) return;
+      // KID-17: 2-tap confirmation protects kids from accidental Give Up mis-taps
+      if (!giveUpArmed) {
+        giveUpArmed = true;
+        syncGiveUpButtonInPlace();
+        if (giveUpArmTimerId !== null) clearTimeout(giveUpArmTimerId);
+        giveUpArmTimerId = setTimeout(() => {
+          disarmGiveUp();
+          syncGiveUpButtonInPlace();
+        }, 4500);
+        return;
+      }
+      disarmGiveUp();
       resetWritingCardState();
       clearReadingDraft();
       dispatchCommand('give_up');
@@ -2338,22 +2688,44 @@ function wireEvents(payload) {
     });
   }
 
-  const selfApproveBtn = rootEl.querySelector('[data-action="self-approve-writing"]');
-  if (selfApproveBtn) {
-    selfApproveBtn.addEventListener('click', () => {
-      if (!allWritingBoxesHaveStrokes()) {
-        syncCheckWritingButtonState();
-        return;
-      }
-      const boxStrokes = activePads.map((pad) => (pad ? pad.getNormalizedStrokes() : []));
-      if (boxStrokes.length === 0 || boxStrokes.some((strokes) => strokes.length === 0)) {
-        syncCheckWritingButtonState();
-        return;
-      }
+  const checkTraceBtn = rootEl.querySelector('[data-action="check-trace"]');
+  if (checkTraceBtn) {
+    checkTraceBtn.addEventListener('click', () => {
+      const boxes = currentPayload?.card?.writingExercise?.boxes || [];
+      if (boxes.length === 0) return;
+      const results = boxes.map((box, idx) => {
+        const strokes = activePads[idx]?.getNormalizedStrokes() || [];
+        return evaluateKanjiHandwriting(strokes, box.strokeData);
+      });
+      const drawn = results.filter((r) => r.userStrokeCount > 0);
+      if (drawn.length === 0) return;
+      const passedAll = results.every((r) => r.passed);
+      const avg = Math.round(drawn.reduce((s, r) => s + r.score, 0) / drawn.length);
+      tracePracticeMessage = passedAll
+        ? `🌟 すばらしい！なぞりがき バッチリ (${avg}%)！つぎの ことばへ すすもう！`
+        : `✏️ なぞりがき れんしゅう中 (${avg}%)！うすい赤の おてほんに そって 書いてみよう！`;
+      if (passedAll) void audioPlayer.playChime('correct');
       snapshotCurrentPadStrokes();
-      dispatchCommand('submit_writing', { boxStrokes, selfApproved: true });
+      render(currentPayload);
     });
   }
+
+  rootEl.querySelectorAll('[data-action="disable-pencil-only"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      clearTouchRejectedNotice();
+      snapshotCurrentPadStrokes();
+      dispatchCommand('set_pencil_only', { pencilOnly: false });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="select-stroke-char"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.strokeCharIdx);
+      cancelStrokeSequence(activeAnimators, { stopAnimators: true });
+      setActiveStrokeAnimatorTab(idx);
+      activeAnimators[idx]?.play();
+    });
+  });
 
   const swapHandBtn = rootEl.querySelector('[data-action="toggle-hand"]');
   if (swapHandBtn) {
@@ -2447,7 +2819,10 @@ function applyPostRenderFocus(payload, focusTarget) {
   if (payload?.card?.mode !== 'reading' || payload?.sessionProgress?.finished) return;
   const input = rootEl.querySelector('[data-testid="reading-text-input"]');
   if (!input || input.disabled) {
-    if (focusTarget === 'reading-input-select' && payload?.card?.attempt?.canAdvance) {
+    if (
+      (focusTarget === 'reading-input-select' || focusTarget === 'reading-input-end') &&
+      payload?.card?.attempt?.canAdvance
+    ) {
       const nextBtn = rootEl.querySelector('[data-testid="next-item-btn"]');
       if (nextBtn && !nextBtn.disabled) {
         nextBtn.focus({ preventScroll: true });
@@ -2666,7 +3041,7 @@ function render(payload, { focusTarget = null, forceClearDrafts = false } = {}) 
     ${renderSessionOrderBar(payload)}
     ${mainStageHtml}
     ${
-      EMBED_MODE
+      EMBED_MODE || !BUILDER_MODE
         ? ''
         : `<footer class="footer-attribution">
              MEXT 2020 Gakunenbetsu Kanji Haitōhyō (1,026 Kyōiku Kanji, Grades 1–6) · ${escapeHtml(payload.datasetMeta.strokeAttribution)}
@@ -2687,12 +3062,14 @@ window.__KANJI_APP__ = {
   getAutoAdvance: () => autoAdvanceController.getSnapshot(),
   getPads: () => activePads,
   getAnimators: () => activeAnimators,
+  getAudioPlayer: () => audioPlayer,
   getFeedbackOverlay: () => feedbackOverlay,
   isIsolated: () => ISOLATED_MODE,
+  isBuilderMode: () => BUILDER_MODE,
   dispatchCommand: (command, payload) => dispatchCommand(command, payload),
 };
 
-if (!EMBED_MODE && feedbackRootEl) {
+if (!EMBED_MODE && BUILDER_MODE && feedbackRootEl) {
   feedbackOverlay = createFeedbackOverlay({
     mountEl: feedbackRootEl,
     appRootEl: rootEl,
