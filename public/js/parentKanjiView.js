@@ -48,14 +48,37 @@ function buildReasonChips(entry) {
   return chips;
 }
 
-function filterKanjiList(list, filter) {
-  if (filter === 'weak') return list.filter((k) => k.status === 'weak');
-  if (filter === 'mastered') return list.filter((k) => k.status === 'mastered');
-  if (filter === 'studied') return list.filter((k) => k.status !== 'unseen');
-  if (filter === 'onyomi') return list.filter((k) => k.onyomiStatus !== 'unseen' || k.onyomiHasItems);
-  if (filter === 'kunyomi') return list.filter((k) => k.kunyomiStatus !== 'unseen' || k.kunyomiHasItems);
-  if (filter === 'unseen') return list.filter((k) => k.status === 'unseen');
-  return list;
+function normalizeSearchText(str) {
+  return String(str ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+
+function filterKanjiList(list, filter, searchQuery = '') {
+  let result = list;
+  if (filter === 'weak') result = list.filter((k) => k.status === 'weak');
+  else if (filter === 'mastered') result = list.filter((k) => k.status === 'mastered');
+  else if (filter === 'studied') result = list.filter((k) => k.status !== 'unseen');
+  else if (filter === 'onyomi') result = list.filter((k) => k.onyomiStatus !== 'unseen' || k.onyomiHasItems);
+  else if (filter === 'kunyomi') result = list.filter((k) => k.kunyomiStatus !== 'unseen' || k.kunyomiHasItems);
+  else if (filter === 'unseen') result = list.filter((k) => k.status === 'unseen');
+
+  const q = normalizeSearchText(searchQuery);
+  if (!q) return result;
+  return result.filter((k) => {
+    if (String(k.char || '').includes(q)) return true;
+    if (normalizeSearchText(k.vocab).includes(q)) return true;
+    if (normalizeSearchText(k.readingJa).includes(q)) return true;
+    const onHit = (k.onyomiWords || []).some(
+      (w) => normalizeSearchText(w.vocab).includes(q) || normalizeSearchText(w.readingJa).includes(q)
+    );
+    if (onHit) return true;
+    const kunHit = (k.kunyomiWords || []).some(
+      (w) => normalizeSearchText(w.vocab).includes(q) || normalizeSearchText(w.readingJa).includes(q)
+    );
+    return kunHit;
+  });
 }
 
 function renderGradeProgressCard(gradeData) {
@@ -216,8 +239,29 @@ function renderOnKunWritingBadges(k) {
     <span class="pk-mini-pill ${w.cls}" title="書き：${w.label}">書${w.symbol}</span>`;
 }
 
-function renderLayoutA(gradeData, { filter, selectedChar, detailStyle, selectedSection, selectedEntry }) {
-  const filtered = filterKanjiList(gradeData.kanji, filter);
+export function renderKanjiTileGridInner(gradeData, { filter = 'all', searchQuery = '', selectedChar = null } = {}) {
+  if (!gradeData || !Array.isArray(gradeData.kanji)) return '';
+  const filtered = filterKanjiList(gradeData.kanji, filter, searchQuery);
+  if (filtered.length === 0) {
+    return '<div class="pk-empty-filter" data-testid="pk-empty-filter">条件に合う漢字はありません。絞り込みや検索ワードを変更してみてください。</div>';
+  }
+  return filtered
+    .map(
+      (k) => `
+            <button type="button"
+              class="pk-kanji-tile is-${escapeHtml(k.status)} ${k.inCurriculum ? 'in-pool' : ''} ${selectedChar === k.char ? 'is-selected' : ''}"
+              data-action="pk-inspect-char"
+              data-section="all"
+              data-char="${escapeHtml(k.char)}"
+              aria-pressed="${selectedChar === k.char ? 'true' : 'false'}"
+              title="${escapeHtml(k.char)}（${escapeHtml(statusLabelJa(k.status))}${k.vocab ? `・${escapeHtml(k.vocab)}` : ''}）">
+              <span>${escapeHtml(k.char)}</span>
+            </button>`
+    )
+    .join('');
+}
+
+function renderLayoutA(gradeData, { filter, searchQuery = '', selectedChar, detailStyle, selectedSection, selectedEntry }) {
   const inlineSectionTarget =
     detailStyle === 'inline-section' && selectedEntry
       ? selectedSection === 'weak' && gradeData.weakKanji.length > 0
@@ -317,23 +361,28 @@ function renderLayoutA(gradeData, { filter, selectedChar, detailStyle, selectedS
             <i class="dot is-unseen"></i>まだ
           </span>
         </div>
-        ${renderFilterPills(gradeData, filter)}
+        <div class="pk-filter-toolbar">
+          ${renderFilterPills(gradeData, filter)}
+          <div class="pk-search-wrap">
+            <input type="search"
+              class="pk-search-input"
+              value="${escapeHtml(searchQuery)}"
+              placeholder="漢字・読みでさがす（例：春、はる）"
+              aria-label="漢字や読みで検索"
+              data-action="pk-search-input"
+              data-testid="pk-search-input"
+              autocomplete="off" />
+            <button type="button"
+              class="pk-search-clear"
+              data-action="pk-search-clear"
+              data-testid="pk-search-clear"
+              aria-label="検索をクリア"
+              ${searchQuery ? '' : 'hidden'}>✕</button>
+          </div>
+        </div>
         ${inlineInspectorFor('all')}
         <div class="pk-tile-grid is-compact" data-testid="pk-kanji-grid">
-          ${filtered
-            .map(
-              (k) => `
-            <button type="button"
-              class="pk-kanji-tile is-${escapeHtml(k.status)} ${k.inCurriculum ? 'in-pool' : ''} ${selectedChar === k.char ? 'is-selected' : ''}"
-              data-action="pk-inspect-char"
-              data-section="all"
-              data-char="${escapeHtml(k.char)}"
-              aria-pressed="${selectedChar === k.char ? 'true' : 'false'}"
-              title="${escapeHtml(k.char)}（${escapeHtml(statusLabelJa(k.status))}${k.vocab ? `・${escapeHtml(k.vocab)}` : ''}）">
-              <span>${escapeHtml(k.char)}</span>
-            </button>`
-            )
-            .join('')}
+          ${renderKanjiTileGridInner(gradeData, { filter, searchQuery, selectedChar })}
         </div>
       </section>
     </div>`;
@@ -455,6 +504,7 @@ export function renderParentKanjiCoverageView(
   {
     activeGrade = 1,
     filter = 'all',
+    searchQuery = '',
     layout = DEFAULT_PARENT_KANJI_LAYOUT,
     detailStyle = DEFAULT_KANJI_DETAIL_STYLE,
     selectedChar = null,
@@ -478,6 +528,7 @@ export function renderParentKanjiCoverageView(
         ? renderLayoutC(gradeData, { filter, selectedChar })
         : renderLayoutA(gradeData, {
             filter,
+            searchQuery,
             selectedChar,
             detailStyle: safeDetailStyle,
             selectedSection,
@@ -533,7 +584,7 @@ export function renderParentKanjiCoverageView(
       <div class="pk-summary-strip">
         <div class="pk-summary-stat">
           <span>小学生 必修漢字</span>
-          <strong>${kanjiCoverage.totals.mextTotal}字</strong>
+          <strong>${Number(kanjiCoverage.totals.mextTotal || 0).toLocaleString('ja-JP')}字</strong>
         </div>
         <div class="pk-summary-stat is-studied">
           <span>出題ずみ</span>

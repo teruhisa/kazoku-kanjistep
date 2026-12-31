@@ -1,9 +1,9 @@
 /**
- * Single-responsibility visual module: Chibi SD Anime Companion Avatars & Hanamaru Stamps.
+ * Single-responsibility visual module: Theatrical Storybook Anime Companion Avatars & Hanamaru Stamps.
  *
- * Uses Candidate C (Chibi SD Anime Game Mascot) transparent PNG sprites under `/assets/mascots/`:
- *  - Chubby Cute Cat (`cat` / もこ): apricot-cream tabby with navy star-charm bow & starry amber eyes
- *  - Red & White Corgi (`corgi` / こむぎ): red-orange & snowy-white coat with red neckerchief & gold bell
+ * Uses Candidate B (Theatrical Storybook Anime) transparent PNG sprites under `/assets/mascots/`:
+ *  - Chubby Cute Cat (`cat` / もこ): warm cream-apricot tabby with teal-mint ribbon bow & expressive brown eyes
+ *  - Red & White Corgi (`corgi` / こむぎ): red-orange & snowy-white coat with red knitted scarf & golden bell
  *  - Companion Hanamaru Stamps (`cat_paw`, `corgi_paw`, `hanamaru`) rendered as crisp inline SVGs
  */
 

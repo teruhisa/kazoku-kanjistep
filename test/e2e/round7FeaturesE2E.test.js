@@ -157,19 +157,23 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     const kidBadgeIcons = await browser.evaluate(`document.querySelectorAll('.app-icon-badge').length`);
     assert.ok(kidBadgeIcons >= 5, `Kid Home must render unified Option C soft-badge SVG icons (found ${kidBadgeIcons})`);
 
-    // Open /parent -> must default to Settings tab, heading free of （ねこ・コーギー）, Moko active by default
+    // Open /parent -> must default to Settings tab in 1st position, heading free of （ねこ・コーギー）, Moko active by default
     await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
     await browser.waitForSelector('[data-testid="pp-settings-panel"]');
     const parentInitialCheck = await browser.evaluate(`(() => ({
       hasDesignLink: Boolean(document.querySelector('a[href*="/design-review"]')),
+      firstTab: document.querySelector('.pp-nav-tabs .pp-tab-btn')?.dataset?.tab || '',
       settingsTabSelected: document.querySelector('[data-testid="pp-tab-settings"]')?.getAttribute('aria-selected'),
       catPressed: document.querySelector('[data-testid="pp-companion-cat"]')?.getAttribute('aria-pressed'),
       settingsText: document.querySelector('[data-testid="pp-settings-panel"]')?.textContent || '',
+      settingRowsCount: document.querySelectorAll('.pp-setting-row').length,
     }))()`);
     assert.equal(parentInitialCheck.hasDesignLink, false, '/parent must have zero design-selection links');
+    assert.equal(parentInitialCheck.firstTab, 'settings', 'Settings tab must be placed 1st to match initial open view');
     assert.equal(parentInitialCheck.settingsTabSelected, 'true', '/parent must open directly on Settings tab');
     assert.equal(parentInitialCheck.catPressed, 'true', 'Moko (cat) must be selected by default in Parent Settings');
     assert.ok(!parentInitialCheck.settingsText.includes('ねこ・コーギー'), 'Mascot heading must not include （ねこ・コーギー）');
+    assert.equal(parentInitialCheck.settingRowsCount, 3, 'Study/writing settings must render 3 structured rows');
 
     // Temporarily switch to 'none' to confirm equal-height stats card when mascot is off
     await browser.evaluate(`document.querySelector('[data-testid="pp-companion-none"]').click()`);
@@ -366,15 +370,40 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(inspectorInSection.ok, true, 'Inline-section mode must render inspector inside clicked section');
     assert.equal(inspectorInSection.closed, true, 'Close button must dismiss inline inspector');
 
-    // Verify Calendar tab renders with zero crash and month navigation works
+    // Verify Kanji quick search (filters by char/reading, shows empty state, clears cleanly)
+    await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="pk-search-input"]');
+      inp.value = '山';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const searchMatchInfo = await browser.evaluate(`(() => {
+      const tiles = Array.from(document.querySelectorAll('[data-testid="pk-kanji-grid"] button')).map((b) => b.dataset.char);
+      return { count: tiles.length, hasYama: tiles.includes('山') };
+    })()`);
+    assert.ok(searchMatchInfo.count >= 1 && searchMatchInfo.count <= 4 && searchMatchInfo.hasYama, `Kanji search for 山 must narrow Grade 1 grid to matching tiles including 山 (${JSON.stringify(searchMatchInfo)})`);
+    await browser.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="pk-search-input"]');
+      inp.value = '存在しない漢字XYZ';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    const hasEmptyFilterMsg = await browser.evaluate(`Boolean(document.querySelector('[data-testid="pk-empty-filter"]'))`);
+    assert.equal(hasEmptyFilterMsg, true, 'Empty search result must show friendly empty-state message');
+    await browser.evaluate(`document.querySelector('[data-testid="pk-search-clear"]').click()`);
+    const restoredCount = await browser.evaluate(`document.querySelectorAll('[data-testid="pk-kanji-grid"] button').length`);
+    assert.equal(restoredCount, 80, 'Clearing kanji search must restore all 80 Grade 1 tiles');
+
+    // Verify Calendar tab renders with zero crash, month navigation works, and 今月へ戻る returns to current month
     await browser.evaluate(`document.querySelector('[data-testid="pp-tab-calendar"]').click()`);
     await browser.waitForSelector('[data-testid="pp-calendar-grid"]');
     const calCells = await browser.evaluate(`document.querySelectorAll('[data-testid="pp-calendar-grid"] .cal-cell').length`);
     assert.ok(calCells >= 28, 'Parent Portal calendar tab must render calendar grid cells');
     await browser.evaluate(`document.querySelector('[data-testid="pp-cal-prev-btn"]').click()`);
-    await browser.waitForSelector('[data-testid="pp-calendar-grid"]');
+    await browser.waitForSelector('[data-testid="pp-cal-today-btn"]');
+    await browser.evaluate(`document.querySelector('[data-testid="pp-cal-today-btn"]').click()`);
+    const todayBtnGone = await browser.evaluate(`!document.querySelector('[data-testid="pp-cal-today-btn"]')`);
+    assert.equal(todayBtnGone, true, 'Clicking 今月へ戻る must return to current month and hide the button');
 
-    // Verify Rewards tab delete button uses remove_parent_reward cleanly (zero Unknown command error)
+    // Verify Rewards tab delete button uses remove_parent_reward cleanly AND offers Undo toast to restore accidental deletion
     await browser.evaluate(`document.querySelector('[data-testid="pp-tab-rewards"]').click()`);
     await browser.waitForSelector('[data-testid="pp-rewards-panel"]');
     const rewardsBefore = await browser.evaluate(`document.querySelectorAll('[data-action="pp-delete-reward"]').length`);
@@ -385,6 +414,12 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(rewardsAfter, rewardsBefore - 1, 'Parent Portal reward deletion must remove reward cleanly');
     const hasRewardErr = await browser.evaluate(`Boolean(document.querySelector('.pp-error'))`);
     assert.equal(hasRewardErr, false, 'Parent Portal reward deletion must produce zero errors');
+    const hasUndoBtn = await browser.evaluate(`Boolean(document.querySelector('[data-testid="pp-undo-delete-reward"]'))`);
+    assert.equal(hasUndoBtn, true, 'Deleting a reward must offer an Undo button in the floating toast');
+    await browser.evaluate(`document.querySelector('[data-testid="pp-undo-delete-reward"]').click()`);
+    await sleep(100);
+    const rewardsAfterUndo = await browser.evaluate(`document.querySelectorAll('[data-action="pp-delete-reward"]').length`);
+    assert.equal(rewardsAfterUndo, rewardsBefore, 'Clicking Undo in toast must restore deleted reward');
 
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);

@@ -27,8 +27,8 @@ import { createLearnerSyncClient } from './learnerSyncClient.js';
 import { renderAppLogoSvg } from './appLogo.js';
 import { renderAppIcon, renderRewardIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
-import { renderCompanionMiniIconSvg } from './companionMascot.js';
-import { renderParentKanjiCoverageView } from './parentKanjiView.js';
+import { renderChubbyCatSvg, renderRedWhiteCorgiSvg } from './companionMascot.js';
+import { renderKanjiTileGridInner, renderParentKanjiCoverageView } from './parentKanjiView.js';
 import { createQrScannerController } from './qrScanner.js';
 
 const rootEl = document.getElementById('parent-portal-root');
@@ -45,7 +45,17 @@ const PARENT_KEY_STORAGE_KEY = FAMILY_ID ? `jyouyou_kanji_learner.parentKey.v1:$
 const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 
 const qrScanner = createQrScannerController();
-window.addEventListener('pagehide', () => qrScanner.stop());
+window.addEventListener('pagehide', () => {
+  qrScanner.stop();
+  if (toastAutoHideTimer) {
+    clearTimeout(toastAutoHideTimer);
+    toastAutoHideTimer = null;
+  }
+  if (copiedResetTimer) {
+    clearTimeout(copiedResetTimer);
+    copiedResetTimer = null;
+  }
+});
 
 const MAX_QR_UTF8_BYTES = 213;
 
@@ -60,13 +70,20 @@ function renderSafeQrCodeSvg(text, opts) {
 let stateStore = null;
 let uiPrefs = sanitizeUiPreferences(null);
 let syncClient = null;
-let activeTab = 'settings'; // 'progress' | 'kanji' | 'rewards' | 'calendar' | 'settings' | 'devices'
+let activeTab = 'settings'; // 'settings' | 'progress' | 'kanji' | 'rewards' | 'calendar' | 'devices'
 let kanjiGrade = 1;
 let kanjiFilter = 'all';
+let kanjiSearchQuery = '';
 let selectedKanjiChar = null;
 let selectedKanjiSection = null;
+let lastInspectedKanjiTrigger = null; // { char, section }
 let statusMessage = '';
 let errorMessage = '';
+let toastAutoHideTimer = null;
+let lastDeletedReward = null; // { icon, titleJa, cost }
+let isRefreshingSync = false;
+let copiedActionKey = '';
+let copiedResetTimer = null;
 let syncStatusLabel = FAMILY_ID ? 'クラウド同期OK' : '同期OK';
 
 let familyNotFound = false;
@@ -131,7 +148,89 @@ async function fetchUiPreferences() {
   return false;
 }
 
-async function copyTextWithToast(text, label) {
+function setToast(message, { undoReward = null } = {}) {
+  if (toastAutoHideTimer) {
+    clearTimeout(toastAutoHideTimer);
+    toastAutoHideTimer = null;
+  }
+  statusMessage = message;
+  errorMessage = '';
+  lastDeletedReward = undoReward;
+  if (message) {
+    const durationMs = undoReward ? 7500 : 4500;
+    toastAutoHideTimer = setTimeout(() => {
+      statusMessage = '';
+      lastDeletedReward = null;
+      toastAutoHideTimer = null;
+      updateFeedbackDock();
+    }, durationMs);
+  }
+}
+
+function clearFeedback() {
+  if (toastAutoHideTimer) {
+    clearTimeout(toastAutoHideTimer);
+    toastAutoHideTimer = null;
+  }
+  statusMessage = '';
+  errorMessage = '';
+  lastDeletedReward = null;
+}
+
+function updateFeedbackDock() {
+  const dock = rootEl?.querySelector('[data-testid="pp-feedback-dock"]');
+  if (!dock) return;
+  dock.innerHTML = renderFeedbackDockInner();
+  wireFeedbackDockEvents();
+}
+
+function renderFeedbackDockInner() {
+  const parts = [];
+  if (statusMessage) {
+    parts.push(`
+      <div class="pp-toast" role="status" aria-live="polite" data-testid="pp-toast">
+        <span>${escapeHtml(statusMessage)}</span>
+        <div class="pp-toast-actions">
+          ${lastDeletedReward ? '<button type="button" class="pp-toast-undo" data-action="pp-undo-delete-reward" data-testid="pp-undo-delete-reward">元に戻す</button>' : ''}
+          <button type="button" class="pp-toast-close" data-action="pp-dismiss-feedback" aria-label="通知を閉じる">✕</button>
+        </div>
+      </div>`);
+  }
+  if (errorMessage) {
+    parts.push(`
+      <div class="pp-error" role="alert" data-testid="pp-error">
+        <span>${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</span>
+        <div class="pp-toast-actions">
+          <button type="button" class="pp-toast-close" data-action="pp-dismiss-feedback" aria-label="エラーを閉じる">✕</button>
+        </div>
+      </div>`);
+  }
+  return parts.join('');
+}
+
+function escapeCssAttr(val) {
+  const s = String(val ?? '');
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(s);
+  }
+  return s.replace(/["\\]/g, '\\$&');
+}
+
+function updateCopyButtonsInPlace() {
+  if (!rootEl) return;
+  const labels = {
+    'kid-url': { sel: '[data-action="pp-copy-kid-url"]', idle: 'URLをコピー' },
+    'parent-url': { sel: '[data-action="pp-copy-parent-url"]', idle: '保護者URLをコピー' },
+    'family-id': { sel: '[data-action="pp-copy-family-id"]', idle: `家族コード (${FAMILY_ID || ''}) をコピー` },
+    'scanned-kid-url': { sel: '[data-action="pp-copy-scanned-kid-url"]', idle: 'このURLをコピー' },
+  };
+  for (const [key, cfg] of Object.entries(labels)) {
+    const btn = rootEl.querySelector(cfg.sel);
+    if (btn) btn.textContent = copiedActionKey === key ? '✓ コピー済み' : cfg.idle;
+  }
+}
+
+async function copyTextWithToast(text, label, actionKey = '') {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -145,12 +244,22 @@ async function copyTextWithToast(text, label) {
       document.execCommand('copy');
       ta.remove();
     }
-    statusMessage = `${label}をコピーしました！`;
-    errorMessage = '';
+    if (actionKey) {
+      if (copiedResetTimer) clearTimeout(copiedResetTimer);
+      copiedActionKey = actionKey;
+      updateCopyButtonsInPlace();
+      copiedResetTimer = setTimeout(() => {
+        copiedActionKey = '';
+        copiedResetTimer = null;
+        updateCopyButtonsInPlace();
+      }, 2200);
+    }
+    setToast(`${label}をコピーしました！`);
   } catch {
-    errorMessage = `${label}のコピーに失敗しました。URL欄を選択してコピーしてください。`;
+    clearFeedback();
+    errorMessage = `${label}のコピーに失敗しました。URL欄をタップしてコピーしてください。`;
   }
-  render();
+  updateFeedbackDock();
 }
 
 function getKidAppHref() {
@@ -168,8 +277,7 @@ function getParentAppFullUrl() {
 
 async function handleDeviceQrOrUrlInspect(rawInput) {
   const trimmed = String(rawInput ?? '').trim();
-  errorMessage = '';
-  statusMessage = '';
+  clearFeedback();
   if (!trimmed) {
     errorMessage = 'QRコードを読み取るか、こども用URLまたは家族コードを入力してください。';
     render();
@@ -206,7 +314,7 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
         hasParentKey: Boolean(savedKey),
         role: parsed.role || 'kid',
       };
-      statusMessage = `家族スペース（${info?.familyName || parsed.familyId}）を読み取りました！`;
+      setToast(`家族スペース（${info?.familyName || parsed.familyId}）を読み取りました！`);
       render();
       return;
     } catch {
@@ -236,7 +344,7 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
         hasParentKey: false,
         role: 'kid',
       };
-      statusMessage = 'こども用URLを読み取りました！';
+      setToast('こども用URLを読み取りました！');
       render();
       return;
     }
@@ -303,7 +411,7 @@ async function handleUnlockWithInput(rawInput) {
     parentAuthorized = true;
     lockScannerOpen = false;
     qrScanner.stop();
-    statusMessage = '保護者専用ポータルのロックを解除しました。';
+    setToast('保護者専用ポータルのロックを解除しました。');
     await initAuthorizedPortal();
   } catch {
     errorMessage = '認証の確認に失敗しました。通信状況をご確認ください。';
@@ -321,14 +429,13 @@ function pushSharedLearnerSync(nextState) {
   syncClient.push(nextState);
 }
 
-function dispatchParentCommand(command, args = {}, successMsg = '') {
-  statusMessage = '';
-  errorMessage = '';
+function dispatchParentCommand(command, args = {}, successMsg = '', { undoReward = null } = {}) {
+  clearFeedback();
   try {
     const current = stateStore.getState();
     const nextState = applyCommand(current, command, args);
     stateStore.setState(nextState);
-    if (successMsg) statusMessage = successMsg;
+    if (successMsg) setToast(successMsg, { undoReward });
     void pushSharedLearnerSync(nextState);
     render();
     return true;
@@ -436,7 +543,7 @@ function renderRewardsTab(payload) {
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
         <div>
           <h2 style="margin:0;">${renderAppIcon('gift', { size: 22 })} ごほうび交換・ショップ管理</h2>
-          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">大人専用ページのため、確認なしでそのまま承認・編集できます。</p>
+          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">保護者専用ポータルのため、確認なしでそのまま承認・編集できます。</p>
         </div>
         <div style="font-size:20px;font-weight:900;display:flex;align-items:center;gap:6px;background:#FEF9C3;border:1.5px solid #F59E0B;border-radius:12px;padding:8px 14px;">
           ${coinIcon} <span>${coins} コイン</span>
@@ -483,7 +590,10 @@ function renderRewardsTab(payload) {
             ${REWARD_ICON_OPTIONS.map((ic) => `<option value="${ic}">${ic}</option>`).join('')}
           </select>
           <input type="text" name="titleJa" placeholder="例：アイスクリーム・ゲーム15分" aria-label="ごほうびの名前" maxlength="40" required />
-          <input type="number" name="cost" min="1" max="9999" value="40" aria-label="必要なコイン枚数" required />
+          <label class="pp-cost-field">
+            <input type="number" name="cost" min="1" max="9999" value="40" aria-label="必要なコイン枚数" required />
+            <span>コイン</span>
+          </label>
           <button type="submit" class="btn btn-primary">追加する</button>
         </div>
       </form>
@@ -520,10 +630,15 @@ function renderCalendarTab(payload) {
     todayDateKey: streak.todayDateKey,
   });
 
+  const [todayYear, todayMonth] = String(streak.todayDateKey || toLocalDateKey())
+    .split('-')
+    .map(Number);
+  const isCurrentMonth = calendarYear === todayYear && calendarMonth === todayMonth;
+
   return `
     <div class="pp-card" data-testid="pp-calendar-panel">
       <h2>${renderAppIcon('calendar', { size: 22 })} 学習カレンダー＆連続学習記録</h2>
-      <div class="pp-kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+      <div class="pp-cal-kpi-grid">
         <div class="pp-kpi">
           <div class="pp-kpi-label">連続学習</div>
           <div class="pp-kpi-val">${renderAppIcon('flame', { size: 20 })} ${stats.currentStreak}日</div>
@@ -540,7 +655,10 @@ function renderCalendarTab(payload) {
 
       <div class="cal-header-row">
         <button type="button" class="mini-btn" data-action="pp-cal-prev" data-testid="pp-cal-prev-btn">← まえの月</button>
-        <strong>${monthGrid.year}年 ${monthGrid.month}月</strong>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;">
+          <strong>${monthGrid.year}年 ${monthGrid.month}月</strong>
+          ${isCurrentMonth ? '' : '<button type="button" class="mini-btn" data-action="pp-cal-today" data-testid="pp-cal-today-btn">今月へ戻る</button>'}
+        </div>
         <button type="button" class="mini-btn" data-action="pp-cal-next" data-testid="pp-cal-next-btn">つぎの月 →</button>
       </div>
       <div class="cal-legend" style="margin-bottom:8px;">
@@ -561,8 +679,19 @@ function renderCalendarTab(payload) {
                   : cell.isToday
                     ? '今日'
                     : '';
+            const statusText =
+              cell.status === 'studied'
+                ? `学習ずみ${cell.sessionsCompleted ? `（${cell.sessionsCompleted}回）` : ''}`
+                : cell.status === 'skipped'
+                  ? 'おやすみ'
+                  : cell.isToday
+                    ? '今日'
+                    : cell.status === 'future'
+                      ? '未到来'
+                      : '記録なし';
+            const cellLabel = `${monthGrid.year}年${monthGrid.month}月${cell.day}日：${statusText}`;
             return `
-              <div class="cal-cell status-${escapeHtml(cell.status)} ${cell.isToday ? 'is-today' : ''}">
+              <div class="cal-cell status-${escapeHtml(cell.status)} ${cell.isToday ? 'is-today' : ''}" title="${escapeHtml(cellLabel)}" aria-label="${escapeHtml(cellLabel)}">
                 <span class="cal-day-num">${cell.day}</span>
                 <span class="cal-day-mark">${badge}</span>
               </div>`;
@@ -612,51 +741,80 @@ function renderSettingsTab(payload) {
 
     <div class="pp-card" data-testid="pp-companion-settings">
       <h2>${renderAppIcon('paw', { size: 22 })} なかまマスコット設定</h2>
-      <p style="margin:0 0 10px;font-size:13px;color:#475569;">
-        お子さまの学習画面を応援するマスコットを選びます（お子さま画面では切り替え不可）。
+      <p style="margin:0 0 12px;font-size:13px;color:#475569;">
+        お子さまの学習画面を応援するマスコットをタップして選びます（お子さま画面では切り替え不可）。
       </p>
-      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;" role="group" aria-label="マスコット設定">
+      <div class="pp-mascot-grid" role="group" aria-label="マスコット設定">
         <button type="button"
-          class="btn ${companionMode === 'none' ? 'btn-primary' : ''}"
-          data-action="pp-set-companion"
-          data-companion="none"
-          data-testid="pp-companion-none"
-          aria-pressed="${companionMode === 'none' ? 'true' : 'false'}">
-          ${renderAppIcon('book', { size: 18 })} なし（シンプル）
-        </button>
-        <button type="button"
-          class="btn ${companionMode === 'cat' ? 'btn-primary' : ''}"
+          class="pp-mascot-cta is-cat ${companionMode === 'cat' ? 'active' : ''}"
           data-action="pp-set-companion"
           data-companion="cat"
           data-testid="pp-companion-cat"
           aria-pressed="${companionMode === 'cat' ? 'true' : 'false'}">
-          ${renderCompanionMiniIconSvg('cat')} ${escapeHtml(catName)}
+          <span class="pp-mascot-avatar-stage" aria-hidden="true">${renderChubbyCatSvg('study')}</span>
+          <span class="pp-mascot-cta-name">${escapeHtml(catName)}</span>
+          <span class="pp-mascot-cta-pill">${companionMode === 'cat' ? `${renderAppIcon('check', { size: 14 })} 選択中` : 'えらぶ'}</span>
         </button>
         <button type="button"
-          class="btn ${companionMode === 'corgi' ? 'btn-primary' : ''}"
+          class="pp-mascot-cta is-corgi ${companionMode === 'corgi' ? 'active' : ''}"
           data-action="pp-set-companion"
           data-companion="corgi"
           data-testid="pp-companion-corgi"
           aria-pressed="${companionMode === 'corgi' ? 'true' : 'false'}">
-          ${renderCompanionMiniIconSvg('corgi')} ${escapeHtml(corgiName)}
+          <span class="pp-mascot-avatar-stage" aria-hidden="true">${renderRedWhiteCorgiSvg('study')}</span>
+          <span class="pp-mascot-cta-name">${escapeHtml(corgiName)}</span>
+          <span class="pp-mascot-cta-pill">${companionMode === 'corgi' ? `${renderAppIcon('check', { size: 14 })} 選択中` : 'えらぶ'}</span>
+        </button>
+        <button type="button"
+          class="pp-mascot-cta is-none ${companionMode === 'none' ? 'active' : ''}"
+          data-action="pp-set-companion"
+          data-companion="none"
+          data-testid="pp-companion-none"
+          aria-pressed="${companionMode === 'none' ? 'true' : 'false'}">
+          <span class="pp-mascot-avatar-stage" aria-hidden="true">${renderAppIcon('book', { size: 46 })}</span>
+          <span class="pp-mascot-cta-name">なし</span>
+          <span class="pp-mascot-cta-pill">${companionMode === 'none' ? `${renderAppIcon('check', { size: 14 })} 選択中` : 'えらぶ'}</span>
         </button>
       </div>
     </div>
 
     <div class="pp-card">
       <h2>${renderAppIcon('book', { size: 22 })} 出題ルール・書きとり設定</h2>
-      <p style="margin:0 0 10px;font-size:13px;color:#475569;">
-        小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題し、定着を促します。
-      </p>
-      <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
-        <button type="button" class="btn ${includeLowerGrades ? 'btn-primary' : ''}" data-action="pp-toggle-lower-grades" data-testid="pp-toggle-lower-grades" aria-pressed="${includeLowerGrades ? 'true' : 'false'}">
-          ${includeLowerGrades ? `${renderAppIcon('repeat', { size: 18 })} 下の学年の復習ミックス：オン` : `${renderAppIcon('book', { size: 18 })} 選択学年のみ出題（オンで復習ミックス）`}
-        </button>
-        <button type="button" class="btn ${hand === 'right' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="right" aria-pressed="${hand === 'right' ? 'true' : 'false'}">${renderAppIcon('hand-right', { size: 18 })} 右ききモード</button>
-        <button type="button" class="btn ${hand === 'left' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="left" aria-pressed="${hand === 'left' ? 'true' : 'false'}">${renderAppIcon('hand-left', { size: 18 })} 左ききモード</button>
-        <button type="button" class="btn ${pencilOnly ? 'btn-primary' : ''}" data-action="pp-toggle-pencil" aria-pressed="${pencilOnly ? 'true' : 'false'}">
-          ${pencilOnly ? `${renderAppIcon('pencil', { size: 18 })} Apple Pencil専用：オン` : `${renderAppIcon('stylus', { size: 18 })} 指＋Pencil許可（オンでPencil専用）`}
-        </button>
+      <div class="pp-setting-rows">
+        <div class="pp-setting-row">
+          <div class="pp-setting-info">
+            <strong>下の学年の復習ミックス</strong>
+            <small>小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題します。</small>
+          </div>
+          <div class="pp-setting-controls">
+            <button type="button" class="btn ${includeLowerGrades ? 'btn-primary' : ''}" data-action="pp-toggle-lower-grades" data-testid="pp-toggle-lower-grades" aria-pressed="${includeLowerGrades ? 'true' : 'false'}">
+              ${includeLowerGrades ? `${renderAppIcon('repeat', { size: 18 })} 復習ミックス：オン` : `${renderAppIcon('book', { size: 18 })} 選択学年のみ（オンにする）`}
+            </button>
+          </div>
+        </div>
+
+        <div class="pp-setting-row">
+          <div class="pp-setting-info">
+            <strong>利き手（手書き画面の配置）</strong>
+            <small>問題文と書き取り枠の左右バランスを、お子さまの利き手に合わせて調整します。</small>
+          </div>
+          <div class="pp-setting-controls" role="group" aria-label="利き手設定">
+            <button type="button" class="btn ${hand === 'right' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="right" aria-pressed="${hand === 'right' ? 'true' : 'false'}">${renderAppIcon('hand-right', { size: 18 })} 右きき</button>
+            <button type="button" class="btn ${hand === 'left' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="left" aria-pressed="${hand === 'left' ? 'true' : 'false'}">${renderAppIcon('hand-left', { size: 18 })} 左きき</button>
+          </div>
+        </div>
+
+        <div class="pp-setting-row">
+          <div class="pp-setting-info">
+            <strong>手書き入力の方法</strong>
+            <small>iPadで手が画面に触れて誤反応する場合は「Apple Pencil専用」をオンにしてください。</small>
+          </div>
+          <div class="pp-setting-controls">
+            <button type="button" class="btn ${pencilOnly ? 'btn-primary' : ''}" data-action="pp-toggle-pencil" aria-pressed="${pencilOnly ? 'true' : 'false'}">
+              ${pencilOnly ? `${renderAppIcon('pencil', { size: 18 })} Apple Pencil専用：オン` : `${renderAppIcon('stylus', { size: 18 })} 指＋Pencil許可（オンで専用）`}
+            </button>
+          </div>
+        </div>
       </div>
     </div>`;
 }
@@ -695,7 +853,7 @@ function renderDevicesTab() {
           <div class="pp-qr-stage" data-testid="pp-kid-qr-svg">${kidQrSvg}</div>
           <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(kidUrl)}" aria-label="こども用iPadのURL" data-testid="pp-kid-url-input" />
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            <button type="button" class="btn" data-action="pp-copy-kid-url">URLをコピー</button>
+            <button type="button" class="btn" data-action="pp-copy-kid-url">${copiedActionKey === 'kid-url' ? '✓ コピー済み' : 'URLをコピー'}</button>
             <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;">こども画面を開く →</a>
           </div>
           <ol style="margin:4px 0 0;padding-left:18px;font-size:12px;color:#475569;line-height:1.55;">
@@ -718,8 +876,8 @@ function renderDevicesTab() {
                  <div class="pp-qr-stage" data-testid="pp-parent-qr-svg">${parentQrSvg}</div>
                  <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(parentUrl)}" aria-label="保護者専用ポータルURL" data-testid="pp-parent-url-input" />
                  <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                   <button type="button" class="btn" data-action="pp-copy-parent-url">保護者URLをコピー</button>
-                   <button type="button" class="mini-btn" data-action="pp-copy-family-id">家族コード (${escapeHtml(FAMILY_ID)}) をコピー</button>
+                   <button type="button" class="btn" data-action="pp-copy-parent-url">${copiedActionKey === 'parent-url' ? '✓ コピー済み' : '保護者URLをコピー'}</button>
+                   <button type="button" class="mini-btn" data-action="pp-copy-family-id">${copiedActionKey === 'family-id' ? '✓ コピー済み' : `家族コード (${escapeHtml(FAMILY_ID)}) をコピー`}</button>
                  </div>
                </div>`
             : `<div class="pp-qr-panel is-parent">
@@ -751,6 +909,11 @@ function renderDevicesTab() {
         <button type="button" class="btn" data-action="pp-toggle-device-scanner" data-testid="pp-scan-qr-btn">
           ${deviceScannerOpen ? 'カメラを閉じる' : `${renderAppIcon('camera', { size: 18 })} QRをスキャン`}
         </button>
+        ${
+          deviceScanInputDraft || scannedDeviceTarget
+            ? '<button type="button" class="mini-btn" data-action="pp-clear-scan" data-testid="pp-clear-scan-btn">クリア</button>'
+            : ''
+        }
       </form>
 
       ${
@@ -774,7 +937,7 @@ function renderDevicesTab() {
                <div class="pp-qr-stage">${renderSafeQrCodeSvg(scannedDeviceTarget.kidUrl, { size: 176, label: '読み取ったこども用iPadのQRコード' })}</div>
                <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(scannedDeviceTarget.kidUrl)}" aria-label="読み取ったこども用URL" />
                <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                 <button type="button" class="btn" data-action="pp-copy-scanned-kid-url">このURLをコピー</button>
+                 <button type="button" class="btn" data-action="pp-copy-scanned-kid-url">${copiedActionKey === 'scanned-kid-url' ? '✓ コピー済み' : 'このURLをコピー'}</button>
                  <a class="btn btn-primary" href="${escapeHtml(scannedDeviceTarget.kidPath)}" style="text-decoration:none;">こども用画面を開く →</a>
                  ${
                    scannedDeviceTarget.parentPath && scannedDeviceTarget.familyId !== FAMILY_ID
@@ -902,7 +1065,7 @@ function renderLockScreen() {
   }
 }
 
-function render() {
+function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
   if (!rootEl) return;
   if (FAMILY_ID && (!parentAuthorized || familyNotFound)) {
     renderLockScreen();
@@ -913,6 +1076,7 @@ function render() {
     qrScanner.stop();
     deviceScannerOpen = false;
   }
+  const prevScrollY = window.scrollY || 0;
   const payload = buildSduiPayload(stateStore.getState(), { includeKanjiCoverage: true });
   const cov = payload.kanjiCoverage;
 
@@ -927,6 +1091,7 @@ function render() {
         ${renderParentKanjiCoverageView(cov, {
           activeGrade: kanjiGrade,
           filter: kanjiFilter,
+          searchQuery: kanjiSearchQuery,
           layout: DEFAULT_PARENT_KANJI_LAYOUT,
           detailStyle: uiPrefs.kanjiDetailStyle,
           selectedChar: selectedKanjiChar,
@@ -961,50 +1126,54 @@ function render() {
       </div>
       <div class="pp-header-actions">
         <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
-        <button type="button" class="mini-btn" data-action="pp-refresh-sync">最新を取得</button>
-        <button type="button" class="mini-btn" data-action="switch-pp-tab" data-tab="devices" data-testid="pp-header-qr-btn">${renderAppIcon('qr', { size: 17 })} iPad連携・QR</button>
+        <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? '同期中…' : '最新を取得'}</button>
         <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
       </div>
     </header>
 
-    ${statusMessage ? `<div class="pp-toast" role="status">${escapeHtml(statusMessage)}</div>` : ''}
-    ${errorMessage ? `<div class="pp-error" role="alert">${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</div>` : ''}
-
     <nav class="pp-nav-tabs" role="tablist" aria-label="保護者専用ポータルメニュー">
-      <button type="button" role="tab" aria-selected="${activeTab === 'progress' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="progress" data-testid="pp-tab-progress">
-        <span>${renderAppIcon('chart', { size: 18 })} 学習進捗</span>
-        <small>今日 ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}回</small>
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === 'kanji' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'kanji' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="kanji" data-testid="pp-tab-kanji">
-        <span>${renderAppIcon('book', { size: 18 })} 漢字リスト</span>
-        <small>にがて ${cov.totals.weakCount}字 / 全1,026字</small>
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === 'rewards' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'rewards' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="rewards" data-testid="pp-tab-rewards">
-        <span>${renderAppIcon('gift', { size: 18 })} ごほうび交換</span>
-        <small>${payload.rewards?.coins || 0} コイン</small>
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === 'calendar' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'calendar' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="calendar" data-testid="pp-tab-calendar">
-        <span>${renderAppIcon('calendar', { size: 18 })} カレンダー</span>
-        <small>連続 ${payload.streakCalendar?.stats?.currentStreak || 0}日</small>
-      </button>
-      <button type="button" role="tab" aria-selected="${activeTab === 'settings' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="settings" data-testid="pp-tab-settings">
+      <button type="button" role="tab" tabindex="${activeTab === 'settings' ? '0' : '-1'}" aria-selected="${activeTab === 'settings' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="settings" data-testid="pp-tab-settings">
         <span>${renderAppIcon('settings', { size: 18 })} 学年・設定</span>
         <small>小${payload.preferences?.grade || 1}・環境設定</small>
       </button>
-      <button type="button" role="tab" aria-selected="${activeTab === 'devices' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="devices" data-testid="pp-tab-devices">
+      <button type="button" role="tab" tabindex="${activeTab === 'progress' ? '0' : '-1'}" aria-selected="${activeTab === 'progress' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="progress" data-testid="pp-tab-progress">
+        <span>${renderAppIcon('chart', { size: 18 })} 学習進捗</span>
+        <small>今日 ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}回</small>
+      </button>
+      <button type="button" role="tab" tabindex="${activeTab === 'kanji' ? '0' : '-1'}" aria-selected="${activeTab === 'kanji' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'kanji' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="kanji" data-testid="pp-tab-kanji">
+        <span>${renderAppIcon('book', { size: 18 })} 漢字リスト</span>
+        <small>にがて ${cov.totals.weakCount}字 / 全1,026字</small>
+      </button>
+      <button type="button" role="tab" tabindex="${activeTab === 'rewards' ? '0' : '-1'}" aria-selected="${activeTab === 'rewards' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'rewards' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="rewards" data-testid="pp-tab-rewards">
+        <span>${renderAppIcon('gift', { size: 18 })} ごほうび交換</span>
+        <small>${payload.rewards?.coins || 0} コイン</small>
+      </button>
+      <button type="button" role="tab" tabindex="${activeTab === 'calendar' ? '0' : '-1'}" aria-selected="${activeTab === 'calendar' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'calendar' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="calendar" data-testid="pp-tab-calendar">
+        <span>${renderAppIcon('calendar', { size: 18 })} カレンダー</span>
+        <small>連続 ${payload.streakCalendar?.stats?.currentStreak || 0}日</small>
+      </button>
+      <button type="button" role="tab" tabindex="${activeTab === 'devices' ? '0' : '-1'}" aria-selected="${activeTab === 'devices' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="devices" data-testid="pp-tab-devices">
         <span>${renderAppIcon('qr', { size: 18 })} iPad連携・QR</span>
         <small>QR表示・スキャン</small>
       </button>
     </nav>
 
     <main>${bodyHtml}</main>
+    <div class="pp-feedback-dock" data-testid="pp-feedback-dock">${renderFeedbackDockInner()}</div>
   `;
 
   const modalEl = rootEl.querySelector('[data-testid="pk-detail-center-modal"]');
   document.body.classList.toggle('pk-modal-open', Boolean(modalEl));
   wireEvents();
+  if (preserveScroll && prevScrollY > 0 && window.scrollY !== prevScrollY) {
+    window.scrollTo(0, prevScrollY);
+  } else if (!preserveScroll && window.scrollY > 0) {
+    window.scrollTo(0, 0);
+  }
   if (modalEl) {
     modalEl.querySelector('[data-testid="pk-close-inspector"]')?.focus({ preventScroll: true });
+  } else if (restoreFocusSelector) {
+    rootEl.querySelector(restoreFocusSelector)?.focus({ preventScroll: true });
   }
   if (activeTab === 'devices' && deviceScannerOpen && !deviceScannerError) {
     const videoEl = rootEl.querySelector('[data-testid="pp-scanner-video"]');
@@ -1034,21 +1203,124 @@ function render() {
   }
 }
 
+function wireFeedbackDockEvents() {
+  rootEl.querySelectorAll('[data-action="pp-dismiss-feedback"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      clearFeedback();
+      updateFeedbackDock();
+    });
+  });
+
+  rootEl.querySelector('[data-action="pp-undo-delete-reward"]')?.addEventListener('click', () => {
+    const item = lastDeletedReward;
+    if (!item) return;
+    lastDeletedReward = null;
+    dispatchParentCommand(
+      'add_parent_reward',
+      { icon: item.icon, titleJa: item.titleJa, titleEn: item.titleEn, cost: item.cost },
+      `「${item.titleJa}」を元に戻しました！`
+    );
+  });
+}
+
+function closeKanjiInspectorWithFocus() {
+  const trigger = lastInspectedKanjiTrigger;
+  selectedKanjiChar = null;
+  selectedKanjiSection = null;
+  const sel =
+    trigger && trigger.char
+      ? `[data-action="pk-inspect-char"][data-char="${escapeCssAttr(trigger.char)}"][data-section="${escapeCssAttr(trigger.section || 'all')}"]`
+      : null;
+  render({ restoreFocusSelector: sel });
+}
+
+function updateKanjiGridInPlace() {
+  const gridEl = rootEl?.querySelector('[data-testid="pk-kanji-grid"]');
+  if (!gridEl || !stateStore) return;
+  const payload = buildSduiPayload(stateStore.getState(), { includeKanjiCoverage: true });
+  const gradeData = payload.kanjiCoverage?.byGrade?.[kanjiGrade] || payload.kanjiCoverage?.byGrade?.[1];
+  if (!gradeData) return;
+  gridEl.innerHTML = renderKanjiTileGridInner(gradeData, {
+    filter: kanjiFilter,
+    searchQuery: kanjiSearchQuery,
+    selectedChar: selectedKanjiChar,
+  });
+  const clearBtn = rootEl.querySelector('[data-testid="pk-search-clear"]');
+  if (clearBtn) clearBtn.hidden = !kanjiSearchQuery;
+  gridEl.querySelectorAll('[data-action="pk-inspect-char"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ch = btn.dataset.char || null;
+      const sec = btn.dataset.section || 'all';
+      if (selectedKanjiChar === ch && selectedKanjiSection === sec) {
+        closeKanjiInspectorWithFocus();
+      } else {
+        selectedKanjiChar = ch;
+        selectedKanjiSection = sec;
+        lastInspectedKanjiTrigger = { char: ch, section: sec };
+        render();
+      }
+    });
+  });
+}
+
+function switchTab(nextTab, { focusTab = false } = {}) {
+  if (copiedResetTimer) {
+    clearTimeout(copiedResetTimer);
+    copiedResetTimer = null;
+  }
+  copiedActionKey = '';
+  activeTab = nextTab || 'settings';
+  selectedKanjiChar = null;
+  selectedKanjiSection = null;
+  clearFeedback();
+  render({
+    preserveScroll: false,
+    restoreFocusSelector: focusTab ? `[data-testid="pp-tab-${escapeCssAttr(activeTab)}"]` : null,
+  });
+}
+
 function wireEvents() {
+  wireFeedbackDockEvents();
+
+  const tabBtns = Array.from(rootEl.querySelectorAll('.pp-nav-tabs [data-action="switch-pp-tab"]'));
+  tabBtns.forEach((btn, idx) => {
+    btn.addEventListener('keydown', (e) => {
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabBtns.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabBtns.length - 1;
+      if (nextIdx < 0) return;
+      e.preventDefault();
+      const nextTab = tabBtns[nextIdx]?.dataset?.tab;
+      if (nextTab) switchTab(nextTab, { focusTab: true });
+    });
+  });
+
   rootEl.querySelectorAll('[data-action="switch-pp-tab"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      activeTab = btn.dataset.tab || 'progress';
-      selectedKanjiChar = null;
-      selectedKanjiSection = null;
-      statusMessage = '';
-      errorMessage = '';
-      render();
+      switchTab(btn.dataset.tab || 'settings');
     });
   });
 
   rootEl.querySelector('[data-action="pp-refresh-sync"]')?.addEventListener('click', async () => {
-    await Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]);
-    statusMessage = 'お子さまの最新学習データを読み込みました。';
+    if (isRefreshingSync) return;
+    isRefreshingSync = true;
+    render();
+    try {
+      const [syncRes] = await Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]);
+      isRefreshingSync = false;
+      if (syncRes?.ok) {
+        setToast('お子さまの最新学習データを読み込みました。');
+      } else {
+        clearFeedback();
+        errorMessage = '最新データの取得に失敗しました。通信状況をご確認ください。';
+      }
+    } catch {
+      isRefreshingSync = false;
+      clearFeedback();
+      errorMessage = '最新データの取得に失敗しました。通信状況をご確認ください。';
+    }
     render();
   });
 
@@ -1056,10 +1328,11 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       kanjiGrade = Number(btn.dataset.grade) || 1;
       kanjiFilter = 'all';
+      kanjiSearchQuery = '';
       selectedKanjiChar = null;
       selectedKanjiSection = null;
       activeTab = 'kanji';
-      render();
+      render({ preserveScroll: false });
     });
   });
 
@@ -1067,16 +1340,19 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       kanjiGrade = Number(btn.dataset.grade) || 1;
       kanjiFilter = 'weak';
+      kanjiSearchQuery = '';
       selectedKanjiChar = btn.dataset.char || null;
       selectedKanjiSection = 'weak';
+      lastInspectedKanjiTrigger = { char: selectedKanjiChar, section: 'weak' };
       activeTab = 'kanji';
-      render();
+      render({ preserveScroll: false });
     });
   });
 
   rootEl.querySelectorAll('[data-action="pk-select-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       kanjiGrade = Number(btn.dataset.grade) || 1;
+      kanjiSearchQuery = '';
       selectedKanjiChar = null;
       selectedKanjiSection = null;
       render();
@@ -1090,18 +1366,46 @@ function wireEvents() {
     });
   });
 
+  const searchInputEl = rootEl.querySelector('[data-action="pk-search-input"]');
+  if (searchInputEl) {
+    let imeComposing = false;
+    searchInputEl.addEventListener('compositionstart', () => {
+      imeComposing = true;
+    });
+    searchInputEl.addEventListener('compositionend', (e) => {
+      imeComposing = false;
+      kanjiSearchQuery = e.currentTarget.value;
+      updateKanjiGridInPlace();
+    });
+    searchInputEl.addEventListener('input', (e) => {
+      kanjiSearchQuery = e.currentTarget.value;
+      if (imeComposing || e.isComposing) return;
+      updateKanjiGridInPlace();
+    });
+  }
+
+  rootEl.querySelector('[data-action="pk-search-clear"]')?.addEventListener('click', () => {
+    kanjiSearchQuery = '';
+    const inp = rootEl.querySelector('[data-testid="pk-search-input"]');
+    if (inp) {
+      inp.value = '';
+      inp.focus({ preventScroll: true });
+    }
+    updateKanjiGridInPlace();
+  });
+
   rootEl.querySelectorAll('[data-action="pk-inspect-char"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const ch = btn.dataset.char || null;
       const sec = btn.dataset.section || 'all';
       if (selectedKanjiChar === ch && selectedKanjiSection === sec) {
-        selectedKanjiChar = null;
-        selectedKanjiSection = null;
+        closeKanjiInspectorWithFocus();
       } else {
         selectedKanjiChar = ch;
         selectedKanjiSection = sec;
+        lastInspectedKanjiTrigger = { char: ch, section: sec };
+        render();
       }
-      render();
     });
   });
 
@@ -1111,9 +1415,7 @@ function wireEvents() {
         return;
       }
       e.stopPropagation();
-      selectedKanjiChar = null;
-      selectedKanjiSection = null;
-      render();
+      closeKanjiInspectorWithFocus();
     });
   });
 
@@ -1125,7 +1427,14 @@ function wireEvents() {
 
   rootEl.querySelectorAll('[data-action="pp-delete-reward"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      dispatchParentCommand('remove_parent_reward', { rewardId: btn.dataset.rewardId }, 'ごほうびを削除しました。');
+      const rewardId = btn.dataset.rewardId;
+      const catalog = stateStore.getState()?.rewards?.catalog || [];
+      const target = catalog.find((item) => item.id === rewardId) || null;
+      const undoReward = target
+        ? { icon: target.icon || '🎁', titleJa: target.titleJa, titleEn: target.titleEn || '', cost: target.cost }
+        : null;
+      const msg = target ? `「${target.titleJa}」を削除しました。` : 'ごほうびを削除しました。';
+      dispatchParentCommand('remove_parent_reward', { rewardId }, msg, { undoReward });
     });
   });
 
@@ -1135,7 +1444,12 @@ function wireEvents() {
     const icon = form.elements.icon?.value || '🎁';
     const titleJa = form.elements.titleJa?.value?.trim() || '';
     const cost = Number(form.elements.cost?.value);
-    if (!titleJa || !Number.isFinite(cost) || cost <= 0) return;
+    if (!titleJa || !Number.isFinite(cost) || cost <= 0) {
+      clearFeedback();
+      errorMessage = 'ごほうびの名前と1以上のコイン枚数を入力してください。';
+      render();
+      return;
+    }
     dispatchParentCommand('add_parent_reward', { icon, titleJa, cost }, `「${titleJa}」を追加しました！`);
   });
 
@@ -1146,6 +1460,13 @@ function wireEvents() {
       calendarMonth = 12;
       calendarYear -= 1;
     }
+    render();
+  });
+
+  rootEl.querySelector('[data-action="pp-cal-today"]')?.addEventListener('click', () => {
+    const [curYear, curMonth] = toLocalDateKey().split('-').map(Number);
+    calendarYear = curYear;
+    calendarMonth = curMonth;
     render();
   });
 
@@ -1163,6 +1484,7 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       const g = Number(btn.dataset.grade);
       kanjiGrade = g;
+      kanjiSearchQuery = '';
       selectedKanjiChar = null;
       selectedKanjiSection = null;
       dispatchParentCommand('select_grade', { grade: g }, `小学${g}年生に変更しました（学習画面に反映済み）。`);
@@ -1207,26 +1529,43 @@ function wireEvents() {
     dispatchParentCommand('set_pencil_only', { pencilOnly: !cur }, !cur ? 'Apple Pencil専用モードをオンにしました。' : '指＋Pencil許可に変更しました。');
   });
 
+  rootEl.querySelectorAll('.pp-url-readonly').forEach((inp) => {
+    inp.addEventListener('click', () => {
+      try {
+        inp.select();
+      } catch {
+        // ignore
+      }
+    });
+  });
+
   rootEl.querySelector('[data-action="pp-copy-kid-url"]')?.addEventListener('click', () => {
-    void copyTextWithToast(getKidAppFullUrl(), 'こども用iPadのURL');
+    void copyTextWithToast(getKidAppFullUrl(), 'こども用iPadのURL', 'kid-url');
   });
 
   rootEl.querySelector('[data-action="pp-copy-parent-url"]')?.addEventListener('click', () => {
-    void copyTextWithToast(getParentAppFullUrl(), '保護者専用ポータルのURL');
+    void copyTextWithToast(getParentAppFullUrl(), '保護者専用ポータルのURL', 'parent-url');
   });
 
   rootEl.querySelector('[data-action="pp-copy-family-id"]')?.addEventListener('click', () => {
-    if (FAMILY_ID) void copyTextWithToast(FAMILY_ID, '家族コード');
+    if (FAMILY_ID) void copyTextWithToast(FAMILY_ID, '家族コード', 'family-id');
   });
 
   rootEl.querySelector('[data-action="pp-copy-scanned-kid-url"]')?.addEventListener('click', () => {
     if (scannedDeviceTarget?.kidUrl) {
-      void copyTextWithToast(scannedDeviceTarget.kidUrl, '読み取ったこども用URL');
+      void copyTextWithToast(scannedDeviceTarget.kidUrl, '読み取ったこども用URL', 'scanned-kid-url');
     }
   });
 
   rootEl.querySelector('[data-testid="pp-scan-url-input"]')?.addEventListener('input', (e) => {
     deviceScanInputDraft = e.currentTarget.value;
+  });
+
+  rootEl.querySelector('[data-action="pp-clear-scan"]')?.addEventListener('click', () => {
+    deviceScanInputDraft = '';
+    scannedDeviceTarget = null;
+    clearFeedback();
+    render();
   });
 
   rootEl.querySelector('[data-action="pp-scan-url-form"]')?.addEventListener('submit', (e) => {
@@ -1284,7 +1623,7 @@ async function initAuthorizedPortal() {
     },
     onConflictState: (remoteState) => {
       stateStore.setState(remoteState);
-      statusMessage = '';
+      clearFeedback();
       errorMessage =
         'お子さま側で新しい学習記録が更新されました。最新データを読み込みましたので、必要に応じて再度操作してください。';
       render();
@@ -1315,9 +1654,7 @@ async function initAuthorizedPortal() {
     });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && activeTab === 'kanji' && selectedKanjiChar) {
-        selectedKanjiChar = null;
-        selectedKanjiSection = null;
-        render();
+        closeKanjiInspectorWithFocus();
       }
     });
     window.addEventListener('focus', () => {
