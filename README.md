@@ -1,6 +1,6 @@
 <div align="center">
 
-![かぞく×かんじステップ ヒーローバナー](docs/assets/hero-banner.svg)
+![かぞく×かんじステップ ヒーローバナー](docs/assets/hero-banner.jpg)
 
 # かぞく×かんじステップ (`kazoku-kanjistep`)
 
