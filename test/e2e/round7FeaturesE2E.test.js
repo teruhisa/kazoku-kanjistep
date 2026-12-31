@@ -482,6 +482,39 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(studyClean.hasBanner, false, 'Active study session must not show seasonal banner');
     assert.equal(studyClean.bodyAttr, null, 'Active study session must clear body seasonal attribute');
 
+    // Verify writing question automatically opens stroke-order demo inside writing-prompt-pane when answered incorrectly
+    await browser.evaluate(`(() => {
+      window.__KANJI_APP__.dispatchCommand('set_mode', { mode: 'writing' });
+      if (document.querySelector('[data-testid="stroke-order-demo"]')) {
+        window.__KANJI_APP__.dispatchCommand('next_item');
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="writing-prompt-pane"]');
+    const beforeWrongHasDemo = await browser.evaluate(`Boolean(document.querySelector('[data-testid="stroke-order-demo"]'))`);
+    const hasInlineErrBefore = await browser.evaluate(`Boolean(document.querySelector('[data-testid="inline-error-banner"]'))`);
+    assert.equal(hasInlineErrBefore, false, 'Switching to writing mode must produce zero inline error banners');
+    assert.equal(beforeWrongHasDemo, false, 'Pending writing card must not show stroke-order demo before attempt');
+
+    await browser.evaluate(`(() => {
+      const boxCount = document.querySelectorAll('[data-testid^="writing-box-"]').length || 1;
+      const slash = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
+      const boxStrokes = Array.from({ length: boxCount }, () => slash);
+      window.__KANJI_APP__.dispatchCommand('submit_writing', { boxStrokes, selfApproved: false });
+    })()`);
+    await browser.waitForSelector('[data-testid="writing-prompt-pane"] [data-testid="stroke-order-demo"]');
+    const afterWrongCheck = await browser.evaluate(`({
+      demoInPrompt: Boolean(document.querySelector('[data-testid="writing-prompt-pane"] [data-testid="stroke-order-demo"]')),
+      hasAnimatorSvg: Boolean(document.querySelector('#stroke-demo-list svg')),
+      hasRetryCheckBtn: Boolean(document.querySelector('[data-testid="check-writing-btn"]')),
+      hasTraceBtn: Boolean(document.querySelector('[data-testid="check-trace-btn"]')),
+      hasInlineErr: Boolean(document.querySelector('[data-testid="inline-error-banner"]')),
+    })`);
+    assert.equal(afterWrongCheck.demoInPrompt, true, 'Wrong writing attempt must automatically display stroke-order demo inside writing-prompt-pane');
+    assert.equal(afterWrongCheck.hasAnimatorSvg, true, 'Auto-opened stroke-order demo must mount animated SVG');
+    assert.equal(afterWrongCheck.hasRetryCheckBtn, true, 'Wrong writing attempt must keep Check button available for retry');
+    assert.equal(afterWrongCheck.hasTraceBtn, false, 'Wrong writing attempt must not show give-up-only trace check button');
+    assert.equal(afterWrongCheck.hasInlineErr, false, 'Submitting wrong writing attempt must produce zero inline error banners');
+
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
   } finally {

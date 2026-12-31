@@ -1282,6 +1282,7 @@ export function submitWritingAttempt(
         attempt: {
           ...attempt,
           status: 'correct',
+          showStrokeOrderDemo: false,
           writingResult: {
             passed: true,
             averageScore: avgScore,
@@ -1338,14 +1339,14 @@ export function submitWritingAttempt(
 
   const teacherUnlocked = nextWritingFails >= 2;
   const feedbackJa = teacherUnlocked
-    ? `おしい！${summaryJa} を おてほん（うすい赤）と見くらべて もういちど書いてみよう！`
-    : `おしい！${summaryJa} を たしかめて もう1回チャレンジしよう！（あと1回で おてほんが見られるよ）`;
+    ? `おしい！${summaryJa} を かきじゅんと おてほん（うすい赤）と見くらべて もういちど書いてみよう！`
+    : `おしい！${summaryJa} の かきじゅんを 見ながら もう1回チャレンジしよう！（あと1回で おてほん重ねも出るよ）`;
   const feedbackJaAnnotated = teacherUnlocked
-    ? `おしい！${summaryJa} を おてほん（うすい{赤|あか}）と {見|み}くらべて もういちど {書|か}いてみよう！`
-    : `おしい！${summaryJa} を たしかめて もう1{回|かい}チャレンジしよう！（あと1{回|かい}で おてほんが {見|み}られるよ）`;
+    ? `おしい！${summaryJa} を かきじゅんと おてほん（うすい{赤|あか}）と {見|み}くらべて もういちど {書|か}いてみよう！`
+    : `おしい！${summaryJa} の かきじゅんを {見|み}ながら もう1{回|かい}チャレンジしよう！（あと1{回|かい}で おてほん{重|かさ}ねも {出|で}るよ）`;
   const feedbackEn = teacherUnlocked
-    ? `${summaryEn} need adjustment — the faded Teacher Guide is now unlocked behind the grid!`
-    : `${summaryEn} need another try! (1 more try unlocks the faded Teacher Guide.)`;
+    ? `${summaryEn} need adjustment — watch the stroke order and faded Teacher Guide behind the grid!`
+    : `${summaryEn} need another try — watch the stroke order beside the grid! (1 more try unlocks the faded Teacher Guide.)`;
 
   return {
     ...state,
@@ -1360,6 +1361,7 @@ export function submitWritingAttempt(
       attempt: {
         ...attempt,
         status: 'incorrect',
+        showStrokeOrderDemo: true,
         recordedInBank: true,
         countedInDailyActivity: true,
         writingFailedAttempts: nextWritingFails,

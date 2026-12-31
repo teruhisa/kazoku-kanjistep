@@ -206,7 +206,7 @@ export function buildSduiPayload(
               descriptionJa: '1もじごとの 4×4 てんせんマス',
             },
             triesUntilTeacherGuide:
-              attempt.status === 'correct' || attempt.showStrokeOrderDemo
+              attempt.status === 'correct' || attempt.gaveUp
                 ? 0
                 : Math.max(0, 2 - writingFailedAttempts),
             boxes: writingTargets.map((target, idx) => ({
@@ -217,7 +217,7 @@ export function buildSduiPayload(
               strokeData: target.strokes,
               revealed: revealTarget,
               showTeacherOverlay: Boolean(
-                attempt.showStrokeOrderDemo ||
+                attempt.gaveUp ||
                   (attempt.status === 'correct' &&
                     attempt.writingResult?.boxes?.[idx]?.userStrokeCount > 0) ||
                   (attempt.status === 'incorrect' &&

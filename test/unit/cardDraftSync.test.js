@@ -273,3 +273,30 @@ test('createLocalStateStore.subscribeCrossTab reports reset metadata on localSto
 
   unsubscribe();
 });
+
+test('shouldClearLocalCardDrafts preserves winning writing strokes when retrying incorrect -> correct clears showStrokeOrderDemo', () => {
+  const slash = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
+  const base = createInitialAppState({ grade: 1, mode: 'writing' });
+  const wrongState = applyCommand(base, 'submit_writing', { boxStrokes: [slash, slash] });
+  const wrongPayload = buildSduiPayload(wrongState);
+  assert.equal(wrongPayload.card.attempt.status, 'incorrect');
+  assert.equal(wrongPayload.card.writingExercise.showStrokeOrderDemo, true);
+
+  // Synthetic correct retry payload where showStrokeOrderDemo flips true -> false
+  const correctPayload = {
+    ...wrongPayload,
+    card: {
+      ...wrongPayload.card,
+      attempt: {
+        ...wrongPayload.card.attempt,
+        status: 'correct',
+        canAdvance: true,
+      },
+      writingExercise: {
+        ...wrongPayload.card.writingExercise,
+        showStrokeOrderDemo: false,
+      },
+    },
+  };
+  assert.equal(shouldClearLocalCardDrafts(wrongPayload, correctPayload), false);
+});

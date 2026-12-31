@@ -63,23 +63,27 @@ test('KID-03 & KID-10: Writing fails give multi-box feedback on Try 1 (no teache
   const base = createInitialAppState({ grade: 1, mode: 'writing' }); // g1-01 学校
   const slash = [[{ x: 10, y: 10 }, { x: 90, y: 90 }]];
 
-  // Try 1 fail: visual feedback mentions BOTH Box 1 & Box 2, showTeacherOverlay stays false
+  // Try 1 fail: visual feedback mentions BOTH Box 1 & Box 2, stroke-order demo auto-opens, showTeacherOverlay stays false
   const fail1 = submitWritingAttempt(base, { boxStrokes: [slash, slash], selfApproved: true });
   assert.equal(fail1.session.attempt.status, 'incorrect');
   assert.equal(fail1.session.attempt.writingFailedAttempts, 1);
+  assert.equal(fail1.session.attempt.showStrokeOrderDemo, true);
   assert.match(fail1.session.attempt.feedbackEn, /Box 1/);
   assert.match(fail1.session.attempt.feedbackEn, /Box 2/);
   assert.match(fail1.session.attempt.feedbackEn, /1 more try unlocks/i);
   const sdui1 = buildSduiPayload(fail1);
+  assert.equal(sdui1.card.writingExercise.showStrokeOrderDemo, true);
   assert.equal(sdui1.card.writingExercise.triesUntilTeacherGuide, 1);
   assert.equal(sdui1.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false), true);
 
-  // Try 2 fail: selfApproved STILL ignored, showTeacherOverlay unlocks!
+  // Try 2 fail: selfApproved STILL ignored, stroke-order demo stays open, showTeacherOverlay unlocks!
   const fail2 = submitWritingAttempt(fail1, { boxStrokes: [slash, slash], selfApproved: true });
   assert.equal(fail2.session.attempt.status, 'incorrect');
   assert.equal(fail2.session.attempt.writingFailedAttempts, 2);
+  assert.equal(fail2.session.attempt.showStrokeOrderDemo, true);
   assert.equal(fail2.session.attempt.writingResult.selfApproved, false);
   const sdui2 = buildSduiPayload(fail2);
+  assert.equal(sdui2.card.writingExercise.showStrokeOrderDemo, true);
   assert.equal(sdui2.card.writingExercise.triesUntilTeacherGuide, 0);
   assert.equal(sdui2.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === true), true);
 

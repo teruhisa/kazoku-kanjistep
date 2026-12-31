@@ -106,7 +106,8 @@ export function shouldClearLocalCardDrafts(prevPayload, nextPayload) {
   if (prevAttempt.recordedInBank && !nextAttempt.recordedInBank) return true;
   if (
     prevPayload.card.writingExercise?.showStrokeOrderDemo &&
-    !nextPayload.card.writingExercise?.showStrokeOrderDemo
+    !nextPayload.card.writingExercise?.showStrokeOrderDemo &&
+    !(prevStatus === 'incorrect' && nextStatus === 'correct')
   ) {
     return true;
   }

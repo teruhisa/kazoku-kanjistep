@@ -958,36 +958,43 @@ function setActiveStrokeAnimatorTab(index) {
   });
 }
 
-function playAnimatorsInOrder(animators) {
+function playAnimatorsInOrder(animators, indices = null) {
   cancelStrokeSequence(animators, { stopAnimators: true });
   if (!Array.isArray(animators) || animators.length === 0) return;
+
+  const sequence =
+    Array.isArray(indices) && indices.length > 0
+      ? indices.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < animators.length)
+      : animators.map((_, idx) => idx);
+  if (sequence.length === 0) return;
 
   const token = strokeSequenceToken;
   for (const anim of animators) {
     anim.resetToStart();
   }
 
-  const playAt = (index) => {
+  const playPos = (pos) => {
     if (token !== strokeSequenceToken) return;
-    if (index >= animators.length) return;
+    if (pos >= sequence.length) return;
 
-    setActiveStrokeAnimatorTab(index);
-    const current = animators[index];
+    const animIdx = sequence[pos];
+    setActiveStrokeAnimatorTab(animIdx);
+    const current = animators[animIdx];
     current.play({
       onComplete: () => {
         if (token !== strokeSequenceToken) return;
-        if (index + 1 < animators.length) {
+        if (pos + 1 < sequence.length) {
           strokeSequenceTimerId = setTimeout(() => {
             if (token !== strokeSequenceToken) return;
             strokeSequenceTimerId = null;
-            playAt(index + 1);
+            playPos(pos + 1);
           }, 260);
         }
       },
     });
   };
 
-  playAt(0);
+  playPos(0);
 }
 
 function teardownInteractiveWidgets() {
@@ -1024,6 +1031,8 @@ function resetWritingCardState() {
   cachedBoxStrokes = [];
   padSessionKey = null;
   teacherOverlayHidden = false;
+  activeStrokeCharIdx = 0;
+  tracePracticeMessage = null;
 }
 
 function shouldShowTeacherOverlayForBox(box) {
@@ -1094,17 +1103,18 @@ function allWritingBoxesHaveStrokes() {
 
 function syncCheckWritingButtonState() {
   const checkBtn = rootEl.querySelector('[data-testid="check-writing-btn"]');
-  if (!checkBtn) return;
-
   const locked = Boolean(currentPayload?.card?.attempt?.canAdvance);
   const { drawnCount, totalBoxes, allDrawn } = getWritingBoxStrokeProgress();
-  const disabled = locked || !allDrawn;
-  checkBtn.disabled = disabled;
-  checkBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
-  if (!locked && !allDrawn) {
-    checkBtn.title = EMPTY_BOXES_CHECK_HINT;
-  } else {
-    checkBtn.removeAttribute('title');
+
+  if (checkBtn) {
+    const disabled = locked || !allDrawn;
+    checkBtn.disabled = disabled;
+    checkBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+    if (!locked && !allDrawn) {
+      checkBtn.title = EMPTY_BOXES_CHECK_HINT;
+    } else {
+      checkBtn.removeAttribute('title');
+    }
   }
 
   const hintEl = rootEl.querySelector('[data-testid="check-boxes-hint"]');
@@ -2210,23 +2220,28 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
          ${reviewPillHtml}
        </div>`;
 
-  const strokeTabsHtml = ex.showStrokeOrderDemo
-    ? ex.boxes
-        .map((box, idx) => {
-          const circled = CIRCLED_NUMBERS[idx] || `#${idx + 1}`;
-          return `
-            <button type="button"
-              class="mini-btn stroke-char-tab ${idx === activeStrokeCharIdx ? 'active' : ''}"
-              role="tab"
-              aria-selected="${idx === activeStrokeCharIdx ? 'true' : 'false'}"
-              data-action="select-stroke-char"
-              data-stroke-char-idx="${idx}"
-              data-testid="stroke-tab-${idx}">
-              ${circled} ${escapeHtml(box.char)}
-            </button>`;
-        })
-        .join('')
-    : '';
+  const demoBoxes = ex.showStrokeOrderDemo ? ex.boxes.filter((box) => Boolean(box.strokeData)) : [];
+  const safeActiveDemoIdx =
+    demoBoxes.length > 0 ? Math.max(0, Math.min(demoBoxes.length - 1, activeStrokeCharIdx)) : 0;
+  const strokeTabsHtml =
+    demoBoxes.length > 0
+      ? demoBoxes
+          .map((box, demoIdx) => {
+            const boxNum = Number.isInteger(box.boxIndex) ? box.boxIndex : demoIdx;
+            const circled = CIRCLED_NUMBERS[boxNum] || `#${boxNum + 1}`;
+            return `
+              <button type="button"
+                class="mini-btn stroke-char-tab ${demoIdx === safeActiveDemoIdx ? 'active' : ''}"
+                role="tab"
+                aria-selected="${demoIdx === safeActiveDemoIdx ? 'true' : 'false'}"
+                data-action="select-stroke-char"
+                data-stroke-char-idx="${demoIdx}"
+                data-testid="stroke-tab-${demoIdx}">
+                ${circled} ${escapeHtml(box.char)}
+              </button>`;
+          })
+          .join('')
+      : '';
 
   return `
     <main class="practice-stage writing-layout" tabindex="-1">
@@ -2241,7 +2256,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
         </div>
 
         ${
-          ex.showStrokeOrderDemo
+          demoBoxes.length > 0
             ? `<div class="stroke-demo-section is-compact-tabs" data-testid="stroke-order-demo">
                  <div class="stroke-demo-title">
                    <span data-testid="stroke-demo-heading">${renderAppIcon('brush', { size: 18 })} かきじゅん — ${escapeHtml(card.targetSurface)}</span>
@@ -2250,7 +2265,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                        ${strokeTabsHtml}
                      </div>
                      <button type="button" class="mini-btn stroke-replay-all-btn" data-action="replay-all-strokes" data-testid="replay-all-strokes-btn">
-                       ↻ ぜんぶみる 1→${ex.boxes.length}
+                       ↻ ぜんぶみる 1→${demoBoxes.length}
                      </button>
                    </div>
                  </div>
@@ -2345,7 +2360,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      つぎの ことばへ →
                    </button>
                    ${
-                     ex.showStrokeOrderDemo
+                     attempt.gaveUp && ex.showStrokeOrderDemo
                        ? `<button type="button"
                             class="btn btn-hint"
                             data-action="check-trace"
@@ -3130,15 +3145,17 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
 
   syncCheckWritingButtonState();
 
-  // Mount Stroke-by-Stroke Order Animators when learner Gave Up (compact 1-at-a-time tabs)!
+  // Mount Stroke-by-Stroke Order Animators when learner got a writing attempt wrong OR gave up!
   if (card.writingExercise.showStrokeOrderDemo) {
     const demoList = rootEl.querySelector('#stroke-demo-list');
     if (demoList) {
       const accentColor = getComputedStyle(document.body).getPropertyValue('--accent').trim() || '#C94A38';
+      const failedAnimatorIndices = [];
       card.writingExercise.boxes.forEach((box, idx) => {
         if (!box.strokeData) return;
+        const animIdx = activeAnimators.length;
         const slot = document.createElement('div');
-        slot.className = `stroke-demo-slot ${idx === activeStrokeCharIdx ? 'is-active-char' : ''}`;
+        slot.className = `stroke-demo-slot ${animIdx === activeStrokeCharIdx ? 'is-active-char' : ''}`;
         demoList.appendChild(slot);
         const animator = new KanjiStrokeAnimator(slot, box.strokeData, {
           accentColor,
@@ -3147,8 +3164,11 @@ function mountWritingWidgets(payload, { preserveStrokes = false } = {}) {
           onManualInteract: () => cancelStrokeSequence(activeAnimators, { stopAnimators: true }),
         });
         activeAnimators.push(animator);
+        if (card.attempt.status === 'incorrect' && box.evaluation && !box.evaluation.passed) {
+          failedAnimatorIndices.push(animIdx);
+        }
       });
-      playAnimatorsInOrder(activeAnimators);
+      playAnimatorsInOrder(activeAnimators, failedAnimatorIndices.length > 0 ? failedAnimatorIndices : null);
     }
   }
 }
@@ -4290,9 +4310,12 @@ function render(
     teacherOverlayHidden = false;
   } else {
     preserveWritingStrokes = true;
+    const prevHadOverlay = prevPayload?.card?.writingExercise?.boxes?.some((b) => b.showTeacherOverlay);
+    const nextHasOverlay = payload.card.writingExercise?.boxes?.some((b) => b.showTeacherOverlay);
     if (
-      !prevPayload?.card?.writingExercise?.showStrokeOrderDemo &&
-      payload.card.writingExercise?.showStrokeOrderDemo
+      (!prevPayload?.card?.writingExercise?.showStrokeOrderDemo &&
+        payload.card.writingExercise?.showStrokeOrderDemo) ||
+      (!prevHadOverlay && nextHasOverlay)
     ) {
       teacherOverlayHidden = false;
     }

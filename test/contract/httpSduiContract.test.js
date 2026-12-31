@@ -289,6 +289,7 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
     clientState = wrongWritten.clientState;
     assert.equal(wrongWritten.card.attempt.status, 'incorrect', 'QA-019: selfApproved:true on pending must NOT bypass evaluation');
     assert.equal(wrongWritten.clientState.session.attempt.writingResult.selfApproved, false);
+    assert.equal(wrongWritten.card.writingExercise.showStrokeOrderDemo, true, 'Wrong writing attempt must automatically open stroke-order demo');
     assert.equal(wrongWritten.learningBank.allGrades.writingCount, 2);
     assert.equal(
       wrongWritten.card.writingExercise.boxes.every((b) => b.showTeacherOverlay === false),
@@ -335,6 +336,7 @@ test('HTTP & stateless uibuilder.v1 SDUI contract, static allowlist security, an
       })
     ).json();
     assert.equal(written.card.attempt.status, 'correct');
+    assert.equal(written.card.writingExercise.showStrokeOrderDemo, false, 'Correct retry must clear stroke-order demo cleanly');
     const retryBankEntry = written.learningBank.entries.find((e) => e.key === 'writing:g1-02');
     assert.ok(retryBankEntry);
     assert.equal(retryBankEntry.lastReason, 'correct_after_retry', 'QA-019: Retry-then-correct must log correct_after_retry, not hint_used');
