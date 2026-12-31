@@ -45,6 +45,7 @@ import {
   isValidCatName,
   isValidCoinIconStyle,
   isValidCorgiName,
+  isValidEventMode,
   isValidHomeLayout,
   isValidKanjiDetailStyle,
   isValidParentKanjiLayout,
@@ -514,6 +515,10 @@ function validateUiPreferencesPatch(body) {
   if (body.catName !== undefined) {
     if (!isValidCatName(body.catName)) return { error: 'Invalid catName' };
     patch.catName = body.catName;
+  }
+  if (body.eventMode !== undefined) {
+    if (!isValidEventMode(body.eventMode)) return { error: 'Invalid eventMode' };
+    patch.eventMode = body.eventMode;
   }
   return { patch };
 }

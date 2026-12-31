@@ -5,6 +5,12 @@
  * and the interactive `/design-review` candidate picker page.
  */
 
+import {
+  DEFAULT_EVENT_MODE,
+  isValidEventMode,
+  sanitizeEventMode,
+} from './seasonalEvents.js';
+
 export const DEFAULT_COIN_ICON_STYLE = 'crown-gold';
 export const DEFAULT_PARENT_KANJI_LAYOUT = 'weak-first-triage';
 export const DEFAULT_KANJI_DETAIL_STYLE = 'center-modal';
@@ -343,6 +349,8 @@ export function sanitizeKanjiDetailStyle(raw, fallback = DEFAULT_KANJI_DETAIL_ST
   return isValidKanjiDetailStyle(fallback) ? fallback : DEFAULT_KANJI_DETAIL_STYLE;
 }
 
+export { DEFAULT_EVENT_MODE, isValidEventMode, sanitizeEventMode };
+
 export function sanitizeUiPreferences(raw) {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return {
@@ -353,6 +361,7 @@ export function sanitizeUiPreferences(raw) {
     homeLayout: sanitizeHomeLayout(obj.homeLayout, DEFAULT_HOME_LAYOUT),
     corgiName: sanitizeCorgiName(obj.corgiName, DEFAULT_CORGI_NAME),
     catName: sanitizeCatName(obj.catName, DEFAULT_CAT_NAME),
+    eventMode: sanitizeEventMode(obj.eventMode, DEFAULT_EVENT_MODE),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : null,
   };
 }

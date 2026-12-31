@@ -30,8 +30,14 @@ import { renderCompanionMascotSvg, renderCompanionMiniIconSvg, renderCompanionSt
 import { renderAppIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderAppLogoSvg } from './appLogo.js';
+import {
+  getSeasonalCompanionGreeting,
+  renderSeasonalHeroCorner,
+  renderSeasonalTopBanner,
+} from './seasonalDecor.js';
 import { createLearnerSyncClient } from './learnerSyncClient.js';
 import { buildFamilyApiBase, parseFamilyRoute } from '../../src/domain/familySpace.js';
+import { isValidEventMode, resolveSeasonalEvent } from '../../src/domain/seasonalEvents.js';
 import { sanitizeUiPreferences } from '../../src/domain/uiPreferences.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
 import {
@@ -63,6 +69,17 @@ const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 const EMBED_MODE = urlParams.get('embed') === '1';
 const PREVIEW_MODE = urlParams.get('preview') === '1';
 const BUILDER_MODE = urlParams.get('builder') === '1';
+const RAW_URL_EVENT = urlParams.get('event');
+const URL_EVENT_PREVIEW = RAW_URL_EVENT && isValidEventMode(RAW_URL_EVENT) ? RAW_URL_EVENT : null;
+
+function getActiveHomeSeasonalEvent() {
+  if (EMBED_MODE) return null;
+  const effectiveMode = URL_EVENT_PREVIEW || uiPrefs.eventMode || 'auto';
+  return resolveSeasonalEvent({
+    dateKey: toLocalDateKey(),
+    eventMode: effectiveMode,
+  });
+}
 const ISOLATED_MODE = EMBED_MODE || PREVIEW_MODE;
 const LOCKED_DESIGN = urlParams.get('design') || null;
 const INITIAL_GRADE_OVERRIDE = urlParams.get('grade');
@@ -133,7 +150,8 @@ async function refreshUiPreferencesFromServer() {
       nextPrefs.parentKanjiLayout !== uiPrefs.parentKanjiLayout ||
       nextPrefs.homeLayout !== uiPrefs.homeLayout ||
       nextPrefs.corgiName !== uiPrefs.corgiName ||
-      nextPrefs.catName !== uiPrefs.catName;
+      nextPrefs.catName !== uiPrefs.catName ||
+      nextPrefs.eventMode !== uiPrefs.eventMode;
     uiPrefs = nextPrefs;
     try {
       window.localStorage?.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
@@ -2542,7 +2560,34 @@ function renderHomeScreen(payload) {
   }
 
   const homeLayoutSlug = uiPrefs.homeLayout || 'bento-split';
-  const companionBottomHtml = renderCompanionBuddy(payload.companion, grade, { isHome: true });
+  const seasonalEvent = getActiveHomeSeasonalEvent();
+  const seasonalGreeting = seasonalEvent
+    ? getSeasonalCompanionGreeting(seasonalEvent, payload.companion?.mode)
+    : '';
+  const homeCompanion =
+    seasonalGreeting && payload.companion?.active
+      ? {
+          ...payload.companion,
+          homeSpeechJa: seasonalGreeting,
+          homeSpeechJaAnnotated: seasonalGreeting,
+          speechJa: seasonalGreeting,
+          speechJaAnnotated: seasonalGreeting,
+        }
+      : payload.companion;
+  const companionBottomHtml = renderCompanionBuddy(homeCompanion, grade, { isHome: true });
+  const todayKeyForBanner = toLocalDateKey();
+  const baseBannerYear = Number(todayKeyForBanner.slice(0, 4)) || new Date().getFullYear();
+  const baseBannerMonth = Number(todayKeyForBanner.slice(5, 7)) || 1;
+  const bannerYear =
+    seasonalEvent?.id === 'new-year' && baseBannerMonth === 12 ? baseBannerYear + 1 : baseBannerYear;
+  const seasonalTopBannerHtml = seasonalEvent
+    ? renderSeasonalTopBanner(seasonalEvent, {
+        year: bannerYear,
+      })
+    : '';
+  const seasonalCornerHtml = seasonalEvent ? renderSeasonalHeroCorner(seasonalEvent) : '';
+  const seasonalAttr = seasonalEvent ? ` data-seasonal-event="${escapeHtml(seasonalEvent.id)}"` : '';
+  const heroSeasonalClass = seasonalEvent ? ' has-seasonal-event' : '';
 
   const dailyProgressCardHtml = `
     <div class="home-daily-card ${daily.dailyLimitReached ? 'is-complete' : ''}" data-testid="home-daily-progress">
@@ -2638,8 +2683,10 @@ function renderHomeScreen(payload) {
 
   if (homeLayoutSlug === 'cockpit-strip') {
     return `
-      <main class="home-screen home-layout-cockpit-strip" data-testid="home-screen" data-home-layout="cockpit-strip" tabindex="-1">
-        <section class="card home-cockpit-top">
+      <main class="home-screen home-layout-cockpit-strip" data-testid="home-screen" data-home-layout="cockpit-strip"${seasonalAttr} tabindex="-1">
+        ${seasonalTopBannerHtml}
+        <section class="card home-cockpit-top${heroSeasonalClass}">
+          ${seasonalCornerHtml}
           ${brandHeadHtml}
           ${dailyProgressCardHtml}
         </section>
@@ -2656,9 +2703,11 @@ function renderHomeScreen(payload) {
 
   if (homeLayoutSlug === 'poster-columns') {
     return `
-      <main class="home-screen home-layout-poster-columns" data-testid="home-screen" data-home-layout="poster-columns" tabindex="-1">
+      <main class="home-screen home-layout-poster-columns" data-testid="home-screen" data-home-layout="poster-columns"${seasonalAttr} tabindex="-1">
+        ${seasonalTopBannerHtml}
         <div class="home-horizontal-split is-equal">
-          <section class="card home-hero-card">
+          <section class="card home-hero-card${heroSeasonalClass}">
+            ${seasonalCornerHtml}
             ${brandHeadHtml}
             ${dailyProgressCardHtml}
             <div class="home-cta-area" data-testid="home-primary-cta-area">
@@ -2676,9 +2725,11 @@ function renderHomeScreen(payload) {
 
   // Default: 案1 `bento-split` (Left = Start/Daily Progress, Right = Today's Stats + Bottom Companion)
   return `
-    <main class="home-screen home-layout-bento-split" data-testid="home-screen" data-home-layout="bento-split" tabindex="-1">
+    <main class="home-screen home-layout-bento-split" data-testid="home-screen" data-home-layout="bento-split"${seasonalAttr} tabindex="-1">
+      ${seasonalTopBannerHtml}
       <div class="home-horizontal-split">
-        <section class="card home-hero-card">
+        <section class="card home-hero-card${heroSeasonalClass}">
+          ${seasonalCornerHtml}
           ${brandHeadHtml}
           ${dailyProgressCardHtml}
           <div class="home-cta-area" data-testid="home-primary-cta-area">
@@ -3297,8 +3348,12 @@ function wireEvents(payload) {
         petCheerTimerId = null;
         buddy.classList.remove('is-petted');
         if (speechJaEl) {
+          const activeHomeSeasonal = isHome ? getActiveHomeSeasonalEvent() : null;
+          const seasonalSpeech = activeHomeSeasonal
+            ? getSeasonalCompanionGreeting(activeHomeSeasonal, companion.mode)
+            : '';
           const restSpeech = isHome
-            ? companion.homeSpeechJaAnnotated || companion.homeSpeechJa
+            ? seasonalSpeech || companion.homeSpeechJaAnnotated || companion.homeSpeechJa
             : companion.speechJaAnnotated || companion.speechJa;
           speechJaEl.innerHTML = renderUiJa(restSpeech, grade);
         }
@@ -4263,6 +4318,12 @@ function render(
   document.body.dataset.mode = isHomeView ? 'home' : activeMode;
   document.body.dataset.view = isHomeView ? 'home' : 'study';
   document.body.dataset.companion = EMBED_MODE ? 'none' : payload.companion?.mode || 'none';
+  const activeHomeEvent = isHomeView ? getActiveHomeSeasonalEvent() : null;
+  if (activeHomeEvent) {
+    document.body.dataset.homeSeasonalEvent = activeHomeEvent.id;
+  } else {
+    delete document.body.dataset.homeSeasonalEvent;
+  }
   if (!isHomeView && activeMode === 'writing') {
     try {
       window.getSelection?.()?.removeAllRanges?.();

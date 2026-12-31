@@ -7097,3 +7097,214 @@ body.pk-modal-open {
 .reward-badge-icon {
   vertical-align: middle;
 }
+
+
+/* ==========================================================================
+   Seasonal Event Mode — Pluggable 4-Slot Home Screen Decorations
+   Strictly scoped to Home Screen (`body[data-home-seasonal-event]` & `.se-*`).
+   ========================================================================== */
+.se-top-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  margin-bottom: 12px;
+  border: 1.5px solid #F59E0B;
+  background: linear-gradient(135deg, #FFFFFF 0%, #FFFBEB 65%, #FFE4E6 100%);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+.se-top-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.se-banner-svg {
+  flex-shrink: 0;
+  display: block;
+}
+
+.se-top-banner-copy {
+  min-width: 0;
+}
+
+.se-top-banner-title {
+  font-size: 15.5px;
+  font-weight: 900;
+  color: #0F172A;
+  line-height: 1.3;
+}
+
+.se-top-banner-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+  margin-top: 2px;
+}
+
+.se-top-banner-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 900;
+  background: #FEF3C7;
+  border: 1.5px solid #D97706;
+  color: #92400E;
+  white-space: nowrap;
+}
+
+.home-hero-card.has-seasonal-event,
+.home-cockpit-top.has-seasonal-event {
+  position: relative;
+  overflow: hidden;
+}
+
+.se-hero-corner {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  pointer-events: none;
+  opacity: 0.9;
+  z-index: 1;
+}
+
+@media (max-width: 560px) {
+  .se-top-banner {
+    padding: 9px 12px;
+    gap: 8px;
+  }
+  .se-banner-svg {
+    width: 58px;
+    height: 34px;
+  }
+  .se-top-banner-title {
+    font-size: 14px;
+  }
+  .se-top-banner-sub {
+    font-size: 11px;
+  }
+  .se-top-banner-badge {
+    font-size: 11px;
+    padding: 4px 10px;
+  }
+  .se-hero-corner {
+    width: 56px;
+    height: 32px;
+    top: 6px;
+    right: 8px;
+  }
+}
+
+/* Event 1: お正月 (案B：わモダン・富士山＆金箔ふぶき) */
+body[data-home-seasonal-event="new-year"] {
+  background:
+    radial-gradient(circle at 12% 16%, rgba(251, 191, 36, 0.22) 0 4px, transparent 5px),
+    radial-gradient(circle at 86% 12%, rgba(244, 63, 94, 0.18) 0 4px, transparent 5px),
+    radial-gradient(circle at 74% 82%, rgba(251, 191, 36, 0.22) 0 5px, transparent 6px),
+    radial-gradient(circle at 22% 86%, rgba(251, 113, 133, 0.16) 0 4px, transparent 5px),
+    linear-gradient(180deg, #FFFDF9 0%, #FDF2F8 52%, #FEF9C3 100%);
+}
+.home-screen[data-seasonal-event="new-year"] .home-hero-card,
+.home-screen[data-seasonal-event="new-year"] .home-cockpit-top { border-color: #F59E0B; background: linear-gradient(180deg, #FFFFFF 0%, #FFFBEB 100%); }
+.home-screen[data-seasonal-event="new-year"] .home-summary-card { border-color: #FDE68A; }
+.home-screen[data-seasonal-event="new-year"] .companion-buddy { border-color: #F59E0B; background: linear-gradient(135deg, #FFFBEB 0%, #FFF1F2 100%); }
+.home-screen[data-seasonal-event="new-year"] .home-primary-cta { background: linear-gradient(135deg, #1E3A8A 0%, #B91C1C 100%); border-color: #991B1B; }
+
+/* Event 2: 節分 */
+body[data-home-seasonal-event="setsubun"] { background: linear-gradient(180deg, #FFFBEB 0%, #FFEDD5 55%, #FEF3C7 100%); }
+.se-theme-setsubun { border-color: #F59E0B; background: linear-gradient(135deg, #FFFBEB 0%, #FFEDD5 100%); }
+.se-theme-setsubun .se-top-banner-badge { background: #FEF3C7; border-color: #D97706; color: #9A3412; }
+.home-screen[data-seasonal-event="setsubun"] .home-hero-card,
+.home-screen[data-seasonal-event="setsubun"] .home-cockpit-top { border-color: #F59E0B; }
+.home-screen[data-seasonal-event="setsubun"] .home-primary-cta { background: linear-gradient(135deg, #D97706 0%, #EA580C 100%); border-color: #C2410C; }
+
+/* Event 3: 旧正月（春節） */
+body[data-home-seasonal-event="lunar-new-year"] { background: linear-gradient(180deg, #FFF5F5 0%, #FEE2E2 45%, #FEF9C3 100%); }
+.se-theme-lunar-new-year { border-color: #EF4444; background: linear-gradient(135deg, #FEF2F2 0%, #FFFBEB 100%); }
+.se-theme-lunar-new-year .se-top-banner-badge { background: #DC2626; border-color: #FBBF24; color: #FEF3C7; }
+.home-screen[data-seasonal-event="lunar-new-year"] .home-hero-card,
+.home-screen[data-seasonal-event="lunar-new-year"] .home-cockpit-top { border-color: #EF4444; background: linear-gradient(180deg, #FFFFFF 0%, #FFFBEB 100%); }
+.home-screen[data-seasonal-event="lunar-new-year"] .home-summary-card { border-color: #FCD34D; }
+.home-screen[data-seasonal-event="lunar-new-year"] .home-primary-cta { background: linear-gradient(135deg, #B91C1C 0%, #D97706 100%); border-color: #991B1B; }
+
+/* Event 4: バレンタイン */
+body[data-home-seasonal-event="valentine"] { background: linear-gradient(180deg, #FFF5F9 0%, #FCE7F3 55%, #FFF7ED 100%); }
+.se-theme-valentine { border-color: #F472B6; background: linear-gradient(135deg, #FFFFFF 0%, #FCE7F3 100%); }
+.se-theme-valentine .se-top-banner-badge { background: #FCE7F3; border-color: #DB2777; color: #9D174D; }
+.home-screen[data-seasonal-event="valentine"] .home-hero-card,
+.home-screen[data-seasonal-event="valentine"] .home-cockpit-top { border-color: #F472B6; background: linear-gradient(180deg, #FFFFFF 0%, #FDF2F8 100%); }
+.home-screen[data-seasonal-event="valentine"] .home-summary-card { border-color: #FBCFE8; }
+.home-screen[data-seasonal-event="valentine"] .companion-buddy { border-color: #F472B6; background: linear-gradient(135deg, #FDF2F8 0%, #FFF7ED 100%); }
+.home-screen[data-seasonal-event="valentine"] .home-primary-cta { background: linear-gradient(135deg, #DB2777 0%, #E11D48 100%); border-color: #BE185D; }
+
+/* Event 5: ひなまつり */
+body[data-home-seasonal-event="hinamatsuri"] { background: linear-gradient(180deg, #FFF1F2 0%, #FFFFFF 48%, #ECFDF5 100%); }
+.se-theme-hinamatsuri { border-color: #F9A8D4; background: linear-gradient(135deg, #FFF1F2 0%, #FFFFFF 55%, #ECFDF5 100%); }
+.se-theme-hinamatsuri .se-top-banner-badge { background: #FCE7F3; border-color: #EC4899; color: #9D174D; }
+.home-screen[data-seasonal-event="hinamatsuri"] .home-hero-card,
+.home-screen[data-seasonal-event="hinamatsuri"] .home-cockpit-top { border-color: #F9A8D4; }
+.home-screen[data-seasonal-event="hinamatsuri"] .home-primary-cta { background: linear-gradient(135deg, #EC4899 0%, #DB2777 100%); border-color: #BE185D; }
+
+/* Event 6: さくら・新学期 */
+body[data-home-seasonal-event="sakura"] { background: linear-gradient(180deg, #FFF5F8 0%, #FFE4E6 55%, #FFFDF9 100%); }
+.se-theme-sakura { border-color: #FBCFE8; background: linear-gradient(135deg, #FFFFFF 0%, #FFE4E6 100%); }
+.se-theme-sakura .se-top-banner-badge { background: #FFE4E6; border-color: #F43F5E; color: #9F1239; }
+.home-screen[data-seasonal-event="sakura"] .home-hero-card,
+.home-screen[data-seasonal-event="sakura"] .home-cockpit-top { border-color: #F9A8D4; }
+.home-screen[data-seasonal-event="sakura"] .home-primary-cta { background: linear-gradient(135deg, #F43F5E 0%, #EC4899 100%); border-color: #E11D48; }
+
+/* Event 7: こどもの日 */
+body[data-home-seasonal-event="kodomo-no-hi"] { background: linear-gradient(180deg, #E0F2FE 0%, #F0F9FF 52%, #ECFDF5 100%); }
+.se-theme-kodomo-no-hi { border-color: #7DD3FC; background: linear-gradient(135deg, #E0F2FE 0%, #ECFDF5 100%); }
+.se-theme-kodomo-no-hi .se-top-banner-badge { background: #E0F2FE; border-color: #0284C7; color: #075985; }
+.home-screen[data-seasonal-event="kodomo-no-hi"] .home-hero-card,
+.home-screen[data-seasonal-event="kodomo-no-hi"] .home-cockpit-top { border-color: #38BDF8; }
+.home-screen[data-seasonal-event="kodomo-no-hi"] .home-primary-cta { background: linear-gradient(135deg, #0284C7 0%, #0D9488 100%); border-color: #0369A1; }
+
+/* Event 8: 七夕 */
+body[data-home-seasonal-event="tanabata"] { background: linear-gradient(180deg, #EEF2FF 0%, #E0E7FF 52%, #F0F9FF 100%); }
+.se-theme-tanabata { border-color: #A5B4FC; background: linear-gradient(135deg, #EEF2FF 0%, #E0F2FE 100%); }
+.se-theme-tanabata .se-top-banner-badge { background: #E0E7FF; border-color: #4F46E5; color: #3730A3; }
+.home-screen[data-seasonal-event="tanabata"] .home-hero-card,
+.home-screen[data-seasonal-event="tanabata"] .home-cockpit-top { border-color: #818CF8; }
+.home-screen[data-seasonal-event="tanabata"] .home-primary-cta { background: linear-gradient(135deg, #4F46E5 0%, #0284C7 100%); border-color: #4338CA; }
+
+/* Event 9: なつまつり */
+body[data-home-seasonal-event="summer-festival"] { background: linear-gradient(180deg, #FFF7ED 0%, #E0F2FE 55%, #FEF3C7 100%); }
+.se-theme-summer-festival { border-color: #FDBA74; background: linear-gradient(135deg, #FFF7ED 0%, #E0F2FE 100%); }
+.se-theme-summer-festival .se-top-banner-badge { background: #FFEDD5; border-color: #EA580C; color: #9A3412; }
+.home-screen[data-seasonal-event="summer-festival"] .home-hero-card,
+.home-screen[data-seasonal-event="summer-festival"] .home-cockpit-top { border-color: #FB923C; }
+.home-screen[data-seasonal-event="summer-festival"] .home-primary-cta { background: linear-gradient(135deg, #EA580C 0%, #E11D48 100%); border-color: #C2410C; }
+
+/* Event 10: お月見 */
+body[data-home-seasonal-event="otsukimi"] { background: linear-gradient(180deg, #FEFCE8 0%, #EEF2FF 55%, #FEF9C3 100%); }
+.se-theme-otsukimi { border-color: #FCD34D; background: linear-gradient(135deg, #FEFCE8 0%, #EEF2FF 100%); }
+.se-theme-otsukimi .se-top-banner-badge { background: #FEF3C7; border-color: #B45309; color: #92400E; }
+.home-screen[data-seasonal-event="otsukimi"] .home-hero-card,
+.home-screen[data-seasonal-event="otsukimi"] .home-cockpit-top { border-color: #F59E0B; }
+.home-screen[data-seasonal-event="otsukimi"] .home-primary-cta { background: linear-gradient(135deg, #4338CA 0%, #B45309 100%); border-color: #3730A3; }
+
+/* Event 11: ハロウィン */
+body[data-home-seasonal-event="halloween"] { background: linear-gradient(180deg, #FAF5FF 0%, #FFEDD5 55%, #F3E8FF 100%); }
+.se-theme-halloween { border-color: #C4B5FD; background: linear-gradient(135deg, #FAF5FF 0%, #FFF7ED 100%); }
+.se-theme-halloween .se-top-banner-badge { background: #FFEDD5; border-color: #EA580C; color: #9A3412; }
+.home-screen[data-seasonal-event="halloween"] .home-hero-card,
+.home-screen[data-seasonal-event="halloween"] .home-cockpit-top { border-color: #A78BFA; }
+.home-screen[data-seasonal-event="halloween"] .home-primary-cta { background: linear-gradient(135deg, #7C3AED 0%, #EA580C 100%); border-color: #6D28D9; }
+
+/* Event 12: クリスマス */
+body[data-home-seasonal-event="christmas"] { background: linear-gradient(180deg, #F0FDF4 0%, #FFF1F2 55%, #ECFDF5 100%); }
+.se-theme-christmas { border-color: #86EFAC; background: linear-gradient(135deg, #F0FDF4 0%, #FFF1F2 100%); }
+.se-theme-christmas .se-top-banner-badge { background: #DCFCE7; border-color: #15803D; color: #166534; }
+.home-screen[data-seasonal-event="christmas"] .home-hero-card,
+.home-screen[data-seasonal-event="christmas"] .home-cockpit-top { border-color: #4ADE80; }
+.home-screen[data-seasonal-event="christmas"] .home-primary-cta { background: linear-gradient(135deg, #15803D 0%, #B91C1C 100%); border-color: #166534; }

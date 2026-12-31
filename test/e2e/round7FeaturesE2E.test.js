@@ -441,6 +441,47 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     const rewardsAfterUndo = await browser.evaluate(`document.querySelectorAll('[data-action="pp-delete-reward"]').length`);
     assert.equal(rewardsAfterUndo, rewardsBefore, 'Clicking Undo in toast must restore deleted reward');
 
+    // Verify Seasonal Event Mode: Settings card, 12-event annual catalog, pinning New Year syncs live to Kid Home & clears during study
+    await browser.evaluate(`document.querySelector('[data-testid="pp-tab-settings"]').click()`);
+    await browser.waitForSelector('[data-testid="pp-seasonal-events"]');
+    await browser.evaluate(`document.querySelector('[data-testid="pp-toggle-event-catalog"]').click()`);
+    await browser.waitForSelector('[data-testid="pp-event-annual-catalog"]');
+    const annualTileCount = await browser.evaluate(`document.querySelectorAll('[data-testid^="pp-event-tile-"]').length`);
+    assert.equal(annualTileCount, 12, 'Parent Portal annual event catalog must list all 12 seasonal events');
+
+    await browser.evaluate(`document.querySelector('[data-testid="pp-event-apply-new-year"]').click()`);
+    await sleep(250);
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="seasonal-event-banner"], [data-action="go-home"]');
+    await browser.evaluate(`(() => {
+      if (!document.querySelector('[data-testid="seasonal-event-banner"]')) {
+        document.querySelector('[data-action="go-home"]')?.click();
+      }
+    })()`);
+    await browser.waitForSelector('[data-testid="seasonal-event-banner"]');
+    const kidHomeEvent = await browser.evaluate(`(() => {
+      const banner = document.querySelector('[data-testid="seasonal-event-banner"]');
+      const speech = document.querySelector('[data-testid="companion-speech-ja"]')?.textContent || '';
+      return {
+        eventId: banner?.dataset.seasonalEvent || null,
+        bodyAttr: document.body.dataset.homeSeasonalEvent || null,
+        hasNewYearGreeting: speech.includes('あけまして'),
+      };
+    })()`);
+    assert.equal(kidHomeEvent.eventId, 'new-year', 'Kid Home must render pinned New Year seasonal banner');
+    assert.equal(kidHomeEvent.bodyAttr, 'new-year', 'Kid Home body must apply seasonal theme attribute');
+    assert.equal(kidHomeEvent.hasNewYearGreeting, true, 'Kid Home mascot must display New Year greeting');
+
+    // Entering active study session must clear seasonal home decoration for distraction-free focus
+    await browser.evaluate(`document.querySelector('[data-testid="home-start-session-btn"], [data-testid="home-resume-session-btn"]').click()`);
+    await sleep(200);
+    const studyClean = await browser.evaluate(`({
+      hasBanner: Boolean(document.querySelector('[data-testid="seasonal-event-banner"]')),
+      bodyAttr: document.body.dataset.homeSeasonalEvent || null,
+    })`);
+    assert.equal(studyClean.hasBanner, false, 'Active study session must not show seasonal banner');
+    assert.equal(studyClean.bodyAttr, null, 'Active study session must clear body seasonal attribute');
+
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
   } finally {

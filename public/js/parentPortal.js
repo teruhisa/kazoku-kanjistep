@@ -17,6 +17,16 @@ import { renderQrCodeSvg } from '../../src/domain/qrCode.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 import { buildMonthCalendar, toLocalDateKey } from '../../src/domain/streakCalendar.js';
 import {
+  DEFAULT_EVENT_MODE,
+  findDayBeforeEvent,
+  findScheduledEventForDate,
+  getAnnualEventSchedule,
+  getNextScheduledEvent,
+  getSeasonalEventById,
+  resolveSeasonalEvent,
+  sanitizeEventMode,
+} from '../../src/domain/seasonalEvents.js';
+import {
   DEFAULT_APP_LOGO_STYLE,
   DEFAULT_COIN_ICON_STYLE,
   DEFAULT_PARENT_KANJI_LAYOUT,
@@ -30,6 +40,12 @@ import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderChubbyCatSvg, renderRedWhiteCorgiSvg } from './companionMascot.js';
 import { renderKanjiTileGridInner, renderParentKanjiCoverageView } from './parentKanjiView.js';
 import { createQrScannerController } from './qrScanner.js';
+import {
+  getSeasonalCompanionGreeting,
+  renderSeasonalBannerIconSvg,
+  renderSeasonalHeroCorner,
+  renderSeasonalTopBanner,
+} from './seasonalDecor.js';
 
 const rootEl = document.getElementById('parent-portal-root');
 const REWARD_ICON_OPTIONS = Object.freeze(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬']);
@@ -100,6 +116,9 @@ let deviceScannerStatus = '';
 let deviceScannerError = '';
 let deviceScanInputDraft = '';
 let scannedDeviceTarget = null; // { familyId, familyName, kidUrl, parentUrl, role, isLocalUrl }
+let previewSeasonalEventId = '';
+let showAnnualEventCatalog = false;
+let eventModeSaveSeq = 0;
 
 const nowKey = toLocalDateKey();
 const [initYear, initMonth] = nowKey.split('-').map(Number);
@@ -138,14 +157,61 @@ async function fetchUiPreferences() {
         next.kanjiDetailStyle !== uiPrefs.kanjiDetailStyle ||
         next.appLogoStyle !== uiPrefs.appLogoStyle ||
         next.corgiName !== uiPrefs.corgiName ||
-        next.catName !== uiPrefs.catName;
+        next.catName !== uiPrefs.catName ||
+        next.eventMode !== uiPrefs.eventMode;
       uiPrefs = next;
+      try {
+        window.localStorage?.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
+      } catch {
+        // ignore
+      }
       return changed;
     }
   } catch {
     // offline fallback
   }
   return false;
+}
+
+async function saveEventModePreference(nextMode, successMessage) {
+  const sanitized = sanitizeEventMode(nextMode, DEFAULT_EVENT_MODE);
+  const reqSeq = ++eventModeSaveSeq;
+  clearFeedback();
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (FAMILY_ID && activeParentKey) {
+      headers['X-Parent-Key'] = activeParentKey;
+    }
+    const res = await fetch(`${FAMILY_API_BASE}/ui-preferences`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ eventMode: sanitized }),
+    });
+    const data = await res.json().catch(() => null);
+    if (reqSeq !== eventModeSaveSeq) return false;
+    if (!res.ok || !data?.preferences) {
+      errorMessage =
+        res.status === 401 || res.status === 403
+          ? '保護者認証の有効期限が切れました。保護者URLから開き直してください。'
+          : data?.error || 'イベントモードの保存に失敗しました。';
+      render();
+      return false;
+    }
+    uiPrefs = sanitizeUiPreferences(data.preferences);
+    try {
+      window.localStorage?.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
+    } catch {
+      // ignore
+    }
+    if (successMessage) setToast(successMessage);
+    render();
+    return true;
+  } catch {
+    if (reqSeq !== eventModeSaveSeq) return false;
+    errorMessage = '通信エラーのためイベントモードを保存できませんでした。';
+    render();
+    return false;
+  }
 }
 
 function setToast(message, { undoReward = null } = {}) {
@@ -797,6 +863,8 @@ function renderSettingsTab(payload) {
       </div>
     </div>
 
+    ${renderSeasonalEventsCard(payload)}
+
     <div class="pp-card">
       <h2>${renderAppIcon('book', { size: 22 })} 出題ルール・書きとり設定</h2>
       <div class="pp-setting-rows">
@@ -835,6 +903,189 @@ function renderSettingsTab(payload) {
           </div>
         </div>
       </div>
+    </div>`;
+}
+
+function renderSeasonalEventsCard(payload) {
+  const todayKey = toLocalDateKey();
+  const todayYear = Number(todayKey.slice(0, 4)) || new Date().getFullYear();
+  const todayMonth = Number(todayKey.slice(5, 7)) || 1;
+  const currentMode = sanitizeEventMode(uiPrefs.eventMode, DEFAULT_EVENT_MODE);
+  const activeAutoEvent = findScheduledEventForDate(todayKey);
+  const activeResolvedEvent = resolveSeasonalEvent({ dateKey: todayKey, eventMode: currentMode });
+  const dayBefore = findDayBeforeEvent(todayKey);
+  const nextUpcoming = getNextScheduledEvent(todayKey);
+  const scheduleYear = todayMonth === 12 && dayBefore?.event?.id === 'new-year' ? todayYear + 1 : todayYear;
+  const annualSchedule = getAnnualEventSchedule(scheduleYear);
+
+  const selectedPreviewEvent =
+    (previewSeasonalEventId && getSeasonalEventById(previewSeasonalEventId)) ||
+    dayBefore?.event ||
+    activeResolvedEvent ||
+    nextUpcoming?.event ||
+    annualSchedule[0]?.event;
+
+  const previewScheduleItem = annualSchedule.find((entry) => entry.event.id === selectedPreviewEvent?.id);
+  const previewYear =
+    selectedPreviewEvent?.id === 'new-year' && todayMonth === 12 ? todayYear + 1 : scheduleYear;
+  const companionMode = payload.companion?.mode === 'corgi' ? 'corgi' : 'cat';
+  const buddySvg = companionMode === 'corgi' ? renderRedWhiteCorgiSvg('study') : renderChubbyCatSvg('study');
+  const buddyName = companionMode === 'corgi' ? uiPrefs.corgiName || 'こむぎ' : uiPrefs.catName || 'もこ';
+  const previewGreeting = selectedPreviewEvent
+    ? getSeasonalCompanionGreeting(selectedPreviewEvent, companionMode)
+    : '';
+  const kidPreviewHref = selectedPreviewEvent
+    ? `${getKidAppHref()}?event=${encodeURIComponent(selectedPreviewEvent.id)}`
+    : getKidAppHref();
+
+  let modeStatusLabel = '通常デザイン';
+  if (currentMode === 'off') {
+    modeStatusLabel = 'オフ（通常デザイン）';
+  } else if (currentMode === 'auto') {
+    modeStatusLabel = activeAutoEvent
+      ? `自動：${activeAutoEvent.labelJa} を表示中`
+      : nextUpcoming
+        ? `自動：通常（次は ${nextUpcoming.event.labelJa}・${nextUpcoming.displayRangeJa}）`
+        : '自動（時期に合わせる）';
+  } else if (activeResolvedEvent) {
+    modeStatusLabel = `固定表示中：${activeResolvedEvent.labelJa}`;
+  }
+
+  return `
+    <div class="pp-card" data-testid="pp-seasonal-events">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+        <h2 style="margin:0;">${renderAppIcon('sparkle', { size: 22 })} 季節イベントモード（ホーム画面デコレーション）</h2>
+        <span class="pp-sync-pill" data-testid="pp-event-status-pill">${escapeHtml(modeStatusLabel)}</span>
+      </div>
+      <p style="margin:0 0 12px;font-size:13px;color:#475569;">
+        時期に合わせて<strong>ホーム画面のみ</strong>を季節デザインに変更します（問題画面は集中しやすい通常表示のままです）。
+      </p>
+
+      ${
+        dayBefore
+          ? `<div class="pp-event-tomorrow-banner" data-testid="pp-event-day-before-banner">
+               <div>
+                 <strong style="font-size:14px;color:#9A3412;display:block;">
+                   あした開始（前日プレビュー）：${escapeHtml(dayBefore.event.labelJa)}（${escapeHtml(dayBefore.displayRangeJa)}）
+                 </strong>
+                 <small style="font-size:12px;color:#7C2D12;">
+                   ${
+                     currentMode === 'off'
+                       ? `「${escapeHtml(dayBefore.event.designNameJa)}」が予定されています（現在オフ設定のため自動表示されません）。`
+                       : currentMode === dayBefore.event.id
+                         ? `「${escapeHtml(dayBefore.event.designNameJa)}」を現在ホーム画面に先行表示中です。`
+                         : `「${escapeHtml(dayBefore.event.designNameJa)}」があしたから自動表示されます。事前にデザインを確認できます。`
+                   }
+                 </small>
+               </div>
+               <div style="display:flex;flex-wrap:wrap;gap:6px;">
+                 <button type="button" class="mini-btn" data-action="pp-preview-event" data-event-id="${escapeHtml(dayBefore.event.id)}" data-testid="pp-event-day-before-preview-btn">前日プレビュー</button>
+                 ${
+                   currentMode === dayBefore.event.id
+                     ? '<button type="button" class="btn" data-action="pp-set-event-mode" data-event-mode="auto" data-testid="pp-event-day-before-auto-btn">自動に戻す</button>'
+                     : `<button type="button" class="btn btn-primary" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(dayBefore.event.id)}" data-testid="pp-event-day-before-apply-btn">今から表示する</button>`
+                 }
+               </div>
+             </div>`
+          : ''
+      }
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;" role="group" aria-label="イベントモード設定">
+        <button type="button"
+          class="btn ${currentMode === 'auto' ? 'btn-primary' : ''}"
+          data-action="pp-set-event-mode"
+          data-event-mode="auto"
+          data-testid="pp-event-mode-auto"
+          aria-pressed="${currentMode === 'auto' ? 'true' : 'false'}">
+          自動（時期に合わせる）
+        </button>
+        <button type="button"
+          class="btn ${currentMode === 'off' ? 'btn-primary' : ''}"
+          data-action="pp-set-event-mode"
+          data-event-mode="off"
+          data-testid="pp-event-mode-off"
+          aria-pressed="${currentMode === 'off' ? 'true' : 'false'}">
+          オフ（通常デザイン）
+        </button>
+        <button type="button"
+          class="btn"
+          data-action="pp-toggle-event-catalog"
+          data-testid="pp-toggle-event-catalog"
+          aria-expanded="${showAnnualEventCatalog ? 'true' : 'false'}">
+          ${showAnnualEventCatalog ? '1年間イベント一覧を閉じる ▲' : `1年間の全12イベントを見る（${scheduleYear}年） ▼`}
+        </button>
+      </div>
+
+      ${
+        selectedPreviewEvent
+          ? `<div class="pp-event-preview-stage" data-testid="pp-event-preview-stage" data-preview-event="${escapeHtml(selectedPreviewEvent.id)}">
+               <div class="pp-event-preview-head">
+                 <span>
+                   プレビュー：<strong>${escapeHtml(selectedPreviewEvent.labelJa)}</strong>
+                   （${escapeHtml(previewScheduleItem?.displayRangeJa || selectedPreviewEvent.shortPeriodJa)}）
+                   ・${escapeHtml(selectedPreviewEvent.designNameJa)}
+                 </span>
+                 <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                   <a class="mini-btn" href="${escapeHtml(kidPreviewHref)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;" data-testid="pp-event-live-preview-link">実画面でプレビュー →</a>
+                   ${
+                     currentMode === selectedPreviewEvent.id
+                       ? '<button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="auto">自動に戻す</button>'
+                       : `<button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(selectedPreviewEvent.id)}" data-testid="pp-event-pin-preview">このイベントを表示</button>`
+                   }
+                 </div>
+               </div>
+               ${renderSeasonalTopBanner(selectedPreviewEvent, { year: previewYear })}
+               <div class="pp-event-preview-mini-grid">
+                 <div class="pp-event-mini-hero" style="border-color:${escapeHtml(selectedPreviewEvent.palette.cardBorder)};background:${escapeHtml(selectedPreviewEvent.palette.bgTint)};">
+                   ${renderSeasonalHeroCorner(selectedPreviewEvent)}
+                   <div style="font-size:12px;font-weight:800;color:${escapeHtml(selectedPreviewEvent.palette.accent)};">${escapeHtml(selectedPreviewEvent.badgeJa)}</div>
+                   <div style="font-size:14px;font-weight:900;color:#0F172A;margin-top:2px;">つぎの れんしゅう</div>
+                   <div class="pp-event-mini-cta" style="background:linear-gradient(135deg, ${escapeHtml(selectedPreviewEvent.palette.ctaFrom)} 0%, ${escapeHtml(selectedPreviewEvent.palette.ctaTo)} 100%);">れんしゅうを はじめる →</div>
+                 </div>
+                 <div class="pp-event-mini-buddy">
+                   ${buddySvg}
+                   <div>
+                     <div style="font-size:11.5px;font-weight:800;color:#475569;">${escapeHtml(buddyName)} のイベントセリフ</div>
+                     <div style="font-size:12.5px;font-weight:700;color:#0F172A;line-height:1.45;margin-top:2px;">「${escapeHtml(previewGreeting)}」</div>
+                   </div>
+                 </div>
+               </div>
+             </div>`
+          : ''
+      }
+
+      ${
+        showAnnualEventCatalog
+          ? `<div data-testid="pp-event-annual-catalog">
+               <div style="font-size:13px;font-weight:800;color:#334155;margin-top:8px;">
+                 ${scheduleYear}年 年間イベント一覧（全${annualSchedule.length}種類・旧正月＆十五夜は毎年自動計算）
+               </div>
+               <div class="pp-event-catalog-grid">
+                 ${annualSchedule
+                   .map(({ event, displayRangeJa }) => {
+                     const isPreviewing = selectedPreviewEvent?.id === event.id;
+                     const isPinned = currentMode === event.id;
+                     return `
+                       <div class="pp-event-tile ${isPreviewing ? 'is-previewing' : ''} ${isPinned ? 'is-pinned' : ''}" data-testid="pp-event-tile-${escapeHtml(event.id)}">
+                         <div>
+                           <div class="pp-event-tile-top">
+                             <span class="pp-event-tile-svg">${renderSeasonalBannerIconSvg(event.id)}</span>
+                             <span class="pp-event-tile-period">${escapeHtml(displayRangeJa)}</span>
+                           </div>
+                           <div style="font-size:14px;font-weight:900;color:#0F172A;margin-top:4px;">${escapeHtml(event.labelJa)}</div>
+                           <div style="font-size:12px;color:#475569;margin-top:2px;">${escapeHtml(event.designNameJa)}</div>
+                         </div>
+                         <div class="pp-event-tile-actions">
+                           <button type="button" class="mini-btn" data-action="pp-preview-event" data-event-id="${escapeHtml(event.id)}">${isPreviewing ? 'プレビュー中' : 'プレビュー'}</button>
+                           <button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(event.id)}" data-testid="pp-event-apply-${escapeHtml(event.id)}">${isPinned ? '✓ 表示中' : '表示する'}</button>
+                         </div>
+                       </div>`;
+                   })
+                   .join('')}
+               </div>
+             </div>`
+          : ''
+      }
     </div>`;
 }
 
@@ -1572,6 +1823,36 @@ function wireEvents() {
   rootEl.querySelector('[data-action="pp-toggle-pencil"]')?.addEventListener('click', () => {
     const cur = Boolean(stateStore.getState()?.pencilOnly);
     dispatchParentCommand('set_pencil_only', { pencilOnly: !cur }, !cur ? 'Apple Pencil専用モードをオンにしました。' : '指＋Pencil許可に変更しました。');
+  });
+
+  rootEl.querySelectorAll('[data-action="pp-preview-event"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const eventId = btn.dataset.eventId || '';
+      if (getSeasonalEventById(eventId)) {
+        previewSeasonalEventId = eventId;
+        render({ preserveScroll: true });
+      }
+    });
+  });
+
+  rootEl.querySelector('[data-action="pp-toggle-event-catalog"]')?.addEventListener('click', () => {
+    showAnnualEventCatalog = !showAnnualEventCatalog;
+    render({ preserveScroll: true });
+  });
+
+  rootEl.querySelectorAll('[data-action="pp-set-event-mode"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = sanitizeEventMode(btn.dataset.eventMode, DEFAULT_EVENT_MODE);
+      const ev = mode !== 'auto' && mode !== 'off' ? getSeasonalEventById(mode) : null;
+      if (ev) previewSeasonalEventId = ev.id;
+      const msg =
+        mode === 'auto'
+          ? 'イベントモードを「自動（時期に合わせる）」に設定しました。'
+          : mode === 'off'
+            ? 'イベントモードをオフ（通常デザイン）にしました。'
+            : `ホーム画面を「${ev?.labelJa || mode}」モードに切り替えました！`;
+      void saveEventModePreference(mode, msg);
+    });
   });
 
   rootEl.querySelectorAll('.pp-url-readonly').forEach((inp) => {
