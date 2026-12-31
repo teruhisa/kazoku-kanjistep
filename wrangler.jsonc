@@ -1,6 +1,6 @@
 {
   "$schema": "https://developers.cloudflare.com/workers/wrangler/configuration/schema.json",
-  "name": "jyouyou-kanji-learner",
+  "name": "kazoku-kanjistep",
   "main": "src/worker/index.js",
   "compatibility_date": "2026-12-30",
   "observability": {

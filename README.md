@@ -1,87 +1,132 @@
-# かぞく×かんじステップ
+<div align="center">
 
-[![Cloudflare Workers で公開中](https://img.shields.io/badge/公開中-Cloudflare%20Workers-F38020?logo=cloudflare)](https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/)
-[![外部依存ライブラリ ゼロ](https://img.shields.io/badge/外部ランタイム依存-0個-16A34A)](#アーキテクチャ)
+![かぞく×かんじステップ ヒーローバナー](docs/assets/hero-banner.svg)
 
-**かぞく×かんじステップ**は、お子さまの iPad（Apple Pencil 対応）と保護者のスマホ・PC をクラウドで自動同期しながら、家族いっしょに楽しく常用漢字の「読み・書き・復習」を続けられる無料・登録不要の漢字学習 Web アプリです。
+# かぞく×かんじステップ (`kazoku-kanjistep`)
 
-- **公開アプリ（すぐ使えます）**: https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/
-- **現在の対応範囲**: 文部科学省 2020年度版「学年別漢字配当表」 **小学1〜6年生 全1,026字**（下の学年の復習ミックス・音読み／訓読み／書き別の習得管理に対応）
-- **今後の拡張予定**: 小学校1,026字に加え、**中学・高校の常用漢字（全2,136字）** へステップアップ対応を順次拡大予定
+**小学1〜6年生（1,026字）から中学・高校の常用漢字（2,136字へ順次拡張）まで。**
+**お子さまの iPad（Apple Pencil）と保護者のスマホをクラウドで自動同期する、無料・登録不要の漢字学習 Web アプリ。**
 
----
+[![公開アプリをひらく](https://img.shields.io/badge/今すぐ使う-Cloudflare%20Workers-2563EB?style=for-the-badge&logo=cloudflare&logoColor=white)](https://kazoku-kanjistep.kanjistep.workers.dev/)
+[![外部ランタイム依存ゼロ](https://img.shields.io/badge/外部ランタイム依存-0個-16A34A?style=for-the-badge)](#アーキテクチャ)
+[![テスト全件パス](https://img.shields.io/badge/自動テスト-199%2B%20PASS-0284C7?style=for-the-badge)](#テスト検証コマンド)
+[![MIT License](https://img.shields.io/badge/License-MIT-64748B?style=for-the-badge)](#ライセンス出典)
 
-## 主な特長
+🔗 **公開 URL**: https://kazoku-kanjistep.kanjistep.workers.dev/
 
-### 1. 複数家庭対応・プライバシー重視のクラウド同期（無料・登録不要）
-- アカウント登録・メールアドレス・本名入力は一切不要。
-- トップページからワンタップで、ご家庭ごとに完全分離された専用クラウド空間（Cloudflare SQLite Durable Object）と、**かわいいひらがなの呼び名**（例：`ぽかぽか・うさぎ`）および **こども用 iPad QRコード／保護者専用ポータル QRコード** を自動発行します。
-- 保護者専用ポータル（`/f/<家族ID>/parent`）は暗号ランダムな保護者キーで保護されており、お子さま側から設定画面を誤って操作できない設計です。
-- 保護者専用ポータル内の **「iPad連携・QR」タブ** から、こども用 iPad の QRコード表示・コピーや、カメラによる QRコード／URL スキャン連携が行えます。
-
-### 2. 読みモード（文章形式・学年別ふりがな・読み上げ音声・英語ヒント）
-- 選択した学年より上の漢字（未習漢字）にだけ自動でふりがな（`<ruby>`）を付与し、既習漢字はそのまま表示して定着を促します。
-- 4択タップ入力・ひらがな／ローマ字キーボード入力の両方に対応。
-- 問題文の音声読み上げに対応。解答前は出題対象の漢字部分を **「まるまる」** と読み上げるため、文頭に問題漢字が来る文章でも聞き取りやすく、答えをネタバレせずに文脈を聞き取れます。
-- **英語ヒントモード** を搭載しており、海外在住やバイリンガル環境のお子さまも日本語の語彙を英語訳から直感的に理解できます。
-
-### 3. 書きモード（熟語・文脈学習 ＋ 4×4 ます目 Apple Pencil 手書き）
-- 漢字単体ではなく例文の中の言葉として書き取り練習を行います。
-- **Apple Pencil 対応の 4×4 点線ます目キャンバス** を採用し、指タッチ無効化（Apple Pencil 専用モード）や左きき／右ききレイアウト切替に対応。
-- 分からない時は **「おてほんを見る（あきらめる）」** で **KanjiVG**（CC BY-SA 3.0）準拠の一画ずつの書き順アニメーション・なぞり練習を確認できます。
-
-### 4. にがて復習リスト ＆ ごほうびコイン・マスコット応援
-- 間違えた問題・英語ヒントを使った問題・スキップ／あきらめた問題を読み書き別で自動記録し、専用の **「ふくしゅう（復習）」セッション** で優先的に再出題します。
-- 毎日の学習セッション完了でコインやはなまるスタンプが貯まり、連続学習カレンダーで日々の取り組みを一目で確認できます。
-- ぽっちゃり可愛いねこの **「もこ」** と、赤白模様のコーギー **「こむぎ」** が学習を応援します（保護者専用ポータルから切替可能）。
-
-### 5. 保護者専用ポータル（保護者管理画面）
-- お子さまの学習画面とは完全に分離された専用ページで、以下の管理が行えます：
-  - **学習進捗サマリー**: 本日の学習回数・連続学習日数・学年別進捗バー
-  - **必修漢字リスト（全1,026字）**: 音読み／訓読み／書き別の習得状況とにがて漢字カルテ
-  - **ごほうび交換ショップ**: 家庭オリジナルのごほうび追加・コイン交換承認
-  - **学習カレンダー**: 学習した日／おやすみの日の月別一覧
-  - **学年・設定**: 学年変更・下の学年の復習ミックス・マスコット設定・右きき／左きき・Apple Pencil 専用設定
-  - **iPad連携・QR**: こども用 iPad 向け QRコード表示 ＆ QR／URL スキャン
+</div>
 
 ---
 
-## ローカル起動方法
+## 特長ハイライト
 
-Node.js 20 以上があれば、外部パッケージのインストール不要（`npm install` 不要）でそのまま起動できます。
+<table>
+  <tr>
+    <td width="33%" valign="top" align="center">
+      <strong>小1〜小6・常用漢字ステップアップ</strong><br/><br/>
+      <img src="docs/assets/feature-curriculum.svg" alt="小1〜小6・常用漢字ステップアップ" width="100%" /><br/><br/>
+      <p align="left">文部科学省 2020年度版「学年別漢字配当表」（全1,026字）に準拠し、今後は中学・高校の常用漢字 2,136字へ順次拡張予定。未習漢字だけのふりがな・英語ヒント・下の学年の復習ミックスに対応しています。</p>
+    </td>
+    <td width="33%" valign="top" align="center">
+      <strong>iPad 手書き ＆ 読み上げ</strong><br/><br/>
+      <img src="docs/assets/feature-handwriting.svg" alt="iPad手書き＆読み上げ" width="100%" /><br/><br/>
+      <p align="left">Apple Pencil 対応の 4×4 点線ます目キャンバスと KanjiVG 準拠の書き順アニメーションを搭載。読み問題では対象漢字を「まるまる」と声で読み上げるため、文頭の問題でも自然に聞き取れます。</p>
+    </td>
+    <td width="33%" valign="top" align="center">
+      <strong>親子の端末をクラウド同期</strong><br/><br/>
+      <img src="docs/assets/feature-cloud-sync.svg" alt="親子の端末をクラウド同期" width="100%" /><br/><br/>
+      <p align="left">ご家庭ごとに独立した Cloudflare Durable Object（SQLite）へ自動同期。本名やメールアドレスの登録は不要で、自動発行のひらがな名と QR コードから iPad と保護者スマホをすぐ連携できます。</p>
+    </td>
+  </tr>
+</table>
 
-```bash
-npm start
-# こども学習画面（ローカル単独モード）: http://127.0.0.1:3456/
-# 複数家庭ランディングページ:          http://127.0.0.1:3456/landing
-# 保護者専用ポータル（ローカル）:    http://127.0.0.1:3456/parent
+---
+
+## プライバシー重視の複数家庭アーキテクチャ
+
+アカウント登録や本名の入力を一切求めない **ゼロ個人情報（Zero-PII）設計** です。ワンタップで 16 文字の推測不可能な家族 ID（`31^16 ≒ 7.2×10^23` 通り）と、かわいいひらがな名（例：`ぽかぽか・うさぎ`）を自動発行します。
+
+```mermaid
+flowchart LR
+  Landing["トップページ<br/>QR・専用URLを自動発行"] --> DO[("FamilySpaceDO<br/>ご家庭専用 SQLite<br/>(Cloudflare Durable Object)")]
+  Kid["こども用 iPad<br/>/f/&lt;家族ID&gt;/kid<br/>保護者の設定は非表示"] <-->|"学習記録・設定を<br/>楽観ロック同期"| DO
+  Parent["保護者専用ポータル<br/>/f/&lt;家族ID&gt;/parent?k=...<br/>24文字キー保護・QRスキャン対応"] <-->|"進捗確認・ごほうび承認<br/>学年・マスコット設定"| DO
 ```
 
-## Cloudflare Workers へのデプロイ方法
+- **保護者ポータル分離＆保護**: お子さまの学習画面には保護者の設定や管理リンクを一切表示せず、保護者専用ポータルは SHA-256 ハッシュ検証＋`Referrer-Policy: no-referrer` で保護しています。
+- **検索エンジン非公開保護**: 各家庭の専用 URL（`/f/*`）には `noindex, nofollow` と `robots.txt` の `Disallow: /f/` を適用し、外部検索に露出しないよう設計しています。
+
+---
+
+## 主な機能一覧
+
+| カテゴリ | 機能詳細 |
+|---|---|
+| **読みモード** | 文章形式出題 / 学年別自動ふりがな（`<ruby>`）/ 4択・ひらがな・ローマ字入力 / 「まるまる」差し替え音声読み上げ / バイリンガル向け英語ヒント |
+| **書きモード** | 熟語・文脈出題 / Apple Pencil 4×4 点線ます目キャンバス / Pencil 専用パームリジェクション / 右きき・左きき切替 / KanjiVG 書き順アニメーション＆なぞり練習 |
+| **復習＆継続設計** | ミス・ヒント・スキップ項目の自動「ふくしゅう」リスト化 / 読み書き分離＆交互出題セッション / 1日上限回数管理 / 連続学習カレンダー |
+| **ごほうび＆マスコット** | 学習完了コイン＆はなまるスタンプ / ご家庭オリジナルごほうび登録 / ぽっちゃりねこ **「もこ」** ＆ 赤白コーギー **「こむぎ」** の待機＆応援アニメーション |
+| **保護者専用ポータル** | 全1,026字 必修漢字マップ（音読み・訓読み・書き別の習得＆にがてカルテ）/ ごほうび交換承認 / 学習カレンダー / 学年・復習ミックス・マスコット設定 / **iPad 連携 QR 表示＆カメラ QR スキャン** |
+
+---
+
+## ロードマップ
+
+- [x] **小学1〜6年生（教育漢字 1,026字）** — 読み・書き・書き順・英語ヒント・復習ミックス
+- [x] **保護者専用ポータル ＆ 音訓別習得カルテ** — ごほうび交換・カレンダー・設定の完全分離
+- [x] **複数家庭クラウド公開（Cloudflare Workers + SQLite Durable Objects）** — QRコード連携・ゼロ個人情報設計
+- [ ] **中学・高校の常用漢字（全2,136字）** — 漢検・中学／高校ステップへのカリキュラム拡張
+
+---
+
+## クイックスタート
+
+### ローカルで動かす（Node.js 20+・`npm install` 不要）
+
+```bash
+git clone https://github.com/teruhisa/kazoku-kanjistep.git
+cd kazoku-kanjistep
+npm start
+```
+
+| 画面 | ローカル URL |
+|---|---|
+| 複数家庭ランディングページ（QR生成） | `http://127.0.0.1:3456/landing` |
+| こども学習画面（ローカル単独モード） | `http://127.0.0.1:3456/` |
+| 保護者専用ポータル（ローカル単独モード） | `http://127.0.0.1:3456/parent` |
+
+### Cloudflare Workers へデプロイ
 
 ```bash
 npm run build:cf-assets
 npx wrangler deploy
 ```
 
-## テスト・検証コマンド
+### テスト・検証コマンド
 
 ```bash
 npm run lint:syntax   # サーバー・Worker・ドメイン・クライアント全ファイルの構文チェック
-npm test              # 単体テスト＆HTTP/SDUI契約テスト
+npm test              # 単体テスト ＆ HTTP/SDUI 契約テスト（199件）
 npm run test:e2e      # ヘッドレス Chrome によるブラウザ E2E テスト
-npm run build:data    # 文科省2020年度1,026字配当表＆KanjiVG書き順データの再検証
+npm run build:data    # 文科省 2020年度 1,026字配当表 ＆ KanjiVG データの再検証
 ```
+
+---
 
 ## アーキテクチャ
 
-- `src/domain/`: 外部依存ゼロの純粋ドメインロジック（カリキュラム・ふりがな解析・復習アルゴリズム・手書きストローク採点・セッション管理・SDUIプレゼンター・QRコード生成・家族スペース管理）
-- `src/worker/index.js`: Cloudflare Workers 本体および SQLite Durable Object（`FamilySpaceDO`）
-- `src/server/`: ローカル開発・検証用のゼロ依存 Node.js HTTP サーバー
-- `public/`: SDUI こども学習クライアント（`app.js`）、保護者専用ポータル（`parentPortal.js`）、複数家庭ランディングページ（`landing.js`）、4×4 手書きキャンバス（`canvasPad.js`）、書き順アニメーター（`strokeAnimator.js`）、読み上げプレイヤー（`audioPlayer.js`）、カメラQRスキャナー（`qrScanner.js`）
+外部ランタイム依存ライブラリを一切使わない単一責務（SRP）構成で、ブラウザ・Node.js・Cloudflare Workers のすべてで同一の純粋ドメインロジックが動作します。
+
+- [`src/domain/`](src/domain/) — 純粋ドメインモジュール（カリキュラム・ふりがな解析・復習エンジン・手書きストローク採点・セッション管理・SDUI プレゼンター・ISO/IEC 18004 QR 生成・家族スペース管理）
+- [`src/worker/index.js`](src/worker/index.js) — Cloudflare Workers エントリポイント ＆ SQLite Durable Object（`FamilySpaceDO`）
+- [`src/server/`](src/server/) — ローカル開発・テスト用のゼロ依存 Node.js HTTP サーバー
+- [`public/`](public/) — SDUI こども学習画面（`app.js`）、保護者専用ポータル（`parentPortal.js`）、ランディングページ（`landing.js`）、4×4 手書きキャンバス（`canvasPad.js`）、書き順アニメーター（`strokeAnimator.js`）、読み上げプレイヤー（`audioPlayer.js`）、カメラ QR スキャナー（`qrScanner.js`）
+- [`docs/assets/`](docs/assets/) — README 用ベクターグラフィックアセット
+
+---
 
 ## ライセンス・出典
 
-- ソースコード: MIT License
-- 漢字書き順データ: [KanjiVG](https://kanjivg.tagaini.net/)（CC BY-SA 3.0）
-- 学年別漢字配当表: 文部科学省 2020年度版 小学校学習指導要領（全1,026字）
+- **ソースコード**: MIT License
+- **漢字書き順データ**: [KanjiVG](https://kanjivg.tagaini.net/)（CC BY-SA 3.0）
+- **学年別漢字配当表**: 文部科学省 2020年度版 小学校学習指導要領（全1,026字）

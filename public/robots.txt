@@ -5,4 +5,4 @@ Disallow: /api/
 Disallow: /parent
 Disallow: /design-review
 
-Sitemap: https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/sitemap.xml
+Sitemap: https://kazoku-kanjistep.kanjistep.workers.dev/sitemap.xml

@@ -409,7 +409,7 @@ export default {
       if (request.method === 'GET' && pathname === '/api/health') {
         return jsonResponse({
           ok: true,
-          app: 'jyouyou-kanji-learner',
+          app: 'kazoku-kanjistep',
           runtime: 'cloudflare-workers',
           dataset: getMextDatasetMeta(),
         });

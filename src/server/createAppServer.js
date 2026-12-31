@@ -560,7 +560,7 @@ export function createAppServer({
       if (req.method === 'GET' && pathname === '/api/health') {
         return sendJson(res, 200, {
           ok: true,
-          app: 'jyouyou-kanji-learner',
+          app: 'kazoku-kanjistep',
           buildId,
           dataset: getMextDatasetMeta(),
         });

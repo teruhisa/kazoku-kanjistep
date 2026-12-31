@@ -1174,7 +1174,7 @@ test('QA-049: parseRequestUrl and createAppServer reject malformed and protocol-
     const healthResult = await rawGet('/api/health');
     assert.equal(healthResult.statusCode, 200);
     assert.equal(healthResult.body.ok, true);
-    assert.equal(healthResult.body.app, 'jyouyou-kanji-learner');
+    assert.equal(healthResult.body.app, 'kazoku-kanjistep');
 
     const stateResult = await rawGet('/api/state?grade=1&mode=reading');
     assert.equal(stateResult.statusCode, 200);
