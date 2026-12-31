@@ -29,14 +29,19 @@
       background: #FFFFFF;
       border: 1px solid #DBEAFE;
       border-radius: 22px;
-      padding: 22px 24px;
+      padding: 20px 22px 22px;
       box-shadow: 0 8px 28px rgba(30, 64, 175, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .lp-hero-top {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 18px;
+      gap: 14px;
     }
     .lp-brand {
       display: flex;
@@ -56,17 +61,101 @@
       color: #475569;
       line-height: 1.5;
     }
-    .lp-mascots {
+    .lp-hero-banner {
+      position: relative;
+      overflow: hidden;
+      border-radius: 18px;
+      border: 1.5px solid #BFDBFE;
+      background: linear-gradient(125deg, #DBEAFE 0%, #EFF6FF 44%, #FEF9C3 100%);
+      padding: 18px 20px 14px;
       display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .lp-hero-banner-stage {
+      display: grid;
+      grid-template-columns: minmax(96px, 124px) minmax(0, 1fr) minmax(96px, 124px);
+      align-items: end;
+      gap: 8px;
+    }
+    @media (max-width: 700px) {
+      .lp-hero-banner-stage {
+        grid-template-columns: 1fr 1fr;
+        justify-items: center;
+        gap: 8px;
+      }
+      .lp-banner-scene {
+        grid-column: 1 / -1;
+        order: -1;
+      }
+    }
+    .lp-banner-mascot {
+      position: relative;
+      display: flex;
+      flex-direction: column;
       align-items: center;
-      gap: 10px;
-      background: #FFFBEB;
-      border: 1.5px solid #FDE68A;
-      border-radius: 16px;
-      padding: 8px 14px;
-      font-size: 12.5px;
-      font-weight: 700;
-      color: #92400E;
+      gap: 2px;
+      padding-bottom: 2px;
+    }
+    .lp-banner-mascot::before {
+      content: '';
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 76px;
+      height: 14px;
+      border-radius: 999px;
+      background: rgba(30, 64, 175, 0.12);
+      pointer-events: none;
+    }
+    .lp-banner-mascot svg {
+      position: relative;
+      z-index: 1;
+      width: 108px;
+      height: 108px;
+      display: block;
+      filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.1));
+    }
+    .lp-banner-mascot span {
+      position: relative;
+      z-index: 1;
+      font-size: 11px;
+      font-weight: 800;
+      color: #1E3A8A;
+      background: rgba(255, 255, 255, 0.78);
+      padding: 2px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .lp-banner-scene {
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+    }
+    .lp-banner-scene svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .lp-banner-pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+    .lp-banner-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 1px solid #CBD5E1;
+      font-size: 12px;
+      font-weight: 800;
+      color: #1E3A8A;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
     }
     .lp-returning {
       background: #ECFDF5;

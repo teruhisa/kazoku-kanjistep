@@ -142,10 +142,12 @@ test(
     await cdp.navigate(`${baseUrl}/landing`);
     await cdp.waitForSelector('[data-testid="landing-create-family-btn"]');
 
-    const featureGraphicsCount = await cdp.evaluate(
-      `document.querySelectorAll('[data-testid^="lp-graphic-"] svg').length`
-    );
-    assert.equal(featureGraphicsCount, 3);
+    const landingVisuals = await cdp.evaluate(`(() => ({
+      hasHeroBanner: Boolean(document.querySelector('[data-testid="lp-hero-banner"] svg')),
+      featureGraphicsCount: document.querySelectorAll('[data-testid^="lp-graphic-"] svg').length,
+    }))()`);
+    assert.equal(landingVisuals.hasHeroBanner, true);
+    assert.equal(landingVisuals.featureGraphicsCount, 3);
 
     await cdp.evaluate(`(() => {
       const inp = document.querySelector('[data-testid="landing-family-name-input"]');

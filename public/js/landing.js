@@ -12,7 +12,11 @@ import { renderQrCodeSvg } from '../../src/domain/qrCode.js';
 import { DEFAULT_APP_LOGO_STYLE } from '../../src/domain/uiPreferences.js';
 import { renderAppIcon } from './appIcons.js';
 import { renderAppLogoSvg } from './appLogo.js';
-import { renderCompanionMiniIconSvg } from './companionMascot.js';
+import { renderCoinIconSvg } from './coinIcon.js';
+import {
+  renderChubbyCatSvg,
+  renderRedWhiteCorgiSvg,
+} from './companionMascot.js';
 import { createQrScannerController } from './qrScanner.js';
 
 const rootEl = document.getElementById('landing-root');
@@ -383,23 +387,109 @@ function renderFeatureGraphic(kind) {
     </div>`;
 }
 
+function renderHeroBanner() {
+  return `
+    <div class="lp-hero-banner" data-testid="lp-hero-banner" aria-label="小学生かんじ学習 アプリ紹介バナー">
+      <div class="lp-hero-banner-stage">
+        <div class="lp-banner-mascot" aria-hidden="true">
+          ${renderChubbyCatSvg('cheer')}
+          <span>もこ（ねこ）</span>
+        </div>
+
+        <div class="lp-banner-scene" aria-hidden="true">
+          <svg viewBox="0 0 460 154" xmlns="http://www.w3.org/2000/svg" role="presentation">
+            <!-- Decorative clouds & sparkles -->
+            <circle cx="38" cy="24" r="14" fill="#FFFFFF" fill-opacity="0.72"/>
+            <circle cx="52" cy="20" r="18" fill="#FFFFFF" fill-opacity="0.72"/>
+            <circle cx="68" cy="26" r="12" fill="#FFFFFF" fill-opacity="0.72"/>
+            <path d="M422 18 l3 7 7 3 -7 3 -3 7 -3-7 -7-3 7-3z" fill="#F59E0B"/>
+            <path d="M22 114 l2 5 5 2 -5 2 -2 5 -2-5 -5-2 5-2z" fill="#38BDF8"/>
+
+            <!-- Floating grade ribbon above iPad -->
+            <rect x="66" y="8" width="212" height="24" rx="12" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.4"/>
+            <text x="172" y="24" text-anchor="middle" font-size="11.5" font-weight="900" fill="#1E40AF">よみ・かき・ふくしゅう を 毎日たのしく！</text>
+
+            <!-- Kid iPad centerpiece -->
+            <rect x="44" y="38" width="248" height="106" rx="15" fill="#1E293B"/>
+            <rect x="54" y="45" width="228" height="92" rx="9" fill="#FFFFFF"/>
+            <circle cx="49" cy="91" r="2.3" fill="#64748B"/>
+
+            <!-- Reading sentence card (left inside iPad) -->
+            <rect x="62" y="53" width="114" height="44" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+            <text x="72" y="67" font-size="8.5" font-weight="700" fill="#2563EB">はる</text>
+            <text x="69" y="87" font-size="18" font-weight="900" fill="#0F172A">春の風</text>
+            <text x="128" y="85" font-size="10.5" font-weight="700" fill="#475569">がふく</text>
+            <!-- Coin reward chip inside iPad -->
+            <rect x="62" y="104" width="114" height="25" rx="12" fill="#FEF9C3" stroke="#F59E0B" stroke-width="1.3"/>
+            <circle cx="77" cy="116.5" r="7.5" fill="#F59E0B"/>
+            <text x="77" y="119.5" text-anchor="middle" font-size="9" font-weight="900" fill="#FFFFFF">★</text>
+            <text x="126" y="120.5" text-anchor="middle" font-size="10.5" font-weight="900" fill="#92400E">+10 コインゲット!</text>
+
+            <!-- 4x4 dotted Kanji writing pad (right inside iPad) -->
+            <rect x="186" y="53" width="84" height="78" rx="8" fill="#FFFDF7" stroke="#16A34A" stroke-width="1.6"/>
+            <line x1="228" y1="53" x2="228" y2="131" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
+            <line x1="186" y1="92" x2="270" y2="92" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
+            <line x1="207" y1="53" x2="207" y2="131" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+            <line x1="249" y1="53" x2="249" y2="131" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+            <line x1="186" y1="72" x2="270" y2="72" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+            <line x1="186" y1="112" x2="270" y2="112" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+            <!-- Stroke '木' -->
+            <path d="M204 74 H252 M228 60 V122 M228 84 L204 114 M228 84 L252 114" fill="none" stroke="#0F172A" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <!-- Hanamaru accent stamp -->
+            <circle cx="262" cy="58" r="11" fill="#EF4444"/>
+            <text x="262" y="62" text-anchor="middle" font-size="11" font-weight="900" fill="#FFFFFF">花</text>
+
+            <!-- Cloud sync bridge from iPad to Parent phone -->
+            <path d="M294 74 Q326 42 356 64" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-dasharray="4 4" stroke-linecap="round"/>
+            <path d="M308 55a9 9 0 0 1 8-9 12 12 0 0 1 22 1 8 8 0 0 1 2 16h-29a8 8 0 0 1-3-8z" fill="#38BDF8" stroke="#0284C7" stroke-width="1.3"/>
+            <text x="326" y="60" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">同期</text>
+
+            <!-- Parent smartphone (right) -->
+            <rect x="358" y="34" width="74" height="110" rx="13" fill="#1E293B"/>
+            <rect x="364" y="42" width="62" height="94" rx="8" fill="#FFFFFF"/>
+            <text x="395" y="56" text-anchor="middle" font-size="8.5" font-weight="900" fill="#1E3A8A">保護者ポータル</text>
+            <rect x="371" y="63" width="48" height="8" rx="4" fill="#DBEAFE"/>
+            <rect x="371" y="63" width="36" height="8" rx="4" fill="#2563EB"/>
+            <rect x="371" y="76" width="48" height="8" rx="4" fill="#DCFCE7"/>
+            <rect x="371" y="76" width="41" height="8" rx="4" fill="#16A34A"/>
+            <rect x="371" y="90" width="48" height="22" rx="6" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+            <text x="395" y="100" text-anchor="middle" font-size="7.5" font-weight="800" fill="#92400E">連続 7日</text>
+            <text x="395" y="109" text-anchor="middle" font-size="7.5" font-weight="800" fill="#166534">QRで連携OK</text>
+            <rect x="379" y="118" width="32" height="11" rx="5.5" fill="#2563EB"/>
+            <text x="395" y="126" text-anchor="middle" font-size="7" font-weight="800" fill="#FFFFFF">ごほうび</text>
+          </svg>
+        </div>
+
+        <div class="lp-banner-mascot" aria-hidden="true">
+          ${renderRedWhiteCorgiSvg('cheer')}
+          <span>こむぎ（コーギー）</span>
+        </div>
+      </div>
+
+      <div class="lp-banner-pills">
+        <span class="lp-banner-pill">${renderAppIcon('grad-cap', { size: 16 })} 文科省 1,026字（小1〜小6）</span>
+        <span class="lp-banner-pill">${renderAppIcon('pencil', { size: 16 })} Apple Pencil 4×4手書き</span>
+        <span class="lp-banner-pill">${renderCoinIconSvg('crown-gold', { size: 16 })} ごほうびコイン＆連続記録</span>
+        <span class="lp-banner-pill">${renderAppIcon('qr', { size: 16 })} 無料・登録不要・QRですぐ開始</span>
+      </div>
+    </div>`;
+}
+
 function render() {
   if (!rootEl) return;
 
   rootEl.innerHTML = `
     <header class="lp-hero">
-      <div class="lp-brand">
-        ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 54 })}
-        <div>
-          <h1>小学生かんじ学習</h1>
-          <p>小学1〜6年生（文科省1,026字）の読み・書き・復習を、お子さまのiPadと保護者のスマホで自動同期。</p>
+      <div class="lp-hero-top">
+        <div class="lp-brand">
+          ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 54 })}
+          <div>
+            <h1>小学生かんじ学習</h1>
+            <p>小学1〜6年生（文科省1,026字）の読み・書き・復習を、お子さまのiPadと保護者のスマホで自動同期。</p>
+          </div>
         </div>
       </div>
-      <div class="lp-mascots" aria-hidden="true">
-        ${renderCompanionMiniIconSvg('cat')}
-        ${renderCompanionMiniIconSvg('corgi')}
-        <span>もこ・こむぎと一緒に学べる！</span>
-      </div>
+      ${renderHeroBanner()}
     </header>
 
     ${toastMessage ? `<div class="lp-toast" role="status" data-testid="landing-toast">${escapeHtml(toastMessage)}</div>` : ''}
