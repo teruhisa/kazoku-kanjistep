@@ -1,0 +1,247 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createAppServer } from '../../src/server/createAppServer.js';
+
+const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function launchChromeCdp() {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-mf-chrome-'));
+  const chrome = spawn(
+    CHROME_PATH,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-sandbox',
+      '--remote-debugging-port=0',
+      `--user-data-dir=${userDataDir}`,
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+
+  let wsEndpoint = null;
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timed out waiting for Chrome DevTools')), 12000);
+    const onData = (chunk) => {
+      const m = chunk.toString('utf8').match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        clearTimeout(timer);
+        wsEndpoint = m[1];
+        resolve();
+      }
+    };
+    chrome.stderr.on('data', onData);
+    chrome.stdout.on('data', onData);
+    chrome.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited early (${code})`));
+    });
+  });
+
+  const baseHttp = wsEndpoint.replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
+  const targets = await (await fetch(`${baseHttp}/json/list`)).json();
+  const pageTarget = targets.find((t) => t.type === 'page') || targets[0];
+  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+
+  let seq = 1;
+  const pending = new Map();
+  const pageErrors = [];
+
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(String(ev.data));
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) reject(new Error(msg.error.message || 'CDP error'));
+      else resolve(msg.result);
+    } else if (msg.method === 'Runtime.exceptionThrown') {
+      pageErrors.push(msg.params?.exceptionDetails?.text || 'Uncaught exception');
+    }
+  });
+
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = seq++;
+      pending.set(id, { resolve, reject });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+
+  await send('Page.enable');
+  await send('Runtime.enable');
+
+  const evaluate = async (expression) => {
+    const res = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (res.exceptionDetails) throw new Error(res.exceptionDetails.text || 'Eval exception');
+    return res.result?.value;
+  };
+
+  const waitForSelector = async (sel, timeoutMs = 8000) => {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const found = await evaluate(`Boolean(document.querySelector(${JSON.stringify(sel)}))`);
+      if (found) return true;
+      await sleep(60);
+    }
+    throw new Error(`Timed out waiting for selector: ${sel}`);
+  };
+
+  const navigate = async (url) => {
+    await send('Page.navigate', { url });
+    await sleep(250);
+  };
+
+  const close = async () => {
+    try {
+      ws.close();
+    } catch {}
+    try {
+      chrome.kill('SIGKILL');
+    } catch {}
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  };
+
+  return { send, evaluate, waitForSelector, navigate, pageErrors, close };
+}
+
+test(
+  'Multi-Family E2E: Landing QR generator, Parent lock/unlock, iPad QR pairing & scanner, and Kid sync',
+  { skip: !fs.existsSync(CHROME_PATH) },
+  async (t) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-mf-e2e-'));
+    const { server } = createAppServer({ dataDir: tmpDir });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const cdp = await launchChromeCdp();
+
+    t.after(async () => {
+      await cdp.close();
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // Create a second family via API so we can test scanning/inspecting another family in Parent Portal
+    const secondRes = await fetch(`${baseUrl}/api/families`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ familyName: 'たなか家' }),
+    });
+    const secondFamily = await secondRes.json();
+    const secondKidUrl = `${baseUrl}${secondFamily.kidPath}`;
+
+    // 1. Open /landing, enter family name, generate URLs & QR codes
+    await cdp.navigate(`${baseUrl}/landing`);
+    await cdp.waitForSelector('[data-testid="landing-create-family-btn"]');
+
+    await cdp.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="landing-family-name-input"]');
+      inp.value = 'はるぐち家';
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="landing-create-family-btn"]').click();
+    })()`);
+
+    await cdp.waitForSelector('[data-testid="landing-family-kit"]');
+
+    const created = await cdp.evaluate(`(() => ({
+      familyId: document.querySelector('[data-testid="landing-family-id"]')?.textContent?.trim(),
+      kidUrl: document.querySelector('[data-testid="landing-kid-url"]')?.value,
+      parentUrl: document.querySelector('[data-testid="landing-parent-url"]')?.value,
+      hasKidQrSvg: Boolean(document.querySelector('[data-testid="landing-kid-qr"] svg path')),
+      hasParentQrSvg: Boolean(document.querySelector('[data-testid="landing-parent-qr"] svg path')),
+    }))()`);
+
+    assert.ok(created.familyId && created.familyId.length === 16);
+    assert.equal(created.kidUrl, `${baseUrl}/f/${created.familyId}/kid`);
+    assert.match(created.parentUrl, new RegExp(`^${baseUrl}/f/${created.familyId}/parent\\?k=`));
+    assert.equal(created.hasKidQrSvg, true);
+    assert.equal(created.hasParentQrSvg, true);
+
+    // 2. Clear localStorage and visit /f/<id>/parent WITHOUT ?k= -> must show Parent Lock screen!
+    await cdp.evaluate(`localStorage.clear()`);
+    await cdp.navigate(`${baseUrl}/f/${created.familyId}/parent`);
+    await cdp.waitForSelector('[data-testid="pp-parent-lock"]');
+
+    // 3. Unlock by pasting parentUrl into lock screen input
+    await cdp.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="pp-unlock-input"]');
+      inp.value = ${JSON.stringify(created.parentUrl)};
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="pp-unlock-submit"]').click();
+    })()`);
+    await cdp.waitForSelector('[data-testid="pp-tab-devices"]');
+
+    // Verify URL does NOT contain ?k= anymore
+    const currentHref = await cdp.evaluate(`location.href`);
+    assert.ok(!currentHref.includes('?k='));
+
+    // 4. Open iPad連携・QR tab -> verify Kid QR SVG + Parent QR SVG + Scanner card
+    await cdp.evaluate(`document.querySelector('[data-testid="pp-tab-devices"]').click()`);
+    await cdp.waitForSelector('[data-testid="pp-kid-pairing-card"]');
+
+    const pairingInfo = await cdp.evaluate(`(() => ({
+      kidUrl: document.querySelector('[data-testid="pp-kid-url-input"]')?.value,
+      hasKidQr: Boolean(document.querySelector('[data-testid="pp-kid-qr-svg"] svg path')),
+      hasParentQr: Boolean(document.querySelector('[data-testid="pp-parent-qr-svg"] svg path')),
+      hasScannerCard: Boolean(document.querySelector('[data-testid="pp-qr-scanner-card"]')),
+    }))()`);
+    assert.equal(pairingInfo.kidUrl, created.kidUrl);
+    assert.equal(pairingInfo.hasKidQr, true);
+    assert.equal(pairingInfo.hasParentQr, true);
+    assert.equal(pairingInfo.hasScannerCard, true);
+
+    // 5. Inspect/scan second family's Kid URL inside Parent Portal QR/URL scanner card
+    await cdp.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="pp-scan-url-input"]');
+      inp.value = ${JSON.stringify(secondKidUrl)};
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="pp-scan-url-submit"]').click();
+    })()`);
+    await cdp.waitForSelector('[data-testid="pp-scan-result"]');
+
+    const scanResult = await cdp.evaluate(`(() => ({
+      text: document.querySelector('[data-testid="pp-scan-result"]')?.textContent || '',
+      hasQr: Boolean(document.querySelector('[data-testid="pp-scan-result"] svg path')),
+    }))()`);
+    assert.match(scanResult.text, /たなか家/);
+    assert.equal(scanResult.hasQr, true);
+
+    // 6. Change Grade to 3 and Corgi mode in Parent Settings, then open Kid iPad URL with clean localStorage to prove server sync!
+    await cdp.evaluate(`document.querySelector('[data-testid="pp-tab-settings"]').click()`);
+    await cdp.waitForSelector('[data-testid="pp-grade-btn-3"]');
+    await cdp.evaluate(`document.querySelector('[data-testid="pp-grade-btn-3"]').click()`);
+    await sleep(180);
+    await cdp.evaluate(`document.querySelector('[data-testid="pp-companion-corgi"]').click()`);
+    await sleep(300);
+
+    // Simulate separate iPad (fresh localStorage!) opening the Kid URL
+    await cdp.evaluate(`localStorage.clear()`);
+    await cdp.navigate(created.kidUrl);
+    await cdp.waitForSelector('[data-testid="kanji-app-root"]');
+    await sleep(450);
+
+    const kidState = await cdp.evaluate(`(() => {
+      const st = window.__KANJI_APP__?.getState?.();
+      return {
+        familyId: window.__KANJI_APP__?.getFamilyId?.(),
+        grade: st?.preferences?.grade,
+        companionMode: st?.preferences?.companionMode,
+        hasParentSettings: Boolean(document.querySelector('[data-testid="pp-tab-settings"]')),
+      };
+    })()`);
+
+    assert.equal(kidState.familyId, created.familyId);
+    assert.equal(kidState.grade, 3);
+    assert.equal(kidState.companionMode, 'corgi');
+    assert.equal(kidState.hasParentSettings, false);
+    assert.deepEqual(cdp.pageErrors, []);
+  }
+);

@@ -11,12 +11,14 @@
  *    revisions such as `5 -> 0`) resync cleanly with zero 409 deadlock.
  */
 
+import { isValidFamilyId } from '../../src/domain/familySpace.js';
+
 export const SYNC_REVISION_STORAGE_KEY = 'jyouyou_kanji_learner.syncRevision.v1';
 
-function readPersistedRevision(storage) {
+function readPersistedRevision(storage, storageKey) {
   if (!storage || typeof storage.getItem !== 'function') return 0;
   try {
-    const raw = storage.getItem(SYNC_REVISION_STORAGE_KEY);
+    const raw = storage.getItem(storageKey);
     if (raw == null || raw === '') return 0;
     const parsed = Number(raw);
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
@@ -25,10 +27,10 @@ function readPersistedRevision(storage) {
   }
 }
 
-function writePersistedRevision(storage, rev) {
+function writePersistedRevision(storage, storageKey, rev) {
   if (!storage || typeof storage.setItem !== 'function') return;
   try {
-    storage.setItem(SYNC_REVISION_STORAGE_KEY, String(rev));
+    storage.setItem(storageKey, String(rev));
   } catch {
     // ignore storage quota errors
   }
@@ -37,14 +39,23 @@ function writePersistedRevision(storage, rev) {
 export function createLearnerSyncClient({
   storage = null,
   fetchFn = (...args) => fetch(...args),
-  endpoint = '/api/learner-sync',
+  familyId = null,
+  endpoint = null,
+  storageKey = null,
   getLocalState = () => null,
   hasLocalSavedState = () => false,
   onRemoteState = null,
   onConflictState = null,
   onSynced = null,
 } = {}) {
-  let revision = readPersistedRevision(storage);
+  const validFamilyId = isValidFamilyId(familyId) ? familyId : null;
+  const resolvedEndpoint =
+    endpoint || (validFamilyId ? `/api/f/${validFamilyId}/learner-sync` : '/api/learner-sync');
+  const resolvedStorageKey =
+    storageKey ||
+    (validFamilyId ? `${SYNC_REVISION_STORAGE_KEY}:${validFamilyId}` : SYNC_REVISION_STORAGE_KEY);
+
+  let revision = readPersistedRevision(storage, resolvedStorageKey);
   let initialPullDone = false;
   let initialPullPromise = null;
   let pushInFlight = false;
@@ -54,12 +65,12 @@ export function createLearnerSyncClient({
     if (!Number.isInteger(nextRev) || nextRev < 0) return;
     if (force || nextRev > revision) {
       revision = nextRev;
-      writePersistedRevision(storage, revision);
+      writePersistedRevision(storage, resolvedStorageKey, revision);
     }
   }
 
   function refreshRevisionFromStorage() {
-    const stored = readPersistedRevision(storage);
+    const stored = readPersistedRevision(storage, resolvedStorageKey);
     if (stored > revision) {
       revision = stored;
     }
@@ -69,7 +80,7 @@ export function createLearnerSyncClient({
   async function runPull({ allowInitialSeed = false } = {}) {
     refreshRevisionFromStorage();
     try {
-      const res = await fetchFn(endpoint, { cache: 'no-store' });
+      const res = await fetchFn(resolvedEndpoint, { cache: 'no-store' });
       initialPullDone = true;
       if (!res.ok) return { ok: false, changed: false, revision };
       const data = await res.json();
@@ -141,7 +152,7 @@ export function createLearnerSyncClient({
         pendingEntry = null;
         const effectiveBase = entry.baseRevision;
 
-        const res = await fetchFn(endpoint, {
+        const res = await fetchFn(resolvedEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

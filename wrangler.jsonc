@@ -1,0 +1,45 @@
+{
+  "$schema": "https://developers.cloudflare.com/workers/wrangler/configuration/schema.json",
+  "name": "jyouyou-kanji-learner",
+  "main": "src/worker/index.js",
+  "compatibility_date": "2026-12-30",
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "assets": {
+    "binding": "ASSETS",
+    "directory": ".cf-assets",
+    "html_handling": "none",
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/landing",
+      "/landing.html",
+      "/parent",
+      "/parent.html",
+      "/design-review",
+      "/design-review.html",
+      "/f/*",
+      "/api/*"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "FAMILY_SPACE",
+        "class_name": "FamilySpaceDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["FamilySpaceDO"]
+    }
+  ]
+}

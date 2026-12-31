@@ -82,6 +82,14 @@ const ICON_DEFS = Object.freeze({
     tone: 'blue',
     paths: '<circle cx="10.8" cy="10.8" r="5.6"/><path d="M15.2 15.2L19.5 19.5"/>',
   },
+  qr: {
+    tone: 'indigo',
+    paths: '<rect x="4.5" y="4.5" width="5.5" height="5.5" rx="1"/><rect x="14" y="4.5" width="5.5" height="5.5" rx="1"/><rect x="4.5" y="14" width="5.5" height="5.5" rx="1"/><path d="M14 14h2.2v2.2H14zM17.5 17.5H19.5V19.5H17.5zM14 18.2h1.6M18.2 14v1.6"/>',
+  },
+  camera: {
+    tone: 'sky',
+    paths: '<path d="M4.5 9.5a2 2 0 0 1 2-2h2l1.2-2h4.6l1.2 2h2a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z"/><circle cx="12" cy="13.2" r="3"/>',
+  },
   lock: {
     tone: 'slate',
     paths: '<rect x="5.5" y="10.5" width="13" height="9" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',

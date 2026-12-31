@@ -7,6 +7,13 @@
  */
 
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
+import {
+  buildFamilyApiBase,
+  buildFamilyUrls,
+  parseFamilyInput,
+  parseFamilyRoute,
+} from '../../src/domain/familySpace.js';
+import { renderQrCodeSvg } from '../../src/domain/qrCode.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 import { buildMonthCalendar, toLocalDateKey } from '../../src/domain/streakCalendar.js';
 import {
@@ -22,23 +29,60 @@ import { renderAppIcon, renderRewardIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderCompanionMiniIconSvg } from './companionMascot.js';
 import { renderParentKanjiCoverageView } from './parentKanjiView.js';
+import { createQrScannerController } from './qrScanner.js';
 
 const rootEl = document.getElementById('parent-portal-root');
 const REWARD_ICON_OPTIONS = Object.freeze(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬']);
 const WEEKDAY_HEADERS = Object.freeze(['日', '月', '火', '水', '木', '金', '土']);
-const UI_PREFS_STORAGE_KEY = 'jyouyou_kanji_learner.uiPrefs.v1';
+
+const FAMILY_ROUTE = parseFamilyRoute(window.location.pathname, window.location.search);
+const FAMILY_ID = FAMILY_ROUTE.familyId;
+const FAMILY_API_BASE = buildFamilyApiBase(FAMILY_ID);
+const UI_PREFS_STORAGE_KEY = FAMILY_ID
+  ? `jyouyou_kanji_learner.uiPrefs.v1:${FAMILY_ID}`
+  : 'jyouyou_kanji_learner.uiPrefs.v1';
+const PARENT_KEY_STORAGE_KEY = FAMILY_ID ? `jyouyou_kanji_learner.parentKey.v1:${FAMILY_ID}` : null;
+const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
+
+const qrScanner = createQrScannerController();
+window.addEventListener('pagehide', () => qrScanner.stop());
+
+const MAX_QR_UTF8_BYTES = 213;
+
+function renderSafeQrCodeSvg(text, opts) {
+  try {
+    return renderQrCodeSvg(text, opts);
+  } catch {
+    return '<div style="padding:14px;font-size:12px;color:#991B1B;text-align:center;">URLが長すぎるためQRコードを生成できませんでした。下のURLをコピーしてご利用ください。</div>';
+  }
+}
 
 let stateStore = null;
 let uiPrefs = sanitizeUiPreferences(null);
 let syncClient = null;
-let activeTab = 'progress'; // 'progress' | 'kanji' | 'rewards' | 'calendar' | 'settings'
+let activeTab = 'progress'; // 'progress' | 'kanji' | 'rewards' | 'calendar' | 'settings' | 'devices'
 let kanjiGrade = 1;
 let kanjiFilter = 'all';
 let selectedKanjiChar = null;
 let selectedKanjiSection = null;
 let statusMessage = '';
 let errorMessage = '';
-let syncStatusLabel = '同期OK';
+let syncStatusLabel = FAMILY_ID ? 'クラウド同期OK' : '同期OK';
+
+let familyNotFound = false;
+let familyName = '';
+let activeParentKey = null;
+let parentAuthorized = !FAMILY_ID;
+let lockInputDraft = '';
+let lockScannerOpen = false;
+let lockScannerStatus = '';
+let lockScannerError = '';
+
+let deviceScannerOpen = false;
+let deviceScannerStatus = '';
+let deviceScannerError = '';
+let deviceScanInputDraft = '';
+let scannedDeviceTarget = null; // { familyId, familyName, kidUrl, parentUrl, role, isLocalUrl }
 
 const nowKey = toLocalDateKey();
 const [initYear, initMonth] = nowKey.split('-').map(Number);
@@ -66,7 +110,7 @@ function formatIsoShort(iso) {
 
 async function fetchUiPreferences() {
   try {
-    const res = await fetch('/api/ui-preferences', { cache: 'no-store' });
+    const res = await fetch(`${FAMILY_API_BASE}/ui-preferences`, { cache: 'no-store' });
     if (!res.ok) return false;
     const data = await res.json();
     if (data?.preferences) {
@@ -85,6 +129,186 @@ async function fetchUiPreferences() {
     // offline fallback
   }
   return false;
+}
+
+async function copyTextWithToast(text, label) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    statusMessage = `${label}をコピーしました！`;
+    errorMessage = '';
+  } catch {
+    errorMessage = `${label}のコピーに失敗しました。URL欄を選択してコピーしてください。`;
+  }
+  render();
+}
+
+function getKidAppHref() {
+  return FAMILY_ID ? `/f/${FAMILY_ID}/kid` : '/';
+}
+
+function getKidAppFullUrl() {
+  return `${window.location.origin}${getKidAppHref()}`;
+}
+
+function getParentAppFullUrl() {
+  if (!FAMILY_ID) return `${window.location.origin}/parent`;
+  return buildFamilyUrls(window.location.origin, FAMILY_ID, activeParentKey).parentUrl;
+}
+
+async function handleDeviceQrOrUrlInspect(rawInput) {
+  const trimmed = String(rawInput ?? '').trim();
+  errorMessage = '';
+  statusMessage = '';
+  if (!trimmed) {
+    errorMessage = 'QRコードを読み取るか、こども用URLまたは家族コードを入力してください。';
+    render();
+    return;
+  }
+
+  const parsed = parseFamilyInput(trimmed);
+  if (parsed.valid && parsed.familyId) {
+    try {
+      const res = await fetch(`/api/f/${parsed.familyId}/info`, { cache: 'no-store' });
+      if (!res.ok) {
+        errorMessage = '読み取った家族スペースは見つかりませんでした。QRコードやURLをご確認ください。';
+        scannedDeviceTarget = null;
+        render();
+        return;
+      }
+      const info = await res.json().catch(() => null);
+      const savedKey =
+        parsed.parentKey ||
+        (() => {
+          try {
+            return window.localStorage?.getItem(`jyouyou_kanji_learner.parentKey.v1:${parsed.familyId}`) || null;
+          } catch {
+            return null;
+          }
+        })();
+      const urls = buildFamilyUrls(window.location.origin, parsed.familyId, savedKey);
+      scannedDeviceTarget = {
+        familyId: parsed.familyId,
+        familyName: info?.familyName || '',
+        kidUrl: urls.kidUrl,
+        kidPath: urls.kidPath,
+        parentPath: savedKey ? urls.parentPath : `/f/${parsed.familyId}/parent`,
+        hasParentKey: Boolean(savedKey),
+        role: parsed.role || 'kid',
+      };
+      statusMessage = `家族スペース（${info?.familyName || parsed.familyId}）を読み取りました！`;
+      render();
+      return;
+    } catch {
+      errorMessage = '家族情報の確認に失敗しました。通信状況をご確認ください。';
+      render();
+      return;
+    }
+  }
+
+  // Fallback: allow opening a same-origin URL (e.g. local LAN URL)
+  try {
+    const asUrl = new URL(trimmed);
+    if (asUrl.origin === window.location.origin) {
+      const normalizedUrl = asUrl.toString();
+      if (new TextEncoder().encode(normalizedUrl).length > MAX_QR_UTF8_BYTES) {
+        errorMessage = 'URLが長すぎるためQRコードに変換できません（213バイト以内にしてください）。';
+        scannedDeviceTarget = null;
+        render();
+        return;
+      }
+      scannedDeviceTarget = {
+        familyId: null,
+        familyName: 'ローカル接続URL',
+        kidUrl: normalizedUrl,
+        kidPath: `${asUrl.pathname}${asUrl.search}`,
+        parentPath: null,
+        hasParentKey: false,
+        role: 'kid',
+      };
+      statusMessage = 'こども用URLを読み取りました！';
+      render();
+      return;
+    }
+  } catch {
+    // not a valid URL
+  }
+
+  errorMessage = '有効な家族URL・QRコードまたは16文字の家族コードではありません。';
+  scannedDeviceTarget = null;
+  render();
+}
+
+async function handleUnlockWithInput(rawInput) {
+  errorMessage = '';
+  const trimmed = String(rawInput ?? '').trim();
+  if (!trimmed) {
+    errorMessage = '保護者用URLまたはQRコードを読み取ってください。';
+    render();
+    return;
+  }
+
+  let targetFamilyId = FAMILY_ID;
+  let candidateKey = trimmed;
+
+  const looksLikeUrlOrPath = /[:/?&=]/.test(trimmed);
+  if (looksLikeUrlOrPath) {
+    const parsed = parseFamilyInput(trimmed);
+    if (parsed.valid && parsed.familyId) {
+      targetFamilyId = parsed.familyId;
+      candidateKey = parsed.parentKey || '';
+    } else {
+      candidateKey = '';
+    }
+  }
+
+  if (!candidateKey) {
+    errorMessage = '保護者用のカギ（?k=...）が含まれていません。おとな専用ポータルのQRまたはURLを使ってください。';
+    render();
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/f/${targetFamilyId}/verify-parent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parentKey: candidateKey }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.verified) {
+      errorMessage = '保護者用のカギが一致しませんでした。正しいおとな専用URLをご確認ください。';
+      render();
+      return;
+    }
+    try {
+      window.localStorage?.setItem(`jyouyou_kanji_learner.parentKey.v1:${targetFamilyId}`, candidateKey);
+    } catch {
+      // ignore
+    }
+    if (targetFamilyId !== FAMILY_ID) {
+      window.location.assign(`/f/${targetFamilyId}/parent?k=${encodeURIComponent(candidateKey)}`);
+      return;
+    }
+    activeParentKey = candidateKey;
+    parentAuthorized = true;
+    lockScannerOpen = false;
+    qrScanner.stop();
+    statusMessage = 'おとな専用ポータルのロックを解除しました。';
+    await initAuthorizedPortal();
+  } catch {
+    errorMessage = '認証の確認に失敗しました。通信状況をご確認ください。';
+    render();
+  }
 }
 
 async function pullSharedLearnerSync() {
@@ -437,8 +661,258 @@ function renderSettingsTab(payload) {
     </div>`;
 }
 
+function renderDevicesTab() {
+  const kidUrl = getKidAppFullUrl();
+  const parentUrl = getParentAppFullUrl();
+  const kidQrSvg = renderSafeQrCodeSvg(kidUrl, {
+    size: 204,
+    label: 'こども用iPad学習画面のQRコード',
+  });
+  const parentQrSvg = FAMILY_ID
+    ? renderSafeQrCodeSvg(parentUrl, {
+        size: 184,
+        label: 'おとな専用ポータルのQRコード',
+      })
+    : '';
+
+  return `
+    <div class="pp-card" data-testid="pp-devices-panel">
+      <h2>${renderAppIcon('qr', { size: 22 })} こども用iPadをつなぐ（QRコード・URL）</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:#475569;">
+        お子さまのiPadでおとな画面を触らずに学習できるよう、専用QRコードを表示しています。
+      </p>
+
+      <div class="pp-pairing-grid">
+        <div class="pp-qr-panel is-kid" data-testid="pp-kid-pairing-card">
+          <div>
+            <strong style="font-size:15.5px;color:#1E3A8A;display:flex;align-items:center;gap:6px;">
+              ${renderAppIcon('kid', { size: 20 })} こども用iPad 学習URL・QRコード
+            </strong>
+            <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
+              お子さまのiPadカメラで読み取るだけで学習スタート。自動同期されます。
+            </p>
+          </div>
+          <div class="pp-qr-stage" data-testid="pp-kid-qr-svg">${kidQrSvg}</div>
+          <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(kidUrl)}" aria-label="こども用iPadのURL" data-testid="pp-kid-url-input" />
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button type="button" class="btn" data-action="pp-copy-kid-url">URLをコピー</button>
+            <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;">こども画面を開く →</a>
+          </div>
+          <ol style="margin:4px 0 0;padding-left:18px;font-size:12px;color:#475569;line-height:1.55;">
+            <li>お子さまのiPadでカメラアプリを開き、このQRを読み取ります。</li>
+            <li>Safariで開いたら「共有」→「ホーム画面に追加」するとアプリのように使えます。</li>
+          </ol>
+        </div>
+
+        ${
+          FAMILY_ID
+            ? `<div class="pp-qr-panel is-parent" data-testid="pp-parent-pairing-card">
+                 <div>
+                   <strong style="font-size:15.5px;color:#92400E;display:flex;align-items:center;gap:6px;">
+                     ${renderAppIcon('settings', { size: 20 })} 保護者用（もう1台のスマホ・PC）
+                   </strong>
+                   <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
+                     保護者専用のカギ付きURLです。ご家族のもう1台のスマホで読み取ると同じ画面を管理できます。
+                   </p>
+                 </div>
+                 <div class="pp-qr-stage" data-testid="pp-parent-qr-svg">${parentQrSvg}</div>
+                 <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(parentUrl)}" aria-label="おとな専用ポータルURL" data-testid="pp-parent-url-input" />
+                 <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                   <button type="button" class="btn" data-action="pp-copy-parent-url">保護者URLをコピー</button>
+                   <button type="button" class="mini-btn" data-action="pp-copy-family-id">家族コード (${escapeHtml(FAMILY_ID)}) をコピー</button>
+                 </div>
+               </div>`
+            : `<div class="pp-qr-panel is-parent">
+                 <strong style="font-size:15px;color:#92400E;">${renderAppIcon('sparkle', { size: 20 })} 複数家庭・クラウド版について</strong>
+                 <p style="margin:0;font-size:13px;color:#334155;line-height:1.6;">
+                   ローカルモードで動作中です。複数家庭で使えるランディングページ（<a href="/landing">/landing</a>）から、家族専用のURLとQRコードを発行できます。
+                 </p>
+               </div>`
+        }
+      </div>
+    </div>
+
+    <div class="pp-card" data-testid="pp-qr-scanner-card">
+      <h2>${renderAppIcon('search', { size: 22 })} こども用iPadで開けるQR／URLをスキャン・確認</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:#475569;">
+        別の端末に表示されている家族QRコードをカメラでスキャンするか、URL・家族コードを貼り付けると、そのご家族のこども用iPad QRコード表示・画面切替ができます。
+      </p>
+
+      <form class="pp-scan-form" data-action="pp-scan-url-form" autocomplete="off">
+        <input
+          type="text"
+          name="scanInput"
+          value="${escapeHtml(deviceScanInputDraft)}"
+          placeholder="家族URL（https://.../f/...）または16文字の家族コードを貼り付け"
+          aria-label="スキャンまたは貼り付けするURL・家族コード"
+          data-testid="pp-scan-url-input"
+        />
+        <button type="submit" class="btn btn-primary" data-testid="pp-scan-url-submit">読み込む</button>
+        <button type="button" class="btn" data-action="pp-toggle-device-scanner" data-testid="pp-scan-qr-btn">
+          ${deviceScannerOpen ? 'カメラを閉じる' : `${renderAppIcon('camera', { size: 18 })} QRをスキャン`}
+        </button>
+      </form>
+
+      ${
+        deviceScannerOpen
+          ? `<div class="pp-scanner-box" data-testid="pp-scanner-box">
+               <div style="font-size:13px;font-weight:700;color:#1E293B;" data-testid="pp-scanner-status">
+                 ${escapeHtml(deviceScannerError || deviceScannerStatus || 'QRコードをカメラ枠にかざしてください')}
+               </div>
+               ${deviceScannerError ? '' : '<video class="pp-scanner-video" data-testid="pp-scanner-video" playsinline muted></video>'}
+             </div>`
+          : ''
+      }
+
+      ${
+        scannedDeviceTarget
+          ? `<div class="pp-qr-panel is-kid" style="margin-top:14px;" data-testid="pp-scan-result">
+               <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
+                 <strong>${renderAppIcon('check', { size: 18 })} 読み取り完了：${escapeHtml(scannedDeviceTarget.familyName || scannedDeviceTarget.familyId || 'こども用URL')}</strong>
+                 ${scannedDeviceTarget.familyId ? `<code style="font-size:12px;color:#1E40AF;">${escapeHtml(scannedDeviceTarget.familyId)}</code>` : ''}
+               </div>
+               <div class="pp-qr-stage">${renderSafeQrCodeSvg(scannedDeviceTarget.kidUrl, { size: 176, label: '読み取ったこども用iPadのQRコード' })}</div>
+               <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(scannedDeviceTarget.kidUrl)}" aria-label="読み取ったこども用URL" />
+               <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                 <button type="button" class="btn" data-action="pp-copy-scanned-kid-url">このURLをコピー</button>
+                 <a class="btn btn-primary" href="${escapeHtml(scannedDeviceTarget.kidPath)}" style="text-decoration:none;">こども用画面を開く →</a>
+                 ${
+                   scannedDeviceTarget.parentPath && scannedDeviceTarget.familyId !== FAMILY_ID
+                     ? `<a class="btn" href="${escapeHtml(scannedDeviceTarget.parentPath)}" style="text-decoration:none;">この家族のおとなポータルへ切替</a>`
+                     : ''
+                 }
+               </div>
+             </div>`
+          : ''
+      }
+    </div>`;
+}
+
+function renderLockScreen() {
+  if (!rootEl) return;
+  if (familyNotFound) {
+    rootEl.innerHTML = `
+      <div class="pp-lock-card" data-testid="pp-family-not-found">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+          ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 44 })}
+          <h1 style="margin:0;font-size:19px;">家族スペースが見つかりませんでした</h1>
+        </div>
+        <p style="font-size:13.5px;color:#475569;line-height:1.6;">
+          URLまたは家族コード（<code>${escapeHtml(FAMILY_ID)}</code>）が正しいか確認するか、トップページから新しく作成してください。
+        </p>
+        <a class="btn btn-primary" href="/" style="text-decoration:none;">トップページへ戻る</a>
+      </div>`;
+    return;
+  }
+
+  rootEl.innerHTML = `
+    <div class="pp-lock-card" data-testid="pp-parent-lock">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+        ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 44 })}
+        <div>
+          <h1 style="margin:0;font-size:19px;">おとな専用ポータル（ロック中）</h1>
+          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${familyName ? `「${escapeHtml(familyName)}」 · ` : ''}家族コード: <code>${escapeHtml(FAMILY_ID)}</code></p>
+        </div>
+      </div>
+
+      ${errorMessage ? `<div class="pp-error" role="alert" data-testid="pp-lock-error">${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</div>` : ''}
+
+      <p style="font-size:13.5px;color:#334155;line-height:1.6;margin-top:0;">
+        お子さまが誤って設定を変えないよう保護されています。ご家族作成時に発行された<strong>保護者用URL（?k=...付き）</strong>を貼り付けるか、QRコードをスキャンしてロックを解除してください。
+      </p>
+
+      <form class="pp-scan-form" data-action="pp-unlock-form" autocomplete="off">
+        <input
+          type="text"
+          name="unlockInput"
+          value="${escapeHtml(lockInputDraft)}"
+          placeholder="おとな専用URL（?k=...）または保護者キーを入力"
+          aria-label="保護者用URLまたはキー"
+          data-testid="pp-unlock-input"
+        />
+        <button type="submit" class="btn btn-primary" data-testid="pp-unlock-submit">ロック解除</button>
+        <button type="button" class="btn" data-action="pp-toggle-lock-scanner" data-testid="pp-unlock-scan-btn">
+          ${lockScannerOpen ? 'カメラを閉じる' : `${renderAppIcon('camera', { size: 18 })} QRをスキャン`}
+        </button>
+      </form>
+
+      ${
+        lockScannerOpen
+          ? `<div class="pp-scanner-box" data-testid="pp-lock-scanner-box">
+               <div style="font-size:13px;font-weight:700;color:#1E293B;" data-testid="pp-lock-scanner-status">
+                 ${escapeHtml(lockScannerError || lockScannerStatus || '保護者用QRコードをカメラに向けてください')}
+               </div>
+               ${lockScannerError ? '' : '<video class="pp-scanner-video" data-testid="pp-lock-scanner-video" playsinline muted></video>'}
+             </div>`
+          : ''
+      }
+
+      <div style="margin-top:16px;padding-top:12px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <a class="mini-btn" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;">← こども学習画面へ戻る</a>
+        <a class="mini-btn" href="/" style="text-decoration:none;">トップページへ</a>
+      </div>
+    </div>`;
+
+  rootEl.querySelector('[data-testid="pp-unlock-input"]')?.addEventListener('input', (e) => {
+    lockInputDraft = e.currentTarget.value;
+  });
+  rootEl.querySelector('[data-action="pp-unlock-form"]')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void handleUnlockWithInput(lockInputDraft);
+  });
+  rootEl.querySelector('[data-action="pp-toggle-lock-scanner"]')?.addEventListener('click', () => {
+    if (lockScannerOpen) {
+      qrScanner.stop();
+      lockScannerOpen = false;
+      lockScannerError = '';
+      lockScannerStatus = '';
+    } else {
+      lockScannerOpen = true;
+      lockScannerError = '';
+      lockScannerStatus = 'カメラを準備中…';
+    }
+    renderLockScreen();
+  });
+
+  if (lockScannerOpen && !lockScannerError) {
+    const videoEl = rootEl.querySelector('[data-testid="pp-lock-scanner-video"]');
+    if (videoEl) {
+      if (qrScanner.isBusy()) {
+        qrScanner.attachVideo(videoEl);
+      } else {
+        void qrScanner.start({
+          videoEl,
+          onStatus: (msg) => {
+            lockScannerStatus = msg;
+            const st = rootEl.querySelector('[data-testid="pp-lock-scanner-status"]');
+            if (st) st.textContent = msg;
+          },
+          onError: (msg) => {
+            lockScannerError = msg;
+            renderLockScreen();
+          },
+          onDetected: (rawVal) => {
+            lockScannerOpen = false;
+            lockInputDraft = rawVal;
+            void handleUnlockWithInput(rawVal);
+          },
+        });
+      }
+    }
+  }
+}
+
 function render() {
-  if (!stateStore || !rootEl) return;
+  if (!rootEl) return;
+  if (FAMILY_ID && (!parentAuthorized || familyNotFound)) {
+    renderLockScreen();
+    return;
+  }
+  if (!stateStore) return;
+  if (activeTab !== 'devices' && deviceScannerOpen) {
+    qrScanner.stop();
+    deviceScannerOpen = false;
+  }
   const payload = buildSduiPayload(stateStore.getState(), { includeKanjiCoverage: true });
   const cov = payload.kanjiCoverage;
 
@@ -466,9 +940,15 @@ function render() {
     bodyHtml = renderCalendarTab(payload);
   } else if (activeTab === 'settings') {
     bodyHtml = renderSettingsTab(payload);
+  } else if (activeTab === 'devices') {
+    bodyHtml = renderDevicesTab();
   } else {
     bodyHtml = renderProgressTab(payload);
   }
+
+  const brandSubtitle = FAMILY_ID
+    ? `${familyName ? `「${escapeHtml(familyName)}」 · ` : ''}家族コード: <code>${escapeHtml(FAMILY_ID)}</code>（クラウド同期）`
+    : 'お子さまの学習画面（/）とは分離された設定・進捗確認ページです';
 
   rootEl.innerHTML = `
     <header class="pp-header">
@@ -476,13 +956,14 @@ function render() {
         ${renderAppLogoSvg(uiPrefs.appLogoStyle || DEFAULT_APP_LOGO_STYLE, { size: 42 })}
         <div>
           <h1>おとな専用ポータル（保護者管理）</h1>
-          <p>お子さまの学習画面（/）とは分離された設定・進捗確認ページです</p>
+          <p>${brandSubtitle}</p>
         </div>
       </div>
       <div class="pp-header-actions">
         <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
         <button type="button" class="mini-btn" data-action="pp-refresh-sync">最新を取得</button>
-        <a class="btn btn-primary" href="/" style="text-decoration:none;">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
+        <button type="button" class="mini-btn" data-action="switch-pp-tab" data-tab="devices" data-testid="pp-header-qr-btn">${renderAppIcon('qr', { size: 17 })} iPad連携・QR</button>
+        <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
       </div>
     </header>
 
@@ -510,6 +991,10 @@ function render() {
         <span>${renderAppIcon('settings', { size: 18 })} 学年・設定</span>
         <small>小${payload.preferences?.grade || 1}・環境設定</small>
       </button>
+      <button type="button" role="tab" aria-selected="${activeTab === 'devices' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="devices" data-testid="pp-tab-devices">
+        <span>${renderAppIcon('qr', { size: 18 })} iPad連携・QR</span>
+        <small>QR表示・スキャン</small>
+      </button>
     </nav>
 
     <main>${bodyHtml}</main>
@@ -520,6 +1005,32 @@ function render() {
   wireEvents();
   if (modalEl) {
     modalEl.querySelector('[data-testid="pk-close-inspector"]')?.focus({ preventScroll: true });
+  }
+  if (activeTab === 'devices' && deviceScannerOpen && !deviceScannerError) {
+    const videoEl = rootEl.querySelector('[data-testid="pp-scanner-video"]');
+    if (videoEl) {
+      if (qrScanner.isBusy()) {
+        qrScanner.attachVideo(videoEl);
+      } else {
+        void qrScanner.start({
+          videoEl,
+          onStatus: (msg) => {
+            deviceScannerStatus = msg;
+            const st = rootEl.querySelector('[data-testid="pp-scanner-status"]');
+            if (st) st.textContent = msg;
+          },
+          onError: (msg) => {
+            deviceScannerError = msg;
+            render();
+          },
+          onDetected: (rawVal) => {
+            deviceScannerOpen = false;
+            deviceScanInputDraft = rawVal;
+            void handleDeviceQrOrUrlInspect(rawVal);
+          },
+        });
+      }
+    }
   }
 }
 
@@ -695,18 +1206,77 @@ function wireEvents() {
     const cur = Boolean(stateStore.getState()?.pencilOnly);
     dispatchParentCommand('set_pencil_only', { pencilOnly: !cur }, !cur ? 'Apple Pencil専用モードをオンにしました。' : '指＋Pencil許可に変更しました。');
   });
+
+  rootEl.querySelector('[data-action="pp-copy-kid-url"]')?.addEventListener('click', () => {
+    void copyTextWithToast(getKidAppFullUrl(), 'こども用iPadのURL');
+  });
+
+  rootEl.querySelector('[data-action="pp-copy-parent-url"]')?.addEventListener('click', () => {
+    void copyTextWithToast(getParentAppFullUrl(), 'おとな専用ポータルのURL');
+  });
+
+  rootEl.querySelector('[data-action="pp-copy-family-id"]')?.addEventListener('click', () => {
+    if (FAMILY_ID) void copyTextWithToast(FAMILY_ID, '家族コード');
+  });
+
+  rootEl.querySelector('[data-action="pp-copy-scanned-kid-url"]')?.addEventListener('click', () => {
+    if (scannedDeviceTarget?.kidUrl) {
+      void copyTextWithToast(scannedDeviceTarget.kidUrl, '読み取ったこども用URL');
+    }
+  });
+
+  rootEl.querySelector('[data-testid="pp-scan-url-input"]')?.addEventListener('input', (e) => {
+    deviceScanInputDraft = e.currentTarget.value;
+  });
+
+  rootEl.querySelector('[data-action="pp-scan-url-form"]')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void handleDeviceQrOrUrlInspect(deviceScanInputDraft);
+  });
+
+  rootEl.querySelector('[data-action="pp-toggle-device-scanner"]')?.addEventListener('click', () => {
+    if (deviceScannerOpen) {
+      qrScanner.stop();
+      deviceScannerOpen = false;
+      deviceScannerError = '';
+      deviceScannerStatus = '';
+    } else {
+      deviceScannerOpen = true;
+      deviceScannerError = '';
+      deviceScannerStatus = 'カメラを準備中…';
+    }
+    render();
+  });
 }
 
-async function boot() {
-  stateStore = createLocalStateStore();
+let listenersBound = false;
+
+async function initAuthorizedPortal() {
+  stateStore = createLocalStateStore({ familyId: FAMILY_ID });
   let safeStorage = null;
   try {
     safeStorage = window.localStorage || null;
   } catch {
     safeStorage = null;
   }
+  if (FAMILY_ID && safeStorage) {
+    try {
+      safeStorage.setItem(
+        LAST_FAMILY_STORAGE_KEY,
+        JSON.stringify({
+          familyId: FAMILY_ID,
+          familyName,
+          role: 'parent',
+          updatedAt: new Date().toISOString(),
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }
   syncClient = createLearnerSyncClient({
     storage: safeStorage,
+    familyId: FAMILY_ID,
     getLocalState: () => stateStore.getState(),
     hasLocalSavedState: () => stateStore.hasSavedState(),
     onRemoteState: (remoteState) => {
@@ -720,40 +1290,112 @@ async function boot() {
       render();
     },
     onSynced: ({ updatedAt }) => {
-      syncStatusLabel = `LAN同期済み (${formatIsoShort(updatedAt) || '最新'})`;
+      syncStatusLabel = `${FAMILY_ID ? 'クラウド同期済み' : '同期済み'} (${formatIsoShort(updatedAt) || '最新'})`;
     },
   });
   kanjiGrade = stateStore.getState()?.grade || 1;
   await Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]);
   kanjiGrade = stateStore.getState()?.grade || 1;
   render();
-  stateStore.subscribeCrossTab(() => {
-    render();
-  });
-  window.addEventListener('storage', (e) => {
-    if (e.key === UI_PREFS_STORAGE_KEY && e.newValue) {
-      try {
-        uiPrefs = sanitizeUiPreferences(JSON.parse(e.newValue));
+
+  if (!listenersBound) {
+    listenersBound = true;
+    stateStore.subscribeCrossTab(() => {
+      render();
+    });
+    window.addEventListener('storage', (e) => {
+      if (e.key === UI_PREFS_STORAGE_KEY && e.newValue) {
+        try {
+          uiPrefs = sanitizeUiPreferences(JSON.parse(e.newValue));
+          render();
+        } catch {
+          // ignore
+        }
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && activeTab === 'kanji' && selectedKanjiChar) {
+        selectedKanjiChar = null;
+        selectedKanjiSection = null;
         render();
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (FAMILY_ID && !parentAuthorized) return;
+      void Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]).then(([syncRes, prefsChanged]) => {
+        if (syncRes?.changed || prefsChanged) {
+          render();
+        }
+      });
+    });
+  }
+}
+
+async function verifyParentKeyWithServer(candidateKey) {
+  const res = await fetch(`/api/f/${FAMILY_ID}/verify-parent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ parentKey: candidateKey }),
+  });
+  const data = await res.json().catch(() => null);
+  return Boolean(res.ok && data?.verified);
+}
+
+async function boot() {
+  if (FAMILY_ID) {
+    const urlKey = FAMILY_ROUTE.parentKey || null;
+    if (urlKey) {
+      try {
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState(null, '', cleanUrl);
       } catch {
         // ignore
       }
     }
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && activeTab === 'kanji' && selectedKanjiChar) {
-      selectedKanjiChar = null;
-      selectedKanjiSection = null;
-      render();
+    let cachedKey = null;
+    try {
+      cachedKey = window.localStorage?.getItem(PARENT_KEY_STORAGE_KEY) || null;
+    } catch {
+      cachedKey = null;
     }
-  });
-  window.addEventListener('focus', () => {
-    void Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]).then(([syncRes, prefsChanged]) => {
-      if (syncRes?.changed || prefsChanged) {
-        render();
+
+    try {
+      const infoRes = await fetch(`/api/f/${FAMILY_ID}/info`, { cache: 'no-store' });
+      if (!infoRes.ok) {
+        familyNotFound = true;
+        renderLockScreen();
+        return;
       }
-    });
-  });
+      const info = await infoRes.json().catch(() => null);
+      familyName = info?.familyName || '';
+
+      if (urlKey && (await verifyParentKeyWithServer(urlKey))) {
+        activeParentKey = urlKey;
+        parentAuthorized = true;
+        try {
+          window.localStorage?.setItem(PARENT_KEY_STORAGE_KEY, urlKey);
+        } catch {
+          // ignore
+        }
+      } else if (cachedKey && cachedKey !== urlKey && (await verifyParentKeyWithServer(cachedKey))) {
+        activeParentKey = cachedKey;
+        parentAuthorized = true;
+      }
+    } catch {
+      // Offline fallback: trust ONLY a previously verified cachedKey from localStorage, never unverified ?k=
+      if (cachedKey) {
+        activeParentKey = cachedKey;
+        parentAuthorized = true;
+      }
+    }
+
+    if (!parentAuthorized) {
+      renderLockScreen();
+      return;
+    }
+  }
+
+  await initAuthorizedPortal();
 }
 
 void boot();

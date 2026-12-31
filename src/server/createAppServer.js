@@ -49,6 +49,7 @@ import {
   isValidKanjiDetailStyle,
   isValidParentKanjiLayout,
 } from '../domain/uiPreferences.js';
+import { isValidFamilyId } from '../domain/familySpace.js';
 import { FileStateStore } from './stateStore.js';
 import { FeedbackStore } from './feedbackStore.js';
 import { FeedbackDispatcher } from './feedbackDispatcher.js';
@@ -371,6 +372,9 @@ function resolveStaticAssetPath(rawPathname) {
   if (decoded === '/' || decoded === '/index.html') {
     return path.join(PUBLIC_DIR, 'index.html');
   }
+  if (decoded === '/landing' || decoded === '/landing.html') {
+    return path.join(PUBLIC_DIR, 'landing.html');
+  }
   if (decoded === '/prototypes' || decoded === '/prototypes.html') {
     return path.join(PUBLIC_DIR, 'prototypes.html');
   }
@@ -379,6 +383,13 @@ function resolveStaticAssetPath(rawPathname) {
   }
   if (decoded === '/design-review' || decoded === '/design-review.html') {
     return path.join(PUBLIC_DIR, 'design-review.html');
+  }
+
+  const familyMatch = decoded.match(/^\/f\/([a-z0-9]{10,32})\/(kid|parent|design-review)\/?$/);
+  if (familyMatch && isValidFamilyId(familyMatch[1])) {
+    if (familyMatch[2] === 'parent') return path.join(PUBLIC_DIR, 'parent.html');
+    if (familyMatch[2] === 'design-review') return path.join(PUBLIC_DIR, 'design-review.html');
+    return path.join(PUBLIC_DIR, 'index.html');
   }
 
   // Strictly block /data/* and anything under /src/* except allowlisted /src/(domain|data)/*.js
@@ -403,7 +414,7 @@ function resolveStaticAssetPath(rawPathname) {
   return resolved;
 }
 
-function serveStaticFile(res, rawPathname) {
+function serveStaticFile(res, rawPathname, extraHeaders = {}) {
   const resolved = resolveStaticAssetPath(rawPathname);
   if (!resolved || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -427,9 +438,60 @@ function serveStaticFile(res, rawPathname) {
       'Content-Type': contentType,
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders,
     });
     stream.pipe(res);
   });
+}
+
+function validateUiPreferencesPatch(body) {
+  if (!isPlainObject(body)) {
+    return { error: 'Request body must be a JSON object' };
+  }
+  const patch = {};
+  if (body.coinIconStyle !== undefined) {
+    if (!isValidCoinIconStyle(body.coinIconStyle)) return { error: 'Invalid coinIconStyle' };
+    patch.coinIconStyle = body.coinIconStyle;
+  }
+  if (body.parentKanjiLayout !== undefined) {
+    if (!isValidParentKanjiLayout(body.parentKanjiLayout)) return { error: 'Invalid parentKanjiLayout' };
+    patch.parentKanjiLayout = body.parentKanjiLayout;
+  }
+  if (body.kanjiDetailStyle !== undefined) {
+    if (!isValidKanjiDetailStyle(body.kanjiDetailStyle)) return { error: 'Invalid kanjiDetailStyle' };
+    patch.kanjiDetailStyle = body.kanjiDetailStyle;
+  }
+  if (body.appLogoStyle !== undefined) {
+    if (!isValidAppLogoStyle(body.appLogoStyle)) return { error: 'Invalid appLogoStyle' };
+    patch.appLogoStyle = body.appLogoStyle;
+  }
+  if (body.homeLayout !== undefined) {
+    if (!isValidHomeLayout(body.homeLayout)) return { error: 'Invalid homeLayout' };
+    patch.homeLayout = body.homeLayout;
+  }
+  if (body.corgiName !== undefined) {
+    if (!isValidCorgiName(body.corgiName)) return { error: 'Invalid corgiName' };
+    patch.corgiName = body.corgiName;
+  }
+  if (body.catName !== undefined) {
+    if (!isValidCatName(body.catName)) return { error: 'Invalid catName' };
+    patch.catName = body.catName;
+  }
+  return { patch };
+}
+
+function buildUiPreferencesCatalogPayload(preferences) {
+  return {
+    ok: true,
+    preferences,
+    coinIconOptions: COIN_ICON_OPTIONS,
+    parentKanjiLayoutOptions: PARENT_KANJI_LAYOUT_OPTIONS,
+    kanjiDetailStyleOptions: KANJI_DETAIL_STYLE_OPTIONS,
+    homeLayoutOptions: HOME_LAYOUT_OPTIONS,
+    appLogoCandidates: APP_LOGO_CANDIDATES,
+    topThreeAppLogos: TOP_THREE_APP_LOGOS,
+    corgiNameOptions: CORGI_NAME_OPTIONS,
+  };
 }
 
 export function createAppServer({
@@ -608,73 +670,153 @@ export function createAppServer({
       }
 
       if (req.method === 'GET' && pathname === '/api/ui-preferences') {
-        return sendJson(res, 200, {
-          ok: true,
-          preferences: store.getUiPreferences(),
-          coinIconOptions: COIN_ICON_OPTIONS,
-          parentKanjiLayoutOptions: PARENT_KANJI_LAYOUT_OPTIONS,
-          kanjiDetailStyleOptions: KANJI_DETAIL_STYLE_OPTIONS,
-          homeLayoutOptions: HOME_LAYOUT_OPTIONS,
-          appLogoCandidates: APP_LOGO_CANDIDATES,
-          topThreeAppLogos: TOP_THREE_APP_LOGOS,
-          corgiNameOptions: CORGI_NAME_OPTIONS,
-        });
+        return sendJson(res, 200, buildUiPreferencesCatalogPayload(store.getUiPreferences()));
       }
 
       if (req.method === 'POST' && pathname === '/api/ui-preferences') {
         assertLocalJsonFeedbackRequest(req);
         const body = await readJsonBody(req);
-        if (!isPlainObject(body)) {
-          return sendJson(res, 400, { ok: false, error: 'Request body must be a JSON object' });
-        }
-        const patch = {};
-        if (body.coinIconStyle !== undefined) {
-          if (!isValidCoinIconStyle(body.coinIconStyle)) {
-            return sendJson(res, 400, { ok: false, error: 'Invalid coinIconStyle' });
-          }
-          patch.coinIconStyle = body.coinIconStyle;
-        }
-        if (body.parentKanjiLayout !== undefined) {
-          if (!isValidParentKanjiLayout(body.parentKanjiLayout)) {
-            return sendJson(res, 400, { ok: false, error: 'Invalid parentKanjiLayout' });
-          }
-          patch.parentKanjiLayout = body.parentKanjiLayout;
-        }
-        if (body.kanjiDetailStyle !== undefined) {
-          if (!isValidKanjiDetailStyle(body.kanjiDetailStyle)) {
-            return sendJson(res, 400, { ok: false, error: 'Invalid kanjiDetailStyle' });
-          }
-          patch.kanjiDetailStyle = body.kanjiDetailStyle;
-        }
-        if (body.appLogoStyle !== undefined) {
-          if (!isValidAppLogoStyle(body.appLogoStyle)) {
-            return sendJson(res, 400, { ok: false, error: 'Invalid appLogoStyle' });
-          }
-          patch.appLogoStyle = body.appLogoStyle;
-        }
-        if (body.homeLayout !== undefined) {
-          if (!isValidHomeLayout(body.homeLayout)) {
-            return sendJson(res, 400, { ok: false, error: 'Invalid homeLayout' });
-          }
-          patch.homeLayout = body.homeLayout;
-        }
-        if (body.corgiName !== undefined) {
-          if (!isValidCorgiName(body.corgiName)) {
-            return sendJson(res, 400, { ok: false, error: 'Invalid corgiName' });
-          }
-          patch.corgiName = body.corgiName;
-        }
-        if (body.catName !== undefined) {
-          if (!isValidCatName(body.catName)) {
-            return sendJson(res, 400, { ok: false, error: 'Invalid catName' });
-          }
-          patch.catName = body.catName;
+        const { patch, error } = validateUiPreferencesPatch(body);
+        if (error) {
+          return sendJson(res, 400, { ok: false, error });
         }
         const saved = store.saveUiPreferences(patch);
         return sendJson(res, 200, {
           ok: true,
           preferences: saved,
         });
+      }
+
+      // Multi-Family Space API (`/api/families`, `/api/f/:familyId/*`)
+      if (req.method === 'POST' && pathname === '/api/families') {
+        assertLocalJsonFeedbackRequest(req);
+        const body = await readJsonBody(req);
+        const familyName = isPlainObject(body) && typeof body.familyName === 'string' ? body.familyName : '';
+        const created = await store.createFamily({ familyName });
+        return sendJson(res, 201, {
+          ok: true,
+          familyId: created.familyId,
+          familyName: created.familyName,
+          parentKey: created.parentKey,
+          createdAt: created.createdAt,
+          kidPath: `/f/${created.familyId}/kid`,
+          parentPath: `/f/${created.familyId}/parent?k=${encodeURIComponent(created.parentKey)}`,
+        });
+      }
+
+      const familyApiMatch = pathname.match(
+        /^\/api\/f\/([a-z0-9]{10,32})\/(info|verify-parent|ui-preferences|learner-sync)$/
+      );
+      if (familyApiMatch && isValidFamilyId(familyApiMatch[1])) {
+        const familyId = familyApiMatch[1];
+        const resource = familyApiMatch[2];
+
+        if (req.method === 'GET' && resource === 'info') {
+          const meta = store.getFamilyMeta(familyId);
+          if (!meta) {
+            return sendJson(res, 404, { ok: false, exists: false, error: 'Family not found' });
+          }
+          return sendJson(res, 200, { ok: true, exists: true, ...meta });
+        }
+
+        if (req.method === 'POST' && resource === 'verify-parent') {
+          assertLocalJsonFeedbackRequest(req);
+          const body = await readJsonBody(req);
+          const candidateKey =
+            (isPlainObject(body) && typeof body.parentKey === 'string' ? body.parentKey : '') ||
+            String(req.headers['x-parent-key'] || '');
+          const result = await store.verifyFamilyParentKey(familyId, candidateKey);
+          if (!result.exists) {
+            return sendJson(res, 404, { ok: false, exists: false, error: 'Family not found' });
+          }
+          return sendJson(res, 200, { ok: true, verified: result.verified });
+        }
+
+        if (req.method === 'GET' && resource === 'ui-preferences') {
+          const prefs = store.getFamilyUiPreferences(familyId);
+          if (!prefs) {
+            return sendJson(res, 404, { ok: false, error: 'Family not found' });
+          }
+          return sendJson(res, 200, buildUiPreferencesCatalogPayload(prefs));
+        }
+
+        if (req.method === 'POST' && resource === 'ui-preferences') {
+          assertLocalJsonFeedbackRequest(req);
+          const parentKey = String(req.headers['x-parent-key'] || '');
+          const auth = await store.verifyFamilyParentKey(familyId, parentKey);
+          if (!auth.exists) {
+            return sendJson(res, 404, { ok: false, error: 'Family not found' });
+          }
+          if (!auth.verified) {
+            return sendJson(res, 403, { ok: false, error: 'Valid X-Parent-Key header required' });
+          }
+          const body = await readJsonBody(req);
+          const { patch, error } = validateUiPreferencesPatch(body);
+          if (error) {
+            return sendJson(res, 400, { ok: false, error });
+          }
+          const saved = store.saveFamilyUiPreferences(familyId, patch);
+          return sendJson(res, 200, { ok: true, preferences: saved });
+        }
+
+        if (req.method === 'GET' && resource === 'learner-sync') {
+          const found = store.getFamilySharedSync(familyId);
+          if (!found.exists) {
+            return sendJson(res, 404, { ok: false, error: 'Family not found' });
+          }
+          if (!found.sync) {
+            return sendJson(res, 200, {
+              ok: true,
+              hasData: false,
+              revision: 0,
+              updatedAt: null,
+              state: null,
+            });
+          }
+          const hydrated = hydrateLearnerState(found.sync.state, {
+            defaultDesignCandidate: getDefaultDesignSlug(),
+          });
+          return sendJson(res, 200, {
+            ok: true,
+            hasData: true,
+            revision: found.sync.revision,
+            updatedAt: found.sync.updatedAt,
+            state: hydrated,
+          });
+        }
+
+        if (req.method === 'POST' && resource === 'learner-sync') {
+          assertLocalJsonFeedbackRequest(req);
+          const body = await readJsonBody(req);
+          if (!isPlainObject(body) || !isPlainObject(body.state)) {
+            return sendJson(res, 400, { ok: false, error: 'state object is required' });
+          }
+          const baseRevision =
+            Number.isInteger(body.baseRevision) && body.baseRevision >= 0 ? body.baseRevision : null;
+          const hydrated = hydrateLearnerState(body.state, {
+            defaultDesignCandidate: getDefaultDesignSlug(),
+          });
+          const saved = store.saveFamilySharedSync(familyId, hydrated, { baseRevision });
+          if (!saved.exists) {
+            return sendJson(res, 404, { ok: false, error: 'Family not found' });
+          }
+          if (saved.conflict) {
+            return sendJson(res, 409, {
+              ok: false,
+              conflict: true,
+              error: 'Stale learner sync revision',
+              revision: saved.revision,
+              updatedAt: saved.updatedAt,
+              state: saved.state,
+            });
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            revision: saved.revision,
+            updatedAt: saved.updatedAt,
+            state: saved.state,
+          });
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/learner-sync') {
@@ -880,7 +1022,20 @@ export function createAppServer({
 
       // Page routes & static files (including allowlisted /src/domain/*.js and /src/data/*.js)
       if (req.method === 'GET') {
-        return serveStaticFile(res, pathname);
+        const bareFamilyMatch = pathname.match(/^\/f\/([a-z0-9]{10,32})\/?$/);
+        if (bareFamilyMatch && isValidFamilyId(bareFamilyMatch[1])) {
+          res.writeHead(302, {
+            Location: `/f/${bareFamilyMatch[1]}/kid`,
+            'Referrer-Policy': 'no-referrer',
+            'Cache-Control': 'no-store',
+          });
+          res.end();
+          return;
+        }
+        const extraHeaders = pathname.startsWith('/f/')
+          ? { 'Referrer-Policy': 'no-referrer' }
+          : {};
+        return serveStaticFile(res, pathname, extraHeaders);
       }
 
       sendJson(res, 405, { error: 'Method Not Allowed' });

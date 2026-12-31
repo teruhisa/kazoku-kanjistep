@@ -31,6 +31,7 @@ import { renderAppIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderAppLogoSvg } from './appLogo.js';
 import { createLearnerSyncClient } from './learnerSyncClient.js';
+import { buildFamilyApiBase, parseFamilyRoute } from '../../src/domain/familySpace.js';
 import { sanitizeUiPreferences } from '../../src/domain/uiPreferences.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
 import {
@@ -55,6 +56,10 @@ import {
 } from '../../src/data/designCandidates.js';
 
 const urlParams = new URLSearchParams(window.location.search);
+const FAMILY_ROUTE = parseFamilyRoute(window.location.pathname, window.location.search);
+const FAMILY_ID = FAMILY_ROUTE.familyId;
+const FAMILY_API_BASE = buildFamilyApiBase(FAMILY_ID);
+const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 const EMBED_MODE = urlParams.get('embed') === '1';
 const PREVIEW_MODE = urlParams.get('preview') === '1';
 const BUILDER_MODE = urlParams.get('builder') === '1';
@@ -94,7 +99,9 @@ let calendarMonth = null;
 let inlineErrorMessage = null;
 let teacherOverlayHidden = false;
 let autoAdvanceRafId = null;
-const UI_PREFS_STORAGE_KEY = 'jyouyou_kanji_learner.uiPrefs.v1';
+const UI_PREFS_STORAGE_KEY = FAMILY_ID
+  ? `jyouyou_kanji_learner.uiPrefs.v1:${FAMILY_ID}`
+  : 'jyouyou_kanji_learner.uiPrefs.v1';
 
 function readCachedUiPrefs() {
   try {
@@ -115,7 +122,7 @@ function renderCoin(size = 18, className = '') {
 async function refreshUiPreferencesFromServer() {
   if (ISOLATED_MODE) return;
   try {
-    const res = await fetch('/api/ui-preferences', { cache: 'no-store' });
+    const res = await fetch(`${FAMILY_API_BASE}/ui-preferences`, { cache: 'no-store' });
     if (!res.ok) return;
     const data = await res.json();
     if (!data?.preferences) return;
@@ -165,6 +172,7 @@ function adoptRemoteSyncedState(remoteState) {
 
 const learnerSyncClient = createLearnerSyncClient({
   storage: resolveBrowserLocalStorage(),
+  familyId: FAMILY_ID,
   getLocalState: () => stateStore?.getState() || null,
   hasLocalSavedState: () => Boolean(stateStore?.hasSavedState?.()),
   onRemoteState: (remoteState) => adoptRemoteSyncedState(remoteState),
@@ -432,7 +440,39 @@ async function initStateStore() {
     return createMemoryStateStore(initialState);
   }
 
+  if (FAMILY_ID) {
+    try {
+      const infoRes = await fetch(`/api/f/${FAMILY_ID}/info`, { cache: 'no-store' });
+      if (infoRes.status === 404) {
+        const err = new Error('この家族スペースは見つかりませんでした。おうちの人にQRコードやURLを確認してもらってね。');
+        err.code = 'FAMILY_NOT_FOUND';
+        throw err;
+      }
+      if (infoRes.ok) {
+        const info = await infoRes.json().catch(() => null);
+        try {
+          const storage = resolveBrowserLocalStorage();
+          storage?.setItem(
+            LAST_FAMILY_STORAGE_KEY,
+            JSON.stringify({
+              familyId: FAMILY_ID,
+              familyName: typeof info?.familyName === 'string' ? info.familyName : '',
+              role: 'kid',
+              updatedAt: new Date().toISOString(),
+            })
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
+    } catch (err) {
+      if (err?.code === 'FAMILY_NOT_FOUND') throw err;
+      // Offline fallback: allow continuing with cached local state cleanly
+    }
+  }
+
   const store = createLocalStateStore({
+    familyId: FAMILY_ID,
     defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
   });
   if (!store.hasSavedState() && !store.getDesignSelection()) {
@@ -4309,6 +4349,7 @@ window.__KANJI_APP__ = {
   getFeedbackOverlay: () => feedbackOverlay,
   isIsolated: () => ISOLATED_MODE,
   isBuilderMode: () => BUILDER_MODE,
+  getFamilyId: () => FAMILY_ID,
   dispatchCommand: (command, payload) => dispatchCommand(command, payload),
 };
 
@@ -4383,5 +4424,13 @@ initStateStore()
   .catch((err) => {
     bankDrawerOpen = false;
     document.body.classList.remove('drawer-open');
+    if (err?.code === 'FAMILY_NOT_FOUND') {
+      rootEl.innerHTML = `<div class="card" role="alert" data-testid="kid-family-not-found" style="max-width:520px;margin:32px auto;text-align:center;">
+        <h2>かぞくスペースが みつかりませんでした</h2>
+        <p>${escapeHtml(err.message)}</p>
+        <a class="btn btn-primary" href="/" style="text-decoration:none;margin-top:10px;display:inline-flex;">トップページへ もどる</a>
+      </div>`;
+      return;
+    }
     rootEl.innerHTML = `<div class="card" role="alert"><h2>アプリを よみこめませんでした</h2><p>${escapeHtml(localizeErrorMessageJa(err?.message))}</p></div>`;
   });

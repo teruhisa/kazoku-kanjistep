@@ -1,5 +1,7 @@
 node_modules/
 /data/
 /qa-hub/data/
+/.cf-assets/
+/.wrangler/
 .DS_Store
 *.log

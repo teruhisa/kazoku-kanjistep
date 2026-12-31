@@ -8,6 +8,7 @@
  */
 
 import { hydrateLearnerState } from '../../src/domain/stateHydrator.js';
+import { isValidFamilyId } from '../../src/domain/familySpace.js';
 import {
   DEFAULT_DESIGN_CANDIDATE_SLUG,
   getCandidateBySlug,
@@ -74,17 +75,23 @@ function sanitizeSelectionRecord(raw) {
 export function createLocalStateStore({
   storage = resolveDefaultStorage(),
   defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG,
+  familyId = null,
 } = {}) {
+  const validFamilyId = isValidFamilyId(familyId) ? familyId : null;
+  const stateStorageKey = validFamilyId ? `${STATE_STORAGE_KEY}:${validFamilyId}` : STATE_STORAGE_KEY;
+  const selectionStorageKey = validFamilyId
+    ? `${DESIGN_SELECTION_STORAGE_KEY}:${validFamilyId}`
+    : DESIGN_SELECTION_STORAGE_KEY;
   const baseDefaultDesign = getCandidateBySlug(defaultDesignCandidate).slug;
 
   let memorySelection = sanitizeSelectionRecord(
-    safeReadJson(storage, DESIGN_SELECTION_STORAGE_KEY).value
+    safeReadJson(storage, selectionStorageKey).value
   );
   let selectionWriteFailed = false;
   let failedWriteBaseRaw = null;
 
   const effectiveDefaultDesign = memorySelection?.candidateSlug || baseDefaultDesign;
-  const initialStateRead = safeReadJson(storage, STATE_STORAGE_KEY);
+  const initialStateRead = safeReadJson(storage, stateStorageKey);
   let hasPersisted = initialStateRead.found && isPlainObject(initialStateRead.value);
   let memoryState = hydrateLearnerState(initialStateRead.value, {
     defaultDesignCandidate: effectiveDefaultDesign,
@@ -99,7 +106,7 @@ export function createLocalStateStore({
       defaultDesignCandidate: memorySelection?.candidateSlug || baseDefaultDesign,
     });
     hasPersisted = true;
-    safeWriteJson(storage, STATE_STORAGE_KEY, memoryState);
+    safeWriteJson(storage, stateStorageKey, memoryState);
     return memoryState;
   }
 
@@ -108,7 +115,7 @@ export function createLocalStateStore({
   }
 
   function getDesignSelection() {
-    const read = safeReadJson(storage, DESIGN_SELECTION_STORAGE_KEY);
+    const read = safeReadJson(storage, selectionStorageKey);
     if (!read.readable) {
       return memorySelection;
     }
@@ -141,25 +148,25 @@ export function createLocalStateStore({
     };
 
     memorySelection = record;
-    const wroteSelection = safeWriteJson(storage, DESIGN_SELECTION_STORAGE_KEY, record);
+    const wroteSelection = safeWriteJson(storage, selectionStorageKey, record);
     if (wroteSelection) {
       selectionWriteFailed = false;
       failedWriteBaseRaw = null;
     } else {
       selectionWriteFailed = true;
-      const afterFailRead = safeReadJson(storage, DESIGN_SELECTION_STORAGE_KEY);
+      const afterFailRead = safeReadJson(storage, selectionStorageKey);
       failedWriteBaseRaw = afterFailRead.readable ? afterFailRead.raw : null;
     }
 
     // Patch ONLY designCandidate on any existing saved learner state so learner progress is never wiped
-    const latestRead = safeReadJson(storage, STATE_STORAGE_KEY);
+    const latestRead = safeReadJson(storage, stateStorageKey);
     if (latestRead.found && isPlainObject(latestRead.value)) {
       const latestHydrated = hydrateLearnerState(latestRead.value, {
         defaultDesignCandidate: validSlug,
       });
       memoryState = { ...latestHydrated, designCandidate: validSlug };
       hasPersisted = true;
-      safeWriteJson(storage, STATE_STORAGE_KEY, memoryState);
+      safeWriteJson(storage, stateStorageKey, memoryState);
     } else {
       memoryState = { ...memoryState, designCandidate: validSlug };
     }
@@ -200,11 +207,11 @@ export function createLocalStateStore({
         return;
       }
 
-      if (event.key !== STATE_STORAGE_KEY && event.key !== DESIGN_SELECTION_STORAGE_KEY) {
+      if (event.key !== stateStorageKey && event.key !== selectionStorageKey) {
         return;
       }
 
-      if (event.key === DESIGN_SELECTION_STORAGE_KEY) {
+      if (event.key === selectionStorageKey) {
         if (event.newValue === null || event.newValue === '') {
           memorySelection = null;
           selectionWriteFailed = false;
@@ -255,7 +262,7 @@ export function createLocalStateStore({
           isStorageReset = true;
         }
       } else {
-        const read = safeReadJson(storage, STATE_STORAGE_KEY);
+        const read = safeReadJson(storage, stateStorageKey);
         if (!read.readable) return;
         rawNext = read.value;
         hasPersisted = read.found && isPlainObject(rawNext);

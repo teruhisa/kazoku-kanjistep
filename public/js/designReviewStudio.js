@@ -9,6 +9,7 @@
  */
 
 import { buildKanjiCoverage } from '../../src/domain/kanjiCoverage.js';
+import { buildFamilyApiBase, parseFamilyRoute } from '../../src/domain/familySpace.js';
 import { createInitialAppState } from '../../src/domain/sessionEngine.js';
 import {
   APP_LOGO_CANDIDATES,
@@ -30,6 +31,37 @@ import {
 import { renderParentKanjiCoverageView } from './parentKanjiView.js';
 
 const rootEl = document.getElementById('design-review-root');
+const FAMILY_ROUTE = parseFamilyRoute(window.location.pathname, window.location.search);
+const FAMILY_ID = FAMILY_ROUTE.familyId;
+const FAMILY_API_BASE = buildFamilyApiBase(FAMILY_ID);
+const UI_PREFS_STORAGE_KEY = FAMILY_ID
+  ? `jyouyou_kanji_learner.uiPrefs.v1:${FAMILY_ID}`
+  : 'jyouyou_kanji_learner.uiPrefs.v1';
+const PARENT_KEY_STORAGE_KEY = FAMILY_ID ? `jyouyou_kanji_learner.parentKey.v1:${FAMILY_ID}` : null;
+const KID_HREF = FAMILY_ID ? `/f/${FAMILY_ID}/kid` : '/';
+const PARENT_HREF = FAMILY_ID ? `/f/${FAMILY_ID}/parent` : '/parent';
+
+const URL_PARENT_KEY = FAMILY_ROUTE.parentKey || null;
+if (FAMILY_ID && URL_PARENT_KEY) {
+  try {
+    const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+    window.history.replaceState(null, '', cleanUrl);
+  } catch {
+    // ignore
+  }
+}
+
+function readCachedParentKey() {
+  if (!FAMILY_ID) return null;
+  try {
+    return localStorage.getItem(PARENT_KEY_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+let activeParentKey = URL_PARENT_KEY || readCachedParentKey();
+let saveErrorText = '';
 
 let prefs = sanitizeUiPreferences(null);
 let toastText = '';
@@ -118,7 +150,7 @@ const SAMPLE_COVERAGE = buildSampleKanjiCoverage();
 
 async function loadPreferences() {
   try {
-    const res = await fetch('/api/ui-preferences', { cache: 'no-store' });
+    const res = await fetch(`${FAMILY_API_BASE}/ui-preferences`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data?.preferences) {
@@ -132,26 +164,44 @@ async function loadPreferences() {
 
 async function applyPatch(patch, message) {
   const mySeq = ++saveSeq;
+  const prevPrefs = prefs;
   prefs = sanitizeUiPreferences({ ...prefs, ...patch });
-  try {
-    localStorage.setItem('jyouyou_kanji_learner.uiPrefs.v1', JSON.stringify(prefs));
-  } catch {
-    // ignore
-  }
+  saveErrorText = '';
   toastText = message;
   render();
   try {
-    const res = await fetch('/api/ui-preferences', {
+    const headers = { 'Content-Type': 'application/json' };
+    if (activeParentKey) headers['X-Parent-Key'] = activeParentKey;
+    const res = await fetch(`${FAMILY_API_BASE}/ui-preferences`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(patch),
     });
-    if (res.ok && mySeq === saveSeq) {
+    if (!res.ok) {
+      if (mySeq === saveSeq) {
+        prefs = prevPrefs;
+        toastText = '';
+        saveErrorText =
+          res.status === 403
+            ? '保護者用のカギが確認できないため保存できませんでした。おとな専用ポータルから開き直してください。'
+            : '設定の保存に失敗しました（サーバーエラー）。';
+        render();
+      }
+      return;
+    }
+    if (mySeq === saveSeq) {
+      if (FAMILY_ID && activeParentKey) {
+        try {
+          localStorage.setItem(PARENT_KEY_STORAGE_KEY, activeParentKey);
+        } catch {
+          // ignore
+        }
+      }
       const data = await res.json();
       if (data?.preferences) {
         prefs = sanitizeUiPreferences(data.preferences);
         try {
-          localStorage.setItem('jyouyou_kanji_learner.uiPrefs.v1', JSON.stringify(prefs));
+          localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
         } catch {
           // ignore
         }
@@ -159,7 +209,12 @@ async function applyPatch(patch, message) {
       }
     }
   } catch {
-    // ignore
+    if (mySeq === saveSeq) {
+      prefs = prevPrefs;
+      toastText = '';
+      saveErrorText = 'ネットワークに接続できないため、設定を保存できませんでした。';
+      render();
+    }
   }
 }
 
@@ -168,12 +223,19 @@ function render() {
 
   rootEl.innerHTML = `
     ${
+      saveErrorText
+        ? `<div class="st-toast-bar" role="alert" style="background:#991B1B;" data-testid="studio-error">
+             <span>⚠️ ${escapeHtml(saveErrorText)}</span>
+           </div>`
+        : ''
+    }
+    ${
       toastText
         ? `<div class="st-toast-bar" role="status" data-testid="studio-toast">
              <span>✅ ${escapeHtml(toastText)}</span>
              <div style="display:flex;gap:8px;">
-               <a class="mini-btn" href="/" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">学習画面で確認</a>
-               <a class="mini-btn" href="/parent" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">おとなポータルで確認</a>
+               <a class="mini-btn" href="${KID_HREF}" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">学習画面で確認</a>
+               <a class="mini-btn" href="${PARENT_HREF}" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">おとなポータルで確認</a>
              </div>
            </div>`
         : ''
@@ -188,8 +250,8 @@ function render() {
         </div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;">
-        <a class="btn" href="/parent" style="text-decoration:none;">🔒 おとなポータル</a>
-        <a class="btn btn-primary" href="/" style="text-decoration:none;">👦 こども学習画面へ</a>
+        <a class="btn" href="${PARENT_HREF}" style="text-decoration:none;">🔒 おとなポータル</a>
+        <a class="btn btn-primary" href="${KID_HREF}" style="text-decoration:none;">👦 こども学習画面へ</a>
       </div>
     </header>
 
