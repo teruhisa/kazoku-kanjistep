@@ -1817,7 +1817,7 @@ test('FB-010: uibuilder.v1 SDUI contract exposes completionStamp for hanamaru/ef
       type: 'hanamaru',
       labelJa: 'はなまる',
       labelEn: 'hanamaru',
-      variant: 'hanamaru',
+      variant: 'cat_paw',
       tier: 'hanamaru',
       animateOnEnter: true,
       replayable: true,

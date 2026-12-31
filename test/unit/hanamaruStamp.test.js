@@ -124,7 +124,7 @@ test('SDUI completionStamp emits hanamaru descriptor on finished non-skipped ses
     type: 'hanamaru',
     labelJa: 'はなまる',
     labelEn: 'hanamaru',
-    variant: 'hanamaru',
+    variant: 'cat_paw',
     tier: 'hanamaru',
     animateOnEnter: true,
     replayable: true,
@@ -150,6 +150,10 @@ test('SDUI completionStamp emits hanamaru descriptor on finished non-skipped ses
   );
 
   // Companion modes preserve hanamaru label while switching visual variant
+  const noneComplete = buildSduiPayload(applyCommand(cleanState, 'set_companion_mode', { companionMode: 'none' }));
+  assert.equal(noneComplete.sessionProgress.completionStamp.variant, 'hanamaru');
+  assert.equal(noneComplete.sessionProgress.completionStamp.labelEn, 'hanamaru');
+
   const catComplete = buildSduiPayload(applyCommand(cleanState, 'set_companion_mode', { companionMode: 'cat' }));
   assert.equal(catComplete.sessionProgress.completionStamp.variant, 'cat_paw');
   assert.equal(catComplete.sessionProgress.completionStamp.labelEn, 'hanamaru');

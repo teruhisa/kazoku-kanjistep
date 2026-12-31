@@ -25,12 +25,19 @@ test('Companion mode state, command dispatch, hydration, and SDUI presenter mood
   assert.equal(isValidCompanionMode('dog'), false);
   assert.equal(isValidCompanionMode('__proto__'), false);
   assert.equal(sanitizeCompanionMode('cat'), 'cat');
-  assert.equal(sanitizeCompanionMode('invalid'), 'none');
+  assert.equal(sanitizeCompanionMode('none'), 'none');
+  assert.equal(sanitizeCompanionMode('invalid'), 'cat');
 
   let state = createInitialAppState();
-  assert.equal(state.companionMode, 'none');
-  assert.equal(buildSduiPayload(state).companion.active, false);
-  assert.equal(buildSduiPayload(state).companion.stampKind, 'hanamaru');
+  assert.equal(state.companionMode, 'cat');
+  assert.equal(buildSduiPayload(state).companion.active, true);
+  assert.equal(buildSduiPayload(state).companion.stampKind, 'cat_paw');
+
+  // Explicitly disabling companion mode sets 'none'
+  const noneState = applyCommand(state, 'set_companion_mode', { companionMode: 'none' });
+  assert.equal(noneState.companionMode, 'none');
+  assert.equal(buildSduiPayload(noneState).companion.active, false);
+  assert.equal(buildSduiPayload(noneState).companion.stampKind, 'hanamaru');
 
   // Invalid companionMode throws 400
   assert.throws(
@@ -72,7 +79,7 @@ test('Companion mode state, command dispatch, hydration, and SDUI presenter mood
   const hydrated = hydrateLearnerState(state);
   assert.equal(hydrated.companionMode, 'corgi');
   const hydratedBad = hydrateLearnerState({ ...state, companionMode: 'constructor' });
-  assert.equal(hydratedBad.companionMode, 'none');
+  assert.equal(hydratedBad.companionMode, 'cat');
 
   const reset = applyCommand(state, 'reset_progress');
   assert.equal(reset.companionMode, 'corgi', 'reset_progress must preserve selected companion mode');
@@ -94,8 +101,8 @@ test('Companion mode state, command dispatch, hydration, and SDUI presenter mood
   assert.equal(buildSduiPayload(choiceHinted).companion.mood, 'hint');
 
   const unhydratedSdui = buildSduiPayload({ ...state, companionMode: '__proto__' });
-  assert.equal(unhydratedSdui.preferences.companionMode, 'none');
-  assert.equal(unhydratedSdui.companion.mode, 'none');
+  assert.equal(unhydratedSdui.preferences.companionMode, 'cat');
+  assert.equal(unhydratedSdui.companion.mode, 'cat');
 });
 
 test('Companion mascot renderers return Chibi SD anime sprites for cat & corgi, paw stamps, and sanitize invalid moods', () => {

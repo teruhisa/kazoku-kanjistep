@@ -201,6 +201,13 @@ test(
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('[data-testid="pp-unlock-submit"]').click();
     })()`);
+    await cdp.waitForSelector('[data-testid="pp-settings-panel"]');
+    const unlockedCheck = await cdp.evaluate(`(() => ({
+      settingsSelected: document.querySelector('[data-testid="pp-tab-settings"]')?.getAttribute('aria-selected'),
+      mokoSelected: document.querySelector('[data-testid="pp-companion-cat"]')?.getAttribute('aria-pressed'),
+    }))()`);
+    assert.equal(unlockedCheck.settingsSelected, 'true', 'Parent Portal must open directly on Settings tab');
+    assert.equal(unlockedCheck.mokoSelected, 'true', 'Default mascot in new family space must be Moko (cat)');
     await cdp.waitForSelector('[data-testid="pp-tab-devices"]');
 
     // Verify URL does NOT contain ?k= anymore

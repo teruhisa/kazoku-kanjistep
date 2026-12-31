@@ -128,11 +128,13 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     });
 
     // 1. Kid Home Screen: custom app logo, horizontal layout, NO grade card, NO companion switcher, NO parent buttons
+    // Default companion is now Moko ('cat'), so Moko renders on Home and aligns right stack height with left hero card.
     await browser.send('Page.navigate', { url: `${baseUrl}/` });
     await browser.waitForSelector('[data-testid="home-screen"]');
+    await browser.waitForSelector('[data-testid="companion-buddy"]');
     const homeCheck = await browser.evaluate(`(() => {
       const hero = document.querySelector('.home-hero-card')?.getBoundingClientRect();
-      const stats = document.querySelector('[data-testid="home-stats-card"]')?.getBoundingClientRect();
+      const buddy = document.querySelector('.home-right-stack .companion-buddy')?.getBoundingClientRect();
       return {
         hasBrandLogoSvg: Boolean(document.querySelector('[data-testid="app-brand-logo"] svg')),
         hasHomeLogoSvg: Boolean(document.querySelector('[data-testid="home-app-logo"] svg')),
@@ -140,7 +142,8 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
         hasParentChangeGradeBtn: Boolean(document.querySelector('[data-testid="home-change-grade-btn"]')),
         hasCompanionSwitcher: Boolean(document.querySelector('[data-testid="companion-switcher"]')),
         homeLayout: document.querySelector('[data-testid="home-screen"]')?.dataset?.homeLayout || '',
-        noMascotBottomDiff: hero && stats ? Math.round(Math.abs(hero.bottom - stats.bottom)) : 999,
+        defaultMascotName: document.querySelector('.companion-name-pill')?.textContent?.trim() || '',
+        defaultMascotBottomDiff: hero && buddy ? Math.round(Math.abs(hero.bottom - buddy.bottom)) : 999,
       };
     })()`);
     assert.equal(homeCheck.hasBrandLogoSvg, true);
@@ -149,17 +152,43 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(homeCheck.hasParentChangeGradeBtn, false, 'Kid Home Screen must have zero parent settings buttons');
     assert.equal(homeCheck.hasCompanionSwitcher, false, 'Mascot switcher must be moved out of kid app to /parent');
     assert.equal(homeCheck.homeLayout, 'bento-split');
-    assert.ok(homeCheck.noMascotBottomDiff <= 2, `Right stats card must match left Home card height when mascot is off (diff=${homeCheck.noMascotBottomDiff}px)`);
+    assert.equal(homeCheck.defaultMascotName, 'もこ', 'Default companion on Kid Home must be Moko (cat)');
+    assert.ok(homeCheck.defaultMascotBottomDiff <= 2, `Right stack with default Moko must match left Home card height (diff=${homeCheck.defaultMascotBottomDiff}px)`);
     const kidBadgeIcons = await browser.evaluate(`document.querySelectorAll('.app-icon-badge').length`);
     assert.ok(kidBadgeIcons >= 5, `Kid Home must render unified Option C soft-badge SVG icons (found ${kidBadgeIcons})`);
 
-    // Configure Corgi mascot from /parent Settings tab -> verify live sync to Kid App!
+    // Open /parent -> must default to Settings tab, heading free of （ねこ・コーギー）, Moko active by default
     await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
-    await browser.waitForSelector('[data-testid="pp-progress-overview"]');
-    const hasDesignLinkInParent = await browser.evaluate(`Boolean(document.querySelector('a[href*="/design-review"]'))`);
-    assert.equal(hasDesignLinkInParent, false, '/parent must have zero design-selection links');
+    await browser.waitForSelector('[data-testid="pp-settings-panel"]');
+    const parentInitialCheck = await browser.evaluate(`(() => ({
+      hasDesignLink: Boolean(document.querySelector('a[href*="/design-review"]')),
+      settingsTabSelected: document.querySelector('[data-testid="pp-tab-settings"]')?.getAttribute('aria-selected'),
+      catPressed: document.querySelector('[data-testid="pp-companion-cat"]')?.getAttribute('aria-pressed'),
+      settingsText: document.querySelector('[data-testid="pp-settings-panel"]')?.textContent || '',
+    }))()`);
+    assert.equal(parentInitialCheck.hasDesignLink, false, '/parent must have zero design-selection links');
+    assert.equal(parentInitialCheck.settingsTabSelected, 'true', '/parent must open directly on Settings tab');
+    assert.equal(parentInitialCheck.catPressed, 'true', 'Moko (cat) must be selected by default in Parent Settings');
+    assert.ok(!parentInitialCheck.settingsText.includes('ねこ・コーギー'), 'Mascot heading must not include （ねこ・コーギー）');
 
-    await browser.evaluate(`document.querySelector('[data-testid="pp-tab-settings"]').click()`);
+    // Temporarily switch to 'none' to confirm equal-height stats card when mascot is off
+    await browser.evaluate(`document.querySelector('[data-testid="pp-companion-none"]').click()`);
+    await sleep(200);
+    await browser.send('Page.navigate', { url: `${baseUrl}/` });
+    await browser.waitForSelector('[data-testid="home-screen"]');
+    const noMascotCheck = await browser.evaluate(`(() => {
+      const hero = document.querySelector('.home-hero-card')?.getBoundingClientRect();
+      const stats = document.querySelector('[data-testid="home-stats-card"]')?.getBoundingClientRect();
+      return {
+        hasBuddy: Boolean(document.querySelector('[data-testid="companion-buddy"]')),
+        noMascotBottomDiff: hero && stats ? Math.round(Math.abs(hero.bottom - stats.bottom)) : 999,
+      };
+    })()`);
+    assert.equal(noMascotCheck.hasBuddy, false);
+    assert.ok(noMascotCheck.noMascotBottomDiff <= 2, `Right stats card must match left Home card height when mascot is off (diff=${noMascotCheck.noMascotBottomDiff}px)`);
+
+    // Configure Corgi mascot from /parent (opens straight to Settings tab!) -> verify live sync to Kid App!
+    await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
     await browser.waitForSelector('[data-testid="pp-companion-corgi"]');
     await browser.evaluate(`document.querySelector('[data-testid="pp-companion-corgi"]').click()`);
     await sleep(200);
@@ -271,8 +300,10 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(appliedCheck.hasPencilLogoSvg, true, 'Chosen Grid Pencil logo SVG must apply live in kid app');
     assert.equal(appliedCheck.corgiNameText, 'こむぎ', 'Chosen Corgi name must apply live in kid app');
 
-    // 5. Dedicated Parent Portal (/parent): Layout A + % Progress Ring Card + On/Kun Breakdown + Calendar + Reward Delete
+    // 5. Dedicated Parent Portal (/parent): opens on Settings tab, Progress Overview tab works, Layout A + % Progress Ring Card + On/Kun Breakdown + Calendar + Reward Delete
     await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
+    await browser.waitForSelector('[data-testid="pp-settings-panel"]');
+    await browser.evaluate(`document.querySelector('[data-testid="pp-tab-progress"]').click()`);
     await browser.waitForSelector('[data-testid="pp-progress-overview"]');
     await browser.evaluate(`document.querySelector('[data-testid="pp-tab-kanji"]').click()`);
     await browser.waitForSelector('[data-testid="parent-kanji-coverage"]');

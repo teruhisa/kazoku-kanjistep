@@ -60,7 +60,7 @@ function renderSafeQrCodeSvg(text, opts) {
 let stateStore = null;
 let uiPrefs = sanitizeUiPreferences(null);
 let syncClient = null;
-let activeTab = 'progress'; // 'progress' | 'kanji' | 'rewards' | 'calendar' | 'settings' | 'devices'
+let activeTab = 'settings'; // 'progress' | 'kanji' | 'rewards' | 'calendar' | 'settings' | 'devices'
 let kanjiGrade = 1;
 let kanjiFilter = 'all';
 let selectedKanjiChar = null;
@@ -577,7 +577,7 @@ function renderSettingsTab(payload) {
   const hand = payload.preferences?.handPreference || 'right';
   const pencilOnly = Boolean(payload.preferences?.pencilOnly);
   const includeLowerGrades = payload.preferences?.includeLowerGrades !== false;
-  const companionMode = payload.preferences?.companionMode || 'none';
+  const companionMode = payload.preferences?.companionMode || 'cat';
   const catName = uiPrefs.catName || 'もこ';
   const corgiName = uiPrefs.corgiName || 'こむぎ';
 
@@ -611,7 +611,7 @@ function renderSettingsTab(payload) {
     </div>
 
     <div class="pp-card" data-testid="pp-companion-settings">
-      <h2>${renderAppIcon('paw', { size: 22 })} なかまマスコット設定（ねこ・コーギー）</h2>
+      <h2>${renderAppIcon('paw', { size: 22 })} なかまマスコット設定</h2>
       <p style="margin:0 0 10px;font-size:13px;color:#475569;">
         お子さまの学習画面を応援するマスコットを選びます（お子さま画面では切り替え不可）。
       </p>

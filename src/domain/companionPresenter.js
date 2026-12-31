@@ -15,13 +15,14 @@
 import { stripFuriganaAnnotations } from './uiFurigana.js';
 
 export const COMPANION_MODES = Object.freeze(['none', 'cat', 'corgi']);
+export const DEFAULT_COMPANION_MODE = 'cat';
 
 const COMPANION_MODE_SET = new Set(COMPANION_MODES);
 
 export const AVAILABLE_COMPANION_MODES = Object.freeze([
   Object.freeze({ id: 'none', labelJa: 'なし', labelEn: 'Classic', icon: '📘' }),
-  Object.freeze({ id: 'cat', labelJa: 'ねこ', labelEn: 'Chubby Cat', icon: '🐱' }),
-  Object.freeze({ id: 'corgi', labelJa: 'コーギー', labelEn: 'Corgi', icon: '🐶' }),
+  Object.freeze({ id: 'cat', labelJa: 'もこ', labelEn: 'Moko', icon: '🐱' }),
+  Object.freeze({ id: 'corgi', labelJa: 'こむぎ', labelEn: 'Komugi', icon: '🐶' }),
 ]);
 
 export function isValidCompanionMode(value) {
@@ -29,7 +30,7 @@ export function isValidCompanionMode(value) {
 }
 
 export function sanitizeCompanionMode(value) {
-  return isValidCompanionMode(value) ? value : 'none';
+  return isValidCompanionMode(value) ? value : DEFAULT_COMPANION_MODE;
 }
 
 export function resolveCompletionTier(session) {

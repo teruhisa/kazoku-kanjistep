@@ -28,7 +28,7 @@ import {
 import { evaluateKanjiHandwriting } from './strokeMatcher.js';
 import { romajiToHiragana } from './romajiConverter.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../data/designCandidates.js';
-import { sanitizeCompanionMode } from './companionPresenter.js';
+import { DEFAULT_COMPANION_MODE, sanitizeCompanionMode } from './companionPresenter.js';
 import {
   buildPreviousReviewSteps,
   chainReadingAndWritingSteps,
@@ -125,7 +125,7 @@ export function createInitialAppState({
   handPreference = 'right',
   pencilOnly = false,
   includeLowerGrades = true,
-  companionMode = 'none',
+  companionMode = DEFAULT_COMPANION_MODE,
   rewards = createInitialRewardsState(),
   studyHistory = {},
   lastSessionFlagged = null,
