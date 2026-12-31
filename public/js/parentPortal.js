@@ -1111,17 +1111,40 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
     bodyHtml = renderProgressTab(payload);
   }
 
-  const brandSubtitle = FAMILY_ID
-    ? `${familyName ? `「${escapeHtml(familyName)}」 · ` : ''}家族コード: <code>${escapeHtml(FAMILY_ID)}</code>（クラウド同期）`
-    : 'お子さまの学習画面（/）とは分離された設定・進捗確認ページです';
-
-  rootEl.innerHTML = `
+  const headerHtml = FAMILY_ID
+    ? `
     <header class="pp-header">
+      <div class="pp-header-top">
+        <div class="pp-brand">
+          ${renderAppLogoSvg(uiPrefs.appLogoStyle || DEFAULT_APP_LOGO_STYLE, { size: 42 })}
+          <div>
+            <h1>保護者専用ポータル</h1>
+            <p>かぞく×かんじステップ</p>
+          </div>
+        </div>
+        <div class="pp-family-identity" data-testid="pp-family-identity" aria-label="接続中の家族スペース">
+          <div class="pp-family-name-badge" data-testid="pp-header-family-name">
+            <span class="pp-family-dot" aria-hidden="true"></span>
+            <span>${escapeHtml(familyName || '家族スペース')}</span>
+          </div>
+          <div class="pp-family-code-muted" data-testid="pp-header-family-code">コード: ${escapeHtml(FAMILY_ID)}</div>
+        </div>
+      </div>
+      <div class="pp-header-bar">
+        <div class="pp-header-sync-group">
+          <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
+          <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? '同期中…' : '最新を取得'}</button>
+        </div>
+        <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
+      </div>
+    </header>`
+    : `
+    <header class="pp-header is-local">
       <div class="pp-brand">
         ${renderAppLogoSvg(uiPrefs.appLogoStyle || DEFAULT_APP_LOGO_STYLE, { size: 42 })}
         <div>
           <h1>保護者専用ポータル</h1>
-          <p>${brandSubtitle}</p>
+          <p>お子さまの学習画面（/）とは分離された設定・進捗確認ページです</p>
         </div>
       </div>
       <div class="pp-header-actions">
@@ -1129,7 +1152,10 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
         <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? '同期中…' : '最新を取得'}</button>
         <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
       </div>
-    </header>
+    </header>`;
+
+  rootEl.innerHTML = `
+    ${headerHtml}
 
     <nav class="pp-nav-tabs" role="tablist" aria-label="保護者専用ポータルメニュー">
       <button type="button" role="tab" tabindex="${activeTab === 'settings' ? '0' : '-1'}" aria-selected="${activeTab === 'settings' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="settings" data-testid="pp-tab-settings">

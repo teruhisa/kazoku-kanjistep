@@ -202,12 +202,25 @@ test(
       document.querySelector('[data-testid="pp-unlock-submit"]').click();
     })()`);
     await cdp.waitForSelector('[data-testid="pp-settings-panel"]');
-    const unlockedCheck = await cdp.evaluate(`(() => ({
-      settingsSelected: document.querySelector('[data-testid="pp-tab-settings"]')?.getAttribute('aria-selected'),
-      mokoSelected: document.querySelector('[data-testid="pp-companion-cat"]')?.getAttribute('aria-pressed'),
-    }))()`);
+    const unlockedCheck = await cdp.evaluate(`(() => {
+      const brandRect = document.querySelector('.pp-brand')?.getBoundingClientRect();
+      const famRect = document.querySelector('[data-testid="pp-family-identity"]')?.getBoundingClientRect();
+      const nameEl = document.querySelector('[data-testid="pp-header-family-name"]');
+      const codeEl = document.querySelector('[data-testid="pp-header-family-code"]');
+      return {
+        settingsSelected: document.querySelector('[data-testid="pp-tab-settings"]')?.getAttribute('aria-selected'),
+        mokoSelected: document.querySelector('[data-testid="pp-companion-cat"]')?.getAttribute('aria-pressed'),
+        familyOnRight: Boolean(brandRect && famRect && famRect.left >= brandRect.right - 2),
+        familyNameText: nameEl?.textContent?.trim() || '',
+        nameFontSize: parseFloat(nameEl ? getComputedStyle(nameEl).fontSize : '0'),
+        codeFontSize: parseFloat(codeEl ? getComputedStyle(codeEl).fontSize : '0'),
+      };
+    })()`);
     assert.equal(unlockedCheck.settingsSelected, 'true', 'Parent Portal must open directly on Settings tab');
     assert.equal(unlockedCheck.mokoSelected, 'true', 'Default mascot in new family space must be Moko (cat)');
+    assert.equal(unlockedCheck.familyOnRight, true, 'Family name & code must appear on the right side of header');
+    assert.ok(unlockedCheck.familyNameText.length > 0 && unlockedCheck.nameFontSize >= 15, 'Family name must be prominent and readable');
+    assert.ok(unlockedCheck.codeFontSize > 0 && unlockedCheck.codeFontSize < unlockedCheck.nameFontSize, 'Family code must be lower prominence than family name');
     await cdp.waitForSelector('[data-testid="pp-tab-devices"]');
 
     // Verify URL does NOT contain ?k= anymore
