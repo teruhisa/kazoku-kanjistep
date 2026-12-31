@@ -5006,6 +5006,63 @@ body[data-mode="writing"] #app [data-testid="student-rewards-drawer"] * {
   max-width: 260px;
 }
 
+/* Side-by-side compact Stroke Order Guide inside Writing Prompt Pane */
+.prompt-pane .stroke-demo-section {
+  margin-top: 10px;
+  margin-bottom: 6px;
+  padding: 10px 12px;
+}
+
+.prompt-pane .stroke-demo-title {
+  margin-bottom: 8px;
+  gap: 6px;
+}
+
+.prompt-pane .stroke-demo-list.is-single-focus .stroke-demo-slot.is-active-char {
+  width: 100%;
+}
+
+.prompt-pane .stroke-demo-list.is-single-focus .stroke-demo-card {
+  width: 100%;
+  max-width: 100%;
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  grid-template-areas:
+    "svg header"
+    "svg controls";
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 6px;
+  padding: 8px 10px;
+}
+
+.prompt-pane .stroke-demo-list.is-single-focus .stroke-demo-svg {
+  grid-area: svg;
+  width: 118px;
+  max-width: 118px;
+}
+
+.prompt-pane .stroke-demo-list.is-single-focus .stroke-demo-header {
+  grid-area: header;
+}
+
+.prompt-pane .stroke-demo-list.is-single-focus .stroke-demo-controls {
+  grid-area: controls;
+}
+
+@media (max-width: 420px) {
+  .prompt-pane .stroke-demo-list.is-single-focus .stroke-demo-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .prompt-pane .stroke-demo-list.is-single-focus .stroke-demo-svg {
+    width: 136px;
+    max-width: 136px;
+  }
+}
+
 .trace-practice-banner {
   margin-top: 8px;
   padding: 8px 12px;

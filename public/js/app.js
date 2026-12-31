@@ -2222,6 +2222,25 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
           </div>
         </div>
 
+        ${
+          ex.showStrokeOrderDemo
+            ? `<div class="stroke-demo-section is-compact-tabs" data-testid="stroke-order-demo">
+                 <div class="stroke-demo-title">
+                   <span data-testid="stroke-demo-heading">${renderAppIcon('brush', { size: 18 })} かきじゅん — ${escapeHtml(card.targetSurface)}</span>
+                   <div class="stroke-demo-title-actions">
+                     <div class="stroke-char-tabs" role="tablist" aria-label="かきじゅんを みる かんじ">
+                       ${strokeTabsHtml}
+                     </div>
+                     <button type="button" class="mini-btn stroke-replay-all-btn" data-action="replay-all-strokes" data-testid="replay-all-strokes-btn">
+                       ↻ ぜんぶみる 1→${ex.boxes.length}
+                     </button>
+                   </div>
+                 </div>
+                 <div class="stroke-demo-list is-single-focus" id="stroke-demo-list"></div>
+               </div>`
+            : ''
+        }
+
         ${renderMorphemeTiles(card)}
         ${renderHintPanel(card)}
         ${renderFeedbackBanner(attempt, payload.companion, autoAdvanceSnapshot, effectiveGrade)}
@@ -2338,25 +2357,6 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
         ${
           tracePracticeMessage
             ? `<div class="trace-practice-banner" data-testid="trace-practice-feedback" role="status">${renderAppIcon('sparkle', { size: 17 })} ${renderUiJa(tracePracticeMessage, effectiveGrade)}</div>`
-            : ''
-        }
-
-        ${
-          ex.showStrokeOrderDemo
-            ? `<div class="stroke-demo-section is-compact-tabs" data-testid="stroke-order-demo">
-                 <div class="stroke-demo-title">
-                   <span data-testid="stroke-demo-heading">${renderAppIcon('brush', { size: 18 })} かきじゅん — ${escapeHtml(card.targetSurface)}</span>
-                   <div class="stroke-demo-title-actions">
-                     <div class="stroke-char-tabs" role="tablist" aria-label="かきじゅんを みる かんじ">
-                       ${strokeTabsHtml}
-                     </div>
-                     <button type="button" class="mini-btn stroke-replay-all-btn" data-action="replay-all-strokes" data-testid="replay-all-strokes-btn">
-                       ↻ ぜんぶみる 1→${ex.boxes.length}
-                     </button>
-                   </div>
-                 </div>
-                 <div class="stroke-demo-list is-single-focus" id="stroke-demo-list"></div>
-               </div>`
             : ''
         }
         ${renderCompanionBuddy(payload.companion, effectiveGrade)}

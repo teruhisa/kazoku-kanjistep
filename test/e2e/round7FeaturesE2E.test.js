@@ -279,6 +279,26 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     await browser.evaluate(`window.__KANJI_APP__.dispatchCommand('give_up', {})`);
     await browser.waitForSelector('[data-testid="stroke-order-demo"]');
     await sleep(150);
+    const strokePlacementCheck = await browser.evaluate(`(() => {
+      const promptPane = document.querySelector('[data-testid="writing-prompt-pane"]');
+      const canvasPane = document.querySelector('[data-testid="writing-canvas-pane"]');
+      const demo = document.querySelector('[data-testid="stroke-order-demo"]');
+      const pr = promptPane?.getBoundingClientRect();
+      const cr = canvasPane?.getBoundingClientRect();
+      const dr = demo?.getBoundingClientRect();
+      const card = demo?.querySelector('.stroke-demo-slot.is-active-char .stroke-demo-card');
+      const cardR = card?.getBoundingClientRect();
+      return {
+        insidePromptPane: Boolean(promptPane && demo && promptPane.contains(demo)),
+        notInCanvasPane: Boolean(canvasPane && demo && !canvasPane.contains(demo)),
+        sideBySideWithCanvas: Boolean(dr && cr && dr.right <= cr.left + 4 && dr.top < cr.bottom && dr.bottom > cr.top),
+        noClipInPrompt: Boolean(pr && cardR && cardR.right <= pr.right + 1),
+      };
+    })()`);
+    assert.equal(strokePlacementCheck.insidePromptPane, true, 'Stroke-order model help must be rendered inside writing-prompt-pane');
+    assert.equal(strokePlacementCheck.notInCanvasPane, true, 'Stroke-order model help must not sit below writing boxes in canvas-pane');
+    assert.equal(strokePlacementCheck.sideBySideWithCanvas, true, 'Stroke-order model help must appear side-by-side (left/right) with writing canvas on iPad landscape');
+    assert.equal(strokePlacementCheck.noClipInPrompt, true, 'Stroke-order demo card must fit cleanly inside prompt-pane without clipping');
 
     // 4. Design Review Studio (/design-review): pick coin, logo, corgi name, horizontal home layout -> live apply!
     await browser.send('Page.navigate', { url: `${baseUrl}/design-review` });
