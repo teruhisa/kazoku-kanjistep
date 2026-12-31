@@ -630,7 +630,7 @@ function renderSettingsTab(payload) {
           data-companion="cat"
           data-testid="pp-companion-cat"
           aria-pressed="${companionMode === 'cat' ? 'true' : 'false'}">
-          ${renderCompanionMiniIconSvg('cat')} ${escapeHtml(catName)}（ねこ）
+          ${renderCompanionMiniIconSvg('cat')} ${escapeHtml(catName)}
         </button>
         <button type="button"
           class="btn ${companionMode === 'corgi' ? 'btn-primary' : ''}"
@@ -638,7 +638,7 @@ function renderSettingsTab(payload) {
           data-companion="corgi"
           data-testid="pp-companion-corgi"
           aria-pressed="${companionMode === 'corgi' ? 'true' : 'false'}">
-          ${renderCompanionMiniIconSvg('corgi')} ${escapeHtml(corgiName)}（コーギー）
+          ${renderCompanionMiniIconSvg('corgi')} ${escapeHtml(corgiName)}
         </button>
       </div>
     </div>
@@ -1181,9 +1181,9 @@ function wireEvents() {
       const mode = btn.dataset.companion || 'none';
       const label =
         mode === 'corgi'
-          ? `${uiPrefs.corgiName || 'こむぎ'}（コーギー）`
+          ? uiPrefs.corgiName || 'こむぎ'
           : mode === 'cat'
-            ? `${uiPrefs.catName || 'もこ'}（ねこ）`
+            ? uiPrefs.catName || 'もこ'
             : 'なし';
       dispatchParentCommand(
         'set_companion_mode',

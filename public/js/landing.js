@@ -392,7 +392,7 @@ function renderHeroBanner() {
       <div class="lp-hero-banner-stage">
         <div class="lp-banner-mascot" aria-hidden="true">
           ${renderChubbyCatSvg('cheer')}
-          <span>もこ（ねこ）</span>
+          <span>もこ</span>
         </div>
 
         <div class="lp-banner-scene" aria-hidden="true">
@@ -468,7 +468,7 @@ function renderHeroBanner() {
 
         <div class="lp-banner-mascot" aria-hidden="true">
           ${renderRedWhiteCorgiSvg('cheer')}
-          <span>こむぎ（コーギー）</span>
+          <span>こむぎ</span>
         </div>
       </div>
 
