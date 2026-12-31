@@ -150,6 +150,8 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(homeCheck.hasCompanionSwitcher, false, 'Mascot switcher must be moved out of kid app to /parent');
     assert.equal(homeCheck.homeLayout, 'bento-split');
     assert.ok(homeCheck.noMascotBottomDiff <= 2, `Right stats card must match left Home card height when mascot is off (diff=${homeCheck.noMascotBottomDiff}px)`);
+    const kidBadgeIcons = await browser.evaluate(`document.querySelectorAll('.app-icon-badge').length`);
+    assert.ok(kidBadgeIcons >= 5, `Kid Home must render unified Option C soft-badge SVG icons (found ${kidBadgeIcons})`);
 
     // Configure Corgi mascot from /parent Settings tab -> verify live sync to Kid App!
     await browser.send('Page.navigate', { url: `${baseUrl}/parent` });
@@ -289,41 +291,21 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(parentKanjiCheck.tileCountG1, 80, 'Grade 1 must list all 80 MEXT kanji');
     assert.match(parentKanjiCheck.hasWeakFilterCount, /にがて \([1-9]/, 'Missed kanji from kid session must show up as weak in /parent');
 
-    // Verify default inline-section Kanji detail inspector opens right inside the clicked section and closes cleanly
-    const inlineDetailCheck = await browser.evaluate(`(() => {
-      const hasInlineMode = Boolean(document.querySelector('[data-testid="pk-detail-inline-section"]'));
-      const tile = document.querySelector('[data-testid="pk-kanji-grid"] button');
-      tile?.click();
-      return { hasInlineMode, clickedChar: tile?.dataset?.char || '' };
-    })()`);
-    assert.equal(inlineDetailCheck.hasInlineMode, true, 'Default Kanji detail view must use inline-section');
-    await browser.waitForSelector('[data-testid="pk-section-all"] [data-testid="pk-inline-inspector"]');
-    const inspectorInSection = await browser.evaluate(`(() => {
-      const insp = document.querySelector('[data-testid="pk-section-all"] [data-testid="parent-kanji-inspector"]');
-      const closeBtn = document.querySelector('[data-testid="pk-close-inspector"]');
-      const ok = Boolean(insp && closeBtn);
-      closeBtn?.click();
-      return { ok, closed: !document.querySelector('[data-testid="parent-kanji-inspector"]') };
-    })()`);
-    assert.equal(inspectorInSection.ok, true, 'Inspector must render directly inside the clicked section with close button');
-    assert.equal(inspectorInSection.closed, true, 'Close button must dismiss selected kanji inspector');
+    // Verify default Option 3 (center-modal) Kanji detail modal opens, locks scroll, and closes on Escape/✕
+    const parentBadgeIcons = await browser.evaluate(`document.querySelectorAll('.app-icon-badge').length`);
+    assert.ok(parentBadgeIcons >= 8, `Parent Portal must render unified Option C soft-badge SVG icons (found ${parentBadgeIcons})`);
 
-    // Also verify switching to center-modal via /api/ui-preferences, Escape dismissal & body.pk-modal-open cleanup
-    await fetch(`${baseUrl}/api/ui-preferences`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kanjiDetailStyle: 'center-modal' }),
-    });
-    await browser.evaluate(`window.dispatchEvent(new Event('focus'))`);
-    await sleep(200);
     await browser.evaluate(`document.querySelector('[data-testid="pk-kanji-grid"] button')?.click()`);
     await browser.waitForSelector('[data-testid="pk-detail-center-modal"]');
     const modalOpenCheck = await browser.evaluate(`(() => ({
       bodyLocked: document.body.classList.contains('pk-modal-open'),
       hasModal: Boolean(document.querySelector('[data-testid="pk-detail-center-modal"]')),
+      hasInspector: Boolean(document.querySelector('[data-testid="pk-detail-center-modal"] [data-testid="parent-kanji-inspector"]')),
     }))()`);
-    assert.equal(modalOpenCheck.bodyLocked, true);
-    assert.equal(modalOpenCheck.hasModal, true);
+    assert.equal(modalOpenCheck.bodyLocked, true, 'Default center-modal must lock body scroll');
+    assert.equal(modalOpenCheck.hasModal, true, 'Default Kanji detail view must use center-modal');
+    assert.equal(modalOpenCheck.hasInspector, true);
+
     await browser.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await sleep(100);
     const modalClosedCheck = await browser.evaluate(`(() => ({
@@ -332,6 +314,26 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     }))()`);
     assert.equal(modalClosedCheck.bodyLocked, false, 'Escape must clear pk-modal-open scroll lock');
     assert.equal(modalClosedCheck.hasModal, false, 'Escape must close center-modal inspector');
+
+    // Also verify live focus-sync switching to inline-section opens right inside clicked section & closes cleanly
+    await fetch(`${baseUrl}/api/ui-preferences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kanjiDetailStyle: 'inline-section' }),
+    });
+    await browser.evaluate(`window.dispatchEvent(new Event('focus'))`);
+    await sleep(200);
+    await browser.evaluate(`document.querySelector('[data-testid="pk-kanji-grid"] button')?.click()`);
+    await browser.waitForSelector('[data-testid="pk-section-all"] [data-testid="pk-inline-inspector"]');
+    const inspectorInSection = await browser.evaluate(`(() => {
+      const insp = document.querySelector('[data-testid="pk-section-all"] [data-testid="parent-kanji-inspector"]');
+      const closeBtn = document.querySelector('[data-testid="pk-close-inspector"]');
+      const ok = Boolean(insp && closeBtn);
+      closeBtn?.click();
+      return { ok, closed: !document.querySelector('[data-testid="parent-kanji-inspector"]') };
+    })()`);
+    assert.equal(inspectorInSection.ok, true, 'Inline-section mode must render inspector inside clicked section');
+    assert.equal(inspectorInSection.closed, true, 'Close button must dismiss inline inspector');
 
     // Verify Calendar tab renders with zero crash and month navigation works
     await browser.evaluate(`document.querySelector('[data-testid="pp-tab-calendar"]').click()`);

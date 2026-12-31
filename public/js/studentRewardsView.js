@@ -9,6 +9,7 @@
  */
 
 import { renderGradeAwareUiJaHtml } from '../../src/domain/uiFurigana.js';
+import { renderAppIcon, renderRewardIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
 
 function escapeHtml(str) {
@@ -33,7 +34,7 @@ function buildReviewCtaMarkup(payload) {
       class="btn btn-primary student-guidance-cta"
       data-action="start-previous-review"
       data-testid="student-rewards-review-cta">
-      🔁 まえの れんしゅうで コインを ためる (${count}もん)
+      ${renderAppIcon('repeat', { size: 18 })} まえの れんしゅうで コインを ためる (${count}もん)
     </button>`;
   }
 
@@ -47,10 +48,10 @@ function buildReviewCtaMarkup(payload) {
     readingCount > 0 && writingCount > 0 ? 'chained' : readingCount > 0 ? 'reading' : 'writing';
   const labelHtml =
     mode === 'chained'
-      ? `⚡ れんしゅうリストで コインを ためる (${escapeHtml(String(totalCount))}もん)`
+      ? `${renderAppIcon('bolt', { size: 18 })} れんしゅうリストで コインを ためる (${escapeHtml(String(totalCount))}もん)`
       : mode === 'reading'
-        ? `📖 ${renderJa('{読|よ}み', grade)}の れんしゅうで コインを ためる (${escapeHtml(String(readingCount))}もん)`
-        : `✏️ ${renderJa('{書|か}き', grade)}の れんしゅうで コインを ためる (${escapeHtml(String(writingCount))}もん)`;
+        ? `${renderAppIcon('book', { size: 18 })} ${renderJa('{読|よ}み', grade)}の れんしゅうで コインを ためる (${escapeHtml(String(readingCount))}もん)`
+        : `${renderAppIcon('pencil', { size: 18 })} ${renderJa('{書|か}き', grade)}の れんしゅうで コインを ためる (${escapeHtml(String(writingCount))}もん)`;
 
   return `<button type="button"
     class="btn btn-primary student-guidance-cta"
@@ -81,7 +82,7 @@ export function buildTalkToParentsCardContent(
     return {
       className: 'talk-to-parents-card',
       innerHtml: `
-        <strong class="talk-to-parents-title">👨‍👩‍👧 おうちの ひとと おはなししよう</strong>
+        <strong class="talk-to-parents-title">${renderAppIcon('family', { size: 20 })} おうちの ひとと おはなししよう</strong>
         <p class="talk-to-parents-body">
           きょうの がんばりを いっしょに ふりかえってから、ほしい ごほうびを えらんでね。おうちの ひとが いいよと いってくれたら、ごほうびが もらえるよ！
         </p>
@@ -101,7 +102,7 @@ export function buildTalkToParentsCardContent(
     return {
       className: 'talk-to-parents-card is-ready',
       innerHtml: `
-        <strong class="talk-to-parents-title">✨ 「${escapeHtml(selectedReward.icon)} ${escapeHtml(selectedReward.titleJa)}」を えらんだよ！</strong>
+        <strong class="talk-to-parents-title">${renderAppIcon('sparkle', { size: 20 })} 「${renderRewardIcon(selectedReward.icon, { size: 20 })} ${escapeHtml(selectedReward.titleJa)}」を えらんだよ！</strong>
         <p class="talk-to-parents-body">
           ${readyBody}
         </p>`,
@@ -111,7 +112,7 @@ export function buildTalkToParentsCardContent(
   return {
     className: 'talk-to-parents-card is-saving',
     innerHtml: `
-      <strong class="talk-to-parents-title">🎯 「${escapeHtml(selectedReward.icon)} ${escapeHtml(selectedReward.titleJa)}」まで あと ${escapeHtml(String(missing))} コイン！</strong>
+      <strong class="talk-to-parents-title">${renderAppIcon('target', { size: 20 })} 「${renderRewardIcon(selectedReward.icon, { size: 20 })} ${escapeHtml(selectedReward.titleJa)}」まで あと ${escapeHtml(String(missing))} コイン！</strong>
       <p class="talk-to-parents-body">
         もうすこし れんしゅうして コインを ためよう。たまったら、おうちの ひとと いっしょに みて おはなししてね！
       </p>
@@ -223,7 +224,7 @@ export function renderStudentRewardsDrawer(
                 data-testid="student-reward-option-${escapeHtml(item.id)}"
                 aria-pressed="${isSelected ? 'true' : 'false'}">
                 <div class="student-reward-option-left">
-                  <span class="reward-icon" aria-hidden="true">${escapeHtml(item.icon)}</span>
+                  <span class="reward-icon" aria-hidden="true">${renderRewardIcon(item.icon, { size: 32 })}</span>
                   <div class="student-reward-option-copy">
                     <span class="reward-title-ja">${escapeHtml(item.titleJa)}</span>
                     <span class="reward-cost-pill">${coinIconSmall} ${escapeHtml(String(item.cost))} コイン</span>
@@ -244,7 +245,7 @@ export function renderStudentRewardsDrawer(
         tabindex="-1">
         <div class="bank-drawer-header">
           <div class="student-rewards-head-row">
-            <h2 class="bank-drawer-title">🎁 ごほうびを えらぼう</h2>
+            <h2 class="bank-drawer-title">${renderAppIcon('gift', { size: 22 })} ごほうびを えらぼう</h2>
             <button type="button"
               class="btn student-rewards-close-btn"
               data-action="close-student-rewards"

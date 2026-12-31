@@ -14,6 +14,7 @@ import {
   sanitizeKanjiDetailStyle,
   sanitizeParentKanjiLayout,
 } from '../../src/domain/uiPreferences.js';
+import { renderAppIcon } from './appIcons.js';
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -100,7 +101,7 @@ function renderSelectedInspector(entry, { variant = 'default' } = {}) {
     if (variant === 'side') {
       return `
         <div class="pk-inspector-empty" data-testid="pk-inspector-empty">
-          <div class="pk-inspector-empty-icon" aria-hidden="true">🔍</div>
+          <div class="pk-inspector-empty-icon" aria-hidden="true">${renderAppIcon('search', { size: 32 })}</div>
           <strong>漢字カルテ（詳細）</strong>
           <p>左の「いま苦手な漢字」「できた漢字」「必修漢字一覧」から漢字をタップすると、ここに音読み・訓読み・書き別の習得状況が表示されます。</p>
         </div>`;
@@ -233,7 +234,7 @@ function renderLayoutA(gradeData, { filter, selectedChar, detailStyle, selectedS
 
   const weakCardsHtml =
     gradeData.weakKanji.length === 0
-      ? `<div class="pk-empty-weak">✨ ${escapeHtml(gradeData.labelJa)}のにがて漢字はありません！この調子で進みましょう。</div>`
+      ? `<div class="pk-empty-weak">${renderAppIcon('sparkle', { size: 18 })} ${escapeHtml(gradeData.labelJa)}のにがて漢字はありません！この調子で進みましょう。</div>`
       : `<div class="pk-weak-spotlight-grid" data-testid="pk-weak-spotlight">
           ${gradeData.weakKanji
             .slice(0, 12)
@@ -290,7 +291,7 @@ function renderLayoutA(gradeData, { filter, selectedChar, detailStyle, selectedS
 
       <section class="pk-section" data-testid="pk-section-weak">
         <div class="pk-section-head">
-          <h4>⚠️ いま苦手な漢字（優先復習・${gradeData.weakCount}字）</h4>
+          <h4>${renderAppIcon('warning', { size: 20 })} いま苦手な漢字（優先復習・${gradeData.weakCount}字）</h4>
           <span class="pk-section-sub">音読み・訓読み・書き別（△にがて / ◎できた / ―未出題）</span>
         </div>
         ${inlineInspectorFor('weak')}
@@ -299,7 +300,7 @@ function renderLayoutA(gradeData, { filter, selectedChar, detailStyle, selectedS
 
       <section class="pk-section" data-testid="pk-section-mastered">
         <div class="pk-section-head">
-          <h4>✅ できた漢字（習得済み・${masteredList.length}字）</h4>
+          <h4>${renderAppIcon('check', { size: 20 })} できた漢字（習得済み・${masteredList.length}字）</h4>
           <span class="pk-section-sub">音・訓・書きの習得内訳つき</span>
         </div>
         ${inlineInspectorFor('mastered')}
@@ -308,7 +309,7 @@ function renderLayoutA(gradeData, { filter, selectedChar, detailStyle, selectedS
 
       <section class="pk-section" data-testid="pk-section-all">
         <div class="pk-section-head">
-          <h4>📋 ${escapeHtml(gradeData.labelJa)} 必修漢字一覧（全${gradeData.mextTotal}字）</h4>
+          <h4>${renderAppIcon('list', { size: 20 })} ${escapeHtml(gradeData.labelJa)} 必修漢字一覧（全${gradeData.mextTotal}字）</h4>
           <span class="pk-legend">
             <i class="dot is-weak"></i>にがて
             <i class="dot is-mastered"></i>できた

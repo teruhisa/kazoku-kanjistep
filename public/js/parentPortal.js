@@ -18,6 +18,7 @@ import {
 import { createLocalStateStore } from './clientStateStore.js';
 import { createLearnerSyncClient } from './learnerSyncClient.js';
 import { renderAppLogoSvg } from './appLogo.js';
+import { renderAppIcon, renderRewardIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderCompanionMiniIconSvg } from './companionMascot.js';
 import { renderParentKanjiCoverageView } from './parentKanjiView.js';
@@ -128,7 +129,7 @@ function renderProgressTab(payload) {
 
   return `
     <div class="pp-card" data-testid="pp-progress-overview">
-      <h2>📊 お子さまの学習進捗サマリー</h2>
+      <h2>${renderAppIcon('chart', { size: 22 })} お子さまの学習進捗サマリー</h2>
       <div class="pp-kpi-grid">
         <div class="pp-kpi">
           <div class="pp-kpi-label">きょうの学習回数</div>
@@ -137,7 +138,7 @@ function renderProgressTab(payload) {
         </div>
         <div class="pp-kpi">
           <div class="pp-kpi-label">連続学習日数</div>
-          <div class="pp-kpi-val">🔥 ${streak.currentStreak}日</div>
+          <div class="pp-kpi-val">${renderAppIcon('flame', { size: 22 })} ${streak.currentStreak}日</div>
           <div class="pp-kpi-sub">最長 ${streak.longestStreak}日・合計 ${streak.totalStudiedDays}日</div>
         </div>
         <div class="pp-kpi">
@@ -152,7 +153,7 @@ function renderProgressTab(payload) {
         </div>
       </div>
 
-      <h3 style="margin:14px 0 8px;font-size:14.5px;color:#0F172A;">🎒 学年別の必修漢字 進捗（文科省 全1,026字）</h3>
+      <h3 style="margin:14px 0 8px;font-size:14.5px;color:#0F172A;">${renderAppIcon('grad-cap', { size: 19 })} 学年別の必修漢字 進捗（文科省 全1,026字）</h3>
       <div class="pp-grade-progress-list">
         ${[1, 2, 3, 4, 5, 6]
           .map((g) => {
@@ -177,12 +178,12 @@ function renderProgressTab(payload) {
 
     <div class="pp-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-        <h2 style="margin:0;">⚠️ いまの学年（小${activeGrade}）のにがて漢字ピックアップ</h2>
+        <h2 style="margin:0;">${renderAppIcon('warning', { size: 22 })} いまの学年（小${activeGrade}）のにがて漢字ピックアップ</h2>
         <button type="button" class="btn btn-primary" data-action="switch-pp-tab" data-tab="kanji">詳しい漢字リストを開く →</button>
       </div>
       ${
         topWeak.length === 0
-          ? `<p style="margin:0;color:#166534;font-weight:700;">✨ 小${activeGrade}のにがて漢字はありません！</p>`
+          ? `<p style="margin:0;color:#166534;font-weight:700;">${renderAppIcon('sparkle', { size: 18 })} 小${activeGrade}のにがて漢字はありません！</p>`
           : `<div style="display:flex;flex-wrap:wrap;gap:8px;">
                ${topWeak
                  .map(
@@ -210,7 +211,7 @@ function renderRewardsTab(payload) {
     <div class="pp-card" data-testid="pp-rewards-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
         <div>
-          <h2 style="margin:0;">🎁 ごほうび交換・ショップ管理</h2>
+          <h2 style="margin:0;">${renderAppIcon('gift', { size: 22 })} ごほうび交換・ショップ管理</h2>
           <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">大人専用ページのため、確認なしでそのまま承認・編集できます。</p>
         </div>
         <div style="font-size:20px;font-weight:900;display:flex;align-items:center;gap:6px;background:#FEF9C3;border:1.5px solid #F59E0B;border-radius:12px;padding:8px 14px;">
@@ -226,7 +227,7 @@ function renderRewardsTab(payload) {
             return `
               <div class="reward-card ${canAfford ? 'affordable' : ''}" data-testid="pp-reward-card-${escapeHtml(item.id)}">
                 <div class="reward-card-left">
-                  <span class="reward-icon" aria-hidden="true">${escapeHtml(item.icon)}</span>
+                  <span class="reward-icon" aria-hidden="true">${renderRewardIcon(item.icon, { size: 32 })}</span>
                   <div>
                     <div class="reward-title-ja">${escapeHtml(item.titleJa)}</div>
                     <div class="reward-cost-pill">${coinIcon} ${item.cost} コイン</div>
@@ -238,7 +239,7 @@ function renderRewardsTab(payload) {
                     data-action="pp-redeem-reward"
                     data-reward-id="${escapeHtml(item.id)}"
                     ${canAfford ? '' : 'disabled'}>
-                    ${canAfford ? '🎁 交換する' : `あと ${missing}`}
+                    ${canAfford ? `${renderAppIcon('gift', { size: 17 })} 交換する` : `あと ${missing}`}
                   </button>
                   <button type="button"
                     class="mini-btn reward-delete-btn"
@@ -252,7 +253,7 @@ function renderRewardsTab(payload) {
       </div>
 
       <form class="add-reward-form" data-action="pp-add-reward" style="margin-top:16px;" autocomplete="off">
-        <div class="add-reward-title">➕ オリジナルのごほうびを追加</div>
+        <div class="add-reward-title">${renderAppIcon('plus', { size: 18 })} オリジナルのごほうびを追加</div>
         <div class="add-reward-fields">
           <select class="reward-icon-select" name="icon" aria-label="アイコン">
             ${REWARD_ICON_OPTIONS.map((ic) => `<option value="${ic}">${ic}</option>`).join('')}
@@ -266,14 +267,14 @@ function renderRewardsTab(payload) {
       ${
         rewards.redemptions?.length
           ? `<div style="margin-top:16px;">
-               <h3 style="margin:0 0 8px;font-size:14px;">📜 さいきんの交換履歴</h3>
+               <h3 style="margin:0 0 8px;font-size:14px;">${renderAppIcon('history', { size: 18 })} さいきんの交換履歴</h3>
                <ul class="redemption-list">
                  ${rewards.redemptions
                    .slice(0, 10)
                    .map(
                      (r) => `
                    <li>
-                     <span>${escapeHtml(r.icon)} <strong>${escapeHtml(r.titleJa)}</strong></span>
+                     <span>${renderRewardIcon(r.icon, { size: 20 })} <strong>${escapeHtml(r.titleJa)}</strong></span>
                      <span class="redemption-cost">-${r.cost} コイン</span>
                      <span class="redemption-date">${escapeHtml(formatIsoShort(r.redeemedAt))}</span>
                    </li>`
@@ -297,19 +298,19 @@ function renderCalendarTab(payload) {
 
   return `
     <div class="pp-card" data-testid="pp-calendar-panel">
-      <h2>📅 学習カレンダー＆連続学習記録</h2>
+      <h2>${renderAppIcon('calendar', { size: 22 })} 学習カレンダー＆連続学習記録</h2>
       <div class="pp-kpi-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
         <div class="pp-kpi">
           <div class="pp-kpi-label">連続学習</div>
-          <div class="pp-kpi-val">🔥 ${stats.currentStreak}日</div>
+          <div class="pp-kpi-val">${renderAppIcon('flame', { size: 20 })} ${stats.currentStreak}日</div>
         </div>
         <div class="pp-kpi">
           <div class="pp-kpi-label">最長記録</div>
-          <div class="pp-kpi-val">🏆 ${stats.longestStreak}日</div>
+          <div class="pp-kpi-val">${renderAppIcon('trophy', { size: 20 })} ${stats.longestStreak}日</div>
         </div>
         <div class="pp-kpi">
           <div class="pp-kpi-label">合計学習日</div>
-          <div class="pp-kpi-val">📅 ${stats.totalStudiedDays}日</div>
+          <div class="pp-kpi-val">${renderAppIcon('calendar', { size: 20 })} ${stats.totalStudiedDays}日</div>
         </div>
       </div>
 
@@ -330,7 +331,7 @@ function renderCalendarTab(payload) {
             if (!cell || !cell.inMonth) return '<div class="cal-cell empty"></div>';
             const badge =
               cell.status === 'studied'
-                ? '💮'
+                ? renderAppIcon('hanamaru', { size: 20, label: '学習した日' })
                 : cell.status === 'skipped'
                   ? '—'
                   : cell.isToday
@@ -358,7 +359,7 @@ function renderSettingsTab(payload) {
 
   return `
     <div class="pp-card" data-testid="pp-settings-panel">
-      <h2>🎓 学年の変更（小学1〜6年生）</h2>
+      <h2>${renderAppIcon('grad-cap', { size: 22 })} 学年の変更（小学1〜6年生）</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#475569;">ここで選んだ学年がお子さまの学習アプリに反映されます。</p>
       <div class="parent-grade-grid">
         ${payload.grades
@@ -376,8 +377,8 @@ function renderSettingsTab(payload) {
             </div>
             <div class="parent-grade-label">${escapeHtml(g.labelJa)}</div>
             <div class="parent-grade-meta">
-              <span>${g.grade === activeGrade ? '✅ 選択中' : 'えらぶ'}</span>
-              ${g.bankActiveCount > 0 ? `<span class="parent-grade-bank">★ ${g.bankActiveCount}</span>` : ''}
+              <span>${g.grade === activeGrade ? `${renderAppIcon('check', { size: 15 })} 選択中` : 'えらぶ'}</span>
+              ${g.bankActiveCount > 0 ? `<span class="parent-grade-bank">${renderAppIcon('star', { size: 14 })} ${g.bankActiveCount}</span>` : ''}
             </div>
           </button>`
           )
@@ -386,7 +387,7 @@ function renderSettingsTab(payload) {
     </div>
 
     <div class="pp-card" data-testid="pp-companion-settings">
-      <h2>🐾 なかまマスコット設定（ねこ・コーギー）</h2>
+      <h2>${renderAppIcon('paw', { size: 22 })} なかまマスコット設定（ねこ・コーギー）</h2>
       <p style="margin:0 0 10px;font-size:13px;color:#475569;">
         お子さまの学習画面を応援するマスコットを選びます（お子さま画面では切り替え不可）。
       </p>
@@ -397,7 +398,7 @@ function renderSettingsTab(payload) {
           data-companion="none"
           data-testid="pp-companion-none"
           aria-pressed="${companionMode === 'none' ? 'true' : 'false'}">
-          📘 なし（シンプル）
+          ${renderAppIcon('book', { size: 18 })} なし（シンプル）
         </button>
         <button type="button"
           class="btn ${companionMode === 'cat' ? 'btn-primary' : ''}"
@@ -405,7 +406,7 @@ function renderSettingsTab(payload) {
           data-companion="cat"
           data-testid="pp-companion-cat"
           aria-pressed="${companionMode === 'cat' ? 'true' : 'false'}">
-          🐱 ${escapeHtml(catName)}（ねこ）
+          ${renderCompanionMiniIconSvg('cat')} ${escapeHtml(catName)}（ねこ）
         </button>
         <button type="button"
           class="btn ${companionMode === 'corgi' ? 'btn-primary' : ''}"
@@ -419,18 +420,18 @@ function renderSettingsTab(payload) {
     </div>
 
     <div class="pp-card">
-      <h2>📚 出題ルール・書きとり設定</h2>
+      <h2>${renderAppIcon('book', { size: 22 })} 出題ルール・書きとり設定</h2>
       <p style="margin:0 0 10px;font-size:13px;color:#475569;">
         小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題し、定着を促します。
       </p>
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
         <button type="button" class="btn ${includeLowerGrades ? 'btn-primary' : ''}" data-action="pp-toggle-lower-grades" data-testid="pp-toggle-lower-grades" aria-pressed="${includeLowerGrades ? 'true' : 'false'}">
-          ${includeLowerGrades ? '📚 下の学年の復習ミックス：オン' : '📘 選択学年のみ出題（オンで復習ミックス）'}
+          ${includeLowerGrades ? `${renderAppIcon('repeat', { size: 18 })} 下の学年の復習ミックス：オン` : `${renderAppIcon('book', { size: 18 })} 選択学年のみ出題（オンで復習ミックス）`}
         </button>
-        <button type="button" class="btn ${hand === 'right' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="right" aria-pressed="${hand === 'right' ? 'true' : 'false'}">✋ 右ききモード</button>
-        <button type="button" class="btn ${hand === 'left' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="left" aria-pressed="${hand === 'left' ? 'true' : 'false'}">🤚 左ききモード</button>
+        <button type="button" class="btn ${hand === 'right' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="right" aria-pressed="${hand === 'right' ? 'true' : 'false'}">${renderAppIcon('hand-right', { size: 18 })} 右ききモード</button>
+        <button type="button" class="btn ${hand === 'left' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="left" aria-pressed="${hand === 'left' ? 'true' : 'false'}">${renderAppIcon('hand-left', { size: 18 })} 左ききモード</button>
         <button type="button" class="btn ${pencilOnly ? 'btn-primary' : ''}" data-action="pp-toggle-pencil" aria-pressed="${pencilOnly ? 'true' : 'false'}">
-          ${pencilOnly ? '✏️ Apple Pencil専用：オン' : '☝️ 指＋Pencil許可（オンでPencil専用）'}
+          ${pencilOnly ? `${renderAppIcon('pencil', { size: 18 })} Apple Pencil専用：オン` : `${renderAppIcon('stylus', { size: 18 })} 指＋Pencil許可（オンでPencil専用）`}
         </button>
       </div>
     </div>`;
@@ -446,7 +447,7 @@ function render() {
     bodyHtml = `
       <div class="pp-card">
         <div style="margin-bottom:10px;">
-          <h2 style="margin:0;">📖 学年別 必修漢字リスト・音訓習得＆にがてカルテ</h2>
+          <h2 style="margin:0;">${renderAppIcon('book', { size: 22 })} 学年別 必修漢字リスト・音訓習得＆にがてカルテ</h2>
           <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">文部科学省2020年度版 全1,026字の出題進捗・音読み／訓読み／書き別の習得とにがて状況を確認できます。</p>
         </div>
         ${renderParentKanjiCoverageView(cov, {
@@ -479,34 +480,34 @@ function render() {
         </div>
       </div>
       <div class="pp-header-actions">
-        <span class="pp-sync-pill" data-testid="pp-sync-status">🔄 ${escapeHtml(syncStatusLabel)}</span>
+        <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
         <button type="button" class="mini-btn" data-action="pp-refresh-sync">最新を取得</button>
-        <a class="btn btn-primary" href="/" style="text-decoration:none;">👦 こども学習画面へ</a>
+        <a class="btn btn-primary" href="/" style="text-decoration:none;">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
       </div>
     </header>
 
     ${statusMessage ? `<div class="pp-toast" role="status">${escapeHtml(statusMessage)}</div>` : ''}
-    ${errorMessage ? `<div class="pp-error" role="alert">⚠️ ${escapeHtml(errorMessage)}</div>` : ''}
+    ${errorMessage ? `<div class="pp-error" role="alert">${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</div>` : ''}
 
     <nav class="pp-nav-tabs" role="tablist" aria-label="おとなポータルメニュー">
       <button type="button" role="tab" aria-selected="${activeTab === 'progress' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="progress" data-testid="pp-tab-progress">
-        <span>📊 学習進捗</span>
+        <span>${renderAppIcon('chart', { size: 18 })} 学習進捗</span>
         <small>今日 ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}回</small>
       </button>
       <button type="button" role="tab" aria-selected="${activeTab === 'kanji' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'kanji' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="kanji" data-testid="pp-tab-kanji">
-        <span>📖 漢字リスト</span>
+        <span>${renderAppIcon('book', { size: 18 })} 漢字リスト</span>
         <small>にがて ${cov.totals.weakCount}字 / 全1,026字</small>
       </button>
       <button type="button" role="tab" aria-selected="${activeTab === 'rewards' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'rewards' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="rewards" data-testid="pp-tab-rewards">
-        <span>🎁 ごほうび交換</span>
+        <span>${renderAppIcon('gift', { size: 18 })} ごほうび交換</span>
         <small>${payload.rewards?.coins || 0} コイン</small>
       </button>
       <button type="button" role="tab" aria-selected="${activeTab === 'calendar' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'calendar' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="calendar" data-testid="pp-tab-calendar">
-        <span>📅 カレンダー</span>
+        <span>${renderAppIcon('calendar', { size: 18 })} カレンダー</span>
         <small>連続 ${payload.streakCalendar?.stats?.currentStreak || 0}日</small>
       </button>
       <button type="button" role="tab" aria-selected="${activeTab === 'settings' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="settings" data-testid="pp-tab-settings">
-        <span>⚙️ 学年・設定</span>
+        <span>${renderAppIcon('settings', { size: 18 })} 学年・設定</span>
         <small>小${payload.preferences?.grade || 1}・環境設定</small>
       </button>
     </nav>

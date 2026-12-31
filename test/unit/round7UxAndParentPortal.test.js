@@ -25,6 +25,7 @@ import {
 } from '../../src/domain/uiPreferences.js';
 import { createAppServer } from '../../src/server/createAppServer.js';
 import { renderCompanionMiniIconSvg, renderRedWhiteCorgiSvg } from '../../public/js/companionMascot.js';
+import { APP_ICON_NAMES, REWARD_EMOJI_TO_ICON, renderAppIcon, renderRewardIcon } from '../../public/js/appIcons.js';
 import { renderCoinIconMarkup, renderCoinIconSvg } from '../../public/js/coinIcon.js';
 import { renderAppLogoSvg } from '../../public/js/appLogo.js';
 import { renderParentKanjiCoverageView } from '../../public/js/parentKanjiView.js';
@@ -40,7 +41,9 @@ test('Round 7: Cute Corgi mini icon, 6 Coin icon SVGs, 10->3 App Logos, and 3 Co
 
   const miniCorgi = renderCompanionMiniIconSvg('corgi');
   assert.ok(miniCorgi.includes('companion-mini-icon-corgi'));
-  assert.equal(renderCompanionMiniIconSvg('cat'), '');
+  const miniCat = renderCompanionMiniIconSvg('cat');
+  assert.ok(miniCat.includes('companion-mini-icon-cat'));
+  assert.equal(renderCompanionMiniIconSvg('none'), '');
 
   const fullCorgi = renderRedWhiteCorgiSvg('study');
   assert.ok(fullCorgi.includes('companion-svg-corgi'));
@@ -146,7 +149,7 @@ test('Round 7: HTTP server serves /parent, /design-review, /api/ui-preferences, 
     assert.equal(getPrefsRes.status, 200);
     const getPrefsJson = await getPrefsRes.json();
     assert.equal(getPrefsJson.kanjiDetailStyleOptions.length, 3);
-    assert.equal(getPrefsJson.preferences.kanjiDetailStyle, 'inline-section');
+    assert.equal(getPrefsJson.preferences.kanjiDetailStyle, 'center-modal');
 
     const saveRes = await fetch(`${base}/api/ui-preferences`, {
       method: 'POST',
@@ -463,10 +466,46 @@ test('Round 8: Per-kanji On-yomi / Kun-yomi split tracking, Layout A % progress 
 
   assert.equal(HOME_LAYOUT_OPTIONS.length, 3);
   assert.equal(KANJI_DETAIL_STYLE_OPTIONS.length, 3);
-  assert.equal(sanitizeKanjiDetailStyle('invalid'), 'inline-section');
+  assert.equal(sanitizeKanjiDetailStyle('invalid'), 'center-modal');
   assert.equal(sanitizeKanjiDetailStyle('side-panel'), 'side-panel');
   assert.equal(sanitizeKanjiDetailStyle('inline-section'), 'inline-section');
   assert.equal(sanitizeKanjiDetailStyle('center-modal'), 'center-modal');
+
+  // Verify Option C Soft-Badge SVG icon library covers ALL icons & reward emojis safely (incl. Object.prototype keys)
+  assert.ok(APP_ICON_NAMES.length >= 45);
+  for (const iconName of APP_ICON_NAMES) {
+    const svg = renderAppIcon(iconName, { size: 20 });
+    assert.ok(svg.includes(`app-icon-${iconName}`), `Expected SVG for ${iconName}`);
+    assert.ok(svg.includes('<circle cx="14" cy="14" r="13"'), `Option C circular badge required for ${iconName}`);
+    assert.equal(svg.includes('undefined'), false, `Icon ${iconName} must not contain undefined`);
+    assert.ok(svg.includes('aria-hidden="true"'));
+  }
+  const labeledSvg = renderAppIcon('hanamaru', { size: 20, label: '学習した日' });
+  assert.ok(labeledSvg.includes('role="img" aria-label="学習した日"'));
+
+  // Prototype-key safety on icon name, tone, and reward icon
+  for (const protoKey of ['toString', 'constructor', 'valueOf', '__proto__']) {
+    const badNameSvg = renderAppIcon(protoKey);
+    assert.ok(badNameSvg.includes('app-icon-star'), `Prototype key ${protoKey} must fall back to canonical star class`);
+    assert.equal(badNameSvg.includes('undefined'), false);
+    assert.equal(badNameSvg.includes('function'), false);
+
+    const badToneSvg = renderAppIcon('home', { tone: protoKey });
+    assert.equal(badToneSvg.includes('function'), false);
+
+    const badRewardHtml = renderRewardIcon(protoKey);
+    assert.ok(badRewardHtml.includes('reward-emoji-fallback'));
+    assert.equal(badRewardHtml.includes('function'), false);
+  }
+
+  for (const emoji of Object.keys(REWARD_EMOJI_TO_ICON)) {
+    const rewardSvg = renderRewardIcon(emoji, { size: 28 });
+    assert.ok(rewardSvg.includes('app-icon-badge'), `Reward emoji ${emoji} should upgrade to Option C SVG badge`);
+  }
+  assert.equal(Object.keys(REWARD_EMOJI_TO_ICON).length, 12);
+  const escapedCustom = renderRewardIcon('<script>alert(1)</script>');
+  assert.ok(!escapedCustom.includes('<script>'));
+  assert.ok(escapedCustom.includes('&lt;script&gt;'));
 
   // Verify all 3 Kanji detail inspector layouts render cleanly
   const htmlSide = renderParentKanjiCoverageView(cov, {

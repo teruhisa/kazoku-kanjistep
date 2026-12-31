@@ -27,6 +27,7 @@ import {
 } from './hanamaruStamp.js';
 import { createFeedbackOverlay } from './feedbackOverlay.js';
 import { renderCompanionMascotSvg, renderCompanionMiniIconSvg, renderCompanionStampSvg } from './companionMascot.js';
+import { renderAppIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderAppLogoSvg } from './appLogo.js';
 import { createLearnerSyncClient } from './learnerSyncClient.js';
@@ -275,7 +276,7 @@ const audioPlayer = createKanjiAudioPlayer({
 
 function getListenButtonTitle(isMasked, soundOn) {
   if (!soundOn) {
-    return 'おとが オフです（上の 🔇 を おすと オンになるよ）';
+    return 'おとが オフです（上の おとボタン を おすと オンになるよ）';
   }
   return isMasked
     ? 'ぶんを きく（れんしゅうのかんじは チャイム♪）'
@@ -287,7 +288,7 @@ audioPlayer.subscribe(({ soundEnabled, isSpeaking }) => {
   if (soundBtn) {
     soundBtn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
     soundBtn.setAttribute('aria-label', soundEnabled ? 'おとを オフにする' : 'おとを オンにする');
-    soundBtn.textContent = soundEnabled ? '🔊' : '🔇';
+    soundBtn.innerHTML = renderAppIcon(soundEnabled ? 'sound-on' : 'sound-off', { size: 22 });
     soundBtn.title = soundEnabled
       ? 'おと・チャイム：オン（おすと オフ）'
       : 'おと・チャイム：オフ（おすと オン）';
@@ -303,6 +304,8 @@ audioPlayer.subscribe(({ soundEnabled, isSpeaking }) => {
     listenBtn.classList.toggle('is-muted', !soundEnabled);
     listenBtn.title = title;
     listenBtn.setAttribute('aria-label', title);
+    const iconHtml = renderAppIcon(soundEnabled ? 'sound-on' : 'sound-off', { size: 18 });
+    listenBtn.innerHTML = isMasked ? `${iconHtml} きく ♪` : `${iconHtml} きく`;
   }
 });
 
@@ -372,11 +375,13 @@ function syncGiveUpButtonInPlace() {
   btn.dataset.giveupArmed = giveUpArmed ? 'true' : 'false';
   btn.classList.toggle('is-armed', giveUpArmed);
   if (giveUpArmed) {
-    btn.textContent = isWriting
-      ? '⚠️ もう1かいおす・かきじゅんをみる'
-      : '⚠️ もう1かいおす・よみかたをみる';
+    btn.innerHTML = isWriting
+      ? `${renderAppIcon('warning', { size: 17 })} もう1かいおす・かきじゅんをみる`
+      : `${renderAppIcon('warning', { size: 17 })} もう1かいおす・よみかたをみる`;
   } else {
-    btn.textContent = isWriting ? '🏳️ こたえをみる（かきじゅん）' : '🏳️ こたえをみる（よみかた）';
+    btn.innerHTML = isWriting
+      ? `${renderAppIcon('flag', { size: 17 })} こたえをみる（かきじゅん）`
+      : `${renderAppIcon('flag', { size: 17 })} こたえをみる（よみかた）`;
   }
 }
 
@@ -530,7 +535,7 @@ function renderInlineErrorBanner() {
   return `
     <div class="inline-error-banner" data-testid="inline-error-banner" role="alert">
       <div class="inline-error-body">
-        <span class="inline-error-icon" aria-hidden="true">⚠️</span>
+        <span class="inline-error-icon" aria-hidden="true">${renderAppIcon('warning', { size: 18 })}</span>
         <span class="inline-error-text" data-testid="inline-error-text">${escapeHtml(inlineErrorMessage)}</span>
       </div>
       <button type="button"
@@ -1080,7 +1085,7 @@ function syncTeacherOverlayInPlace(writingExercise) {
   if (traceToggle) {
     traceToggle.classList.toggle('active', teacherOverlayVisible);
     traceToggle.setAttribute('aria-pressed', teacherOverlayVisible ? 'true' : 'false');
-    traceToggle.textContent = `👻 ${teacherOverlayVisible ? 'おてほんを かくす' : 'おてほんを みる'}`;
+    traceToggle.innerHTML = `${renderAppIcon('guide', { size: 16 })} ${teacherOverlayVisible ? 'おてほんを かくす' : 'おてほんを みる'}`;
   }
 }
 
@@ -1218,11 +1223,11 @@ function renderTopbar(payload, designSlug) {
           data-testid="streak-calendar-toggle"
           aria-expanded="${rewardsHubOpen && rewardsHubTab === 'calendar' ? 'true' : 'false'}"
           title="学習カレンダーを ひらく">
-          <span aria-hidden="true">🔥</span>
+          ${renderAppIcon('flame', { size: 18 })}
           <strong data-testid="topbar-streak-count">${streakDays}日</strong>
         </button>`
     : `<span class="streak-cal-btn is-static" data-testid="streak-calendar-toggle" aria-label="れんぞく ${streakDays}日">
-          <span aria-hidden="true">🔥</span>
+          ${renderAppIcon('flame', { size: 18 })}
           <strong data-testid="topbar-streak-count">${streakDays}日</strong>
         </span>`;
 
@@ -1234,7 +1239,7 @@ function renderTopbar(payload, designSlug) {
            data-testid="home-nav-btn"
            aria-label="ホームへ もどる"
            title="ホーム画面へ もどる（とちゅうの きろくは のこるよ）">
-           <span aria-hidden="true">🏠</span>
+           ${renderAppIcon('home', { size: 19 })}
            <span class="home-nav-label">ホーム</span>
          </button>`
       : '';
@@ -1262,7 +1267,7 @@ function renderTopbar(payload, designSlug) {
           data-testid="learning-bank-toggle"
           aria-label="れんしゅう (${totalBank})"
           aria-expanded="${bankDrawerOpen ? 'true' : 'false'}">
-          <span class="bank-trigger-star" aria-hidden="true">★</span>
+          ${renderAppIcon('star', { size: 18, className: 'bank-trigger-star' })}
           <span class="bank-trigger-label">${renderUiJa('れんしゅう', payload.preferences.grade)}</span>
           <span class="bank-count-pill" data-testid="learning-bank-count">${totalBank}</span>
         </button>
@@ -1273,7 +1278,7 @@ function renderTopbar(payload, designSlug) {
           aria-pressed="${soundOn ? 'true' : 'false'}"
           aria-label="${soundOn ? 'おとを オフにする' : 'おとを オンにする'}"
           title="${soundOn ? 'おと・チャイム：オン（おすと オフ）' : 'おと・チャイム：オフ（おすと オン）'}">
-          ${soundOn ? '🔊' : '🔇'}
+          ${renderAppIcon(soundOn ? 'sound-on' : 'sound-off', { size: 22 })}
         </button>
       </div>
       ${builderControls}
@@ -1474,19 +1479,19 @@ function renderSessionStrip(payload) {
   const isReinf = sp.source === 'reinforcement';
   const isPrevReview = sp.source === 'previous_review';
 
-  let badgeLabel = `📚 ${escapeHtml(payload.activeGradeMeta.labelJa)}`;
+  let badgeLabel = `${renderAppIcon('book', { size: 17 })} ${escapeHtml(payload.activeGradeMeta.labelJa)}`;
   let badgeClass = 'session-badge';
   if (isPrevReview) {
-    badgeLabel = `🔁 ${renderUiJa('{前回|ぜんかい}の れんしゅう', payload.preferences.grade)}`;
+    badgeLabel = `${renderAppIcon('repeat', { size: 17 })} ${renderUiJa('{前回|ぜんかい}の れんしゅう', payload.preferences.grade)}`;
     badgeClass = 'session-badge prev-review';
   } else if (isReinf) {
-    badgeLabel = '🔁 れんしゅうリスト';
+    badgeLabel = `${renderAppIcon('repeat', { size: 17 })} れんしゅうリスト`;
     badgeClass = 'session-badge reinforcement';
   }
 
   const comboBadge =
     sp.comboStreak >= 2
-      ? `<span class="combo-pill" data-testid="combo-streak-pill">🔥 ${sp.comboStreak}れんぞく</span>`
+      ? `<span class="combo-pill" data-testid="combo-streak-pill">${renderAppIcon('flame', { size: 16 })} ${sp.comboStreak}れんぞく</span>`
       : '';
   const setPill =
     !isReinf && !isPrevReview && sp.setLabelJa
@@ -1587,7 +1592,7 @@ function renderSessionTransitionNotice(banner) {
       role="status"
       aria-live="polite"
       aria-atomic="true">
-      <span class="session-transition-icon" aria-hidden="true">🎉</span>
+      <span class="session-transition-icon" aria-hidden="true">${renderAppIcon('celebrate', { size: 22 })}</span>
       <span class="session-transition-copy">
         <strong>${escapeHtml(banner.messageJa)}</strong>
       </span>
@@ -1599,14 +1604,14 @@ function renderHintPanel(card) {
   return `
     <div class="hint-panel" data-testid="english-hint-panel">
       <div class="hint-panel-header">
-        <span>💡 えいごヒント</span>
+        <span>${renderAppIcon('hint', { size: 18 })} えいごヒント</span>
         <span>いみ：${escapeHtml(card.hint.vocabMeaningEn)}</span>
       </div>
       <p class="hint-sentence-en" data-testid="english-hint-sentence">${escapeHtml(card.hint.sentenceEn)}</p>
       <p class="hint-vocab-en" data-testid="english-hint-target">もんだいのことば：<strong>${escapeHtml(card.mode === 'writing' ? card.targetReading : card.targetSurface)}</strong> ＝ ${escapeHtml(card.hint.vocabMeaningEn)}</p>
       ${
         card.attempt.recordedInBank
-          ? '<span class="hint-bank-note">★ ヒントをつかったので れんしゅうリストに いれたよ。</span>'
+          ? `<span class="hint-bank-note">${renderAppIcon('star', { size: 15 })} ヒントをつかったので れんしゅうリストに いれたよ。</span>`
           : ''
       }
     </div>`;
@@ -1701,7 +1706,9 @@ function renderAutoAdvanceBar(snap, effectiveGrade = 1) {
   const isDisabled = snap.status === 'disabled';
   const isFired = snap.status === 'fired';
   const runHidden = isDisabled || isFired;
-  const runLabel = isPaused ? '▶ さいかい' : '⏸ いちじていし';
+  const runLabel = isPaused
+    ? `${renderAppIcon('play', { size: 15 })} さいかい`
+    : `${renderAppIcon('pause', { size: 15 })} いちじていし`;
   const runAriaLabel = isPaused ? 'じどうですすむのを さいかい' : 'じどうですすむのを いちじていし';
   const prefLabel = snap.enabled ? 'じどう：オン' : 'じどう：オフ';
   const prefAriaLabel = snap.enabled
@@ -1819,7 +1826,9 @@ function syncAutoAdvanceUiInPlace() {
   const runBtn = bar.querySelector('[data-testid="auto-advance-toggle-run-btn"]');
   if (runBtn) {
     runBtn.hidden = isDisabled || isFired;
-    runBtn.textContent = isPaused ? '▶ さいかい' : '⏸ いちじていし';
+    runBtn.innerHTML = isPaused
+      ? `${renderAppIcon('play', { size: 15 })} さいかい`
+      : `${renderAppIcon('pause', { size: 15 })} いちじていし`;
     runBtn.setAttribute('aria-pressed', isPaused ? 'true' : 'false');
     runBtn.setAttribute('aria-label', isPaused ? 'じどうですすむのを さいかい' : 'じどうですすむのを いちじていし');
   }
@@ -1901,7 +1910,8 @@ function renderListenButton(card) {
   const isMasked = Boolean(card.audio.masked);
   const soundOn = audioPlayer.isSoundEnabled();
   const speaking = audioPlayer.isSpeaking();
-  const label = isMasked ? '🔊 きく ♪' : '🔊 きく';
+  const iconHtml = renderAppIcon(soundOn ? 'sound-on' : 'sound-off', { size: 18 });
+  const label = isMasked ? `${iconHtml} きく ♪` : `${iconHtml} きく`;
   const title = getListenButtonTitle(isMasked, soundOn);
   return `
     <button type="button"
@@ -2040,8 +2050,8 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
           showChoices
             ? `<div class="choice-hint-section" data-testid="choice-hint-panel">
                  <div class="choice-hint-header">
-                   <span>🎯 4つのヒント</span>
-                   ${card.hint.visible ? '' : '<span class="choice-hint-bank-note">★ れんしゅうリストに いれたよ</span>'}
+                   <span>${renderAppIcon('target', { size: 18 })} 4つのヒント</span>
+                   ${card.hint.visible ? '' : `<span class="choice-hint-bank-note">${renderAppIcon('star', { size: 15 })} れんしゅうリストに いれたよ</span>`}
                  </div>
                  <div class="reading-choices" data-testid="reading-choices">
                    ${choicesHtml}
@@ -2053,10 +2063,10 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
         <div class="action-bar split-action-bar">
           <div class="action-group">
             <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
-              💡 ${escapeHtml(card.hint.buttonLabelJa || (card.hint.visible ? 'えいごヒント ひょうじ中' : 'えいごヒント'))}
+              ${renderAppIcon('hint', { size: 18 })} ${escapeHtml(card.hint.buttonLabelJa || (card.hint.visible ? 'えいごヒント ひょうじ中' : 'えいごヒント'))}
             </button>
             <button type="button" class="btn btn-hint" data-action="activate-choice-hint" data-testid="choice-hint-btn" aria-pressed="${ex.choiceHintVisible ? 'true' : 'false'}" ${ex.choiceHintVisible || locked ? 'disabled' : ''}>
-              🎯 ${escapeHtml(ex.choiceHintButtonLabelJa || (ex.choiceHintVisible ? '4たくヒント ひょうじ中' : '4たくヒント'))}
+              ${renderAppIcon('target', { size: 18 })} ${escapeHtml(ex.choiceHintButtonLabelJa || (ex.choiceHintVisible ? '4たくヒント ひょうじ中' : '4たくヒント'))}
             </button>
           </div>
           <div class="secondary-escape-group">
@@ -2066,10 +2076,10 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
               data-testid="giveup-btn"
               data-giveup-armed="${giveUpArmed ? 'true' : 'false'}"
               ${locked ? 'disabled' : ''}>
-              ${giveUpArmed ? '⚠️ もう1かいおす・よみかたをみる' : '🏳️ こたえをみる（よみかた）'}
+              ${giveUpArmed ? `${renderAppIcon('warning', { size: 17 })} もう1かいおす・よみかたをみる` : `${renderAppIcon('flag', { size: 17 })} こたえをみる（よみかた）`}
             </button>
             <button type="button" class="btn btn-quiet-escape" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
-              ⏭ スキップ
+              ${renderAppIcon('skip', { size: 17 })} スキップ
             </button>
           </div>
         </div>
@@ -2138,7 +2148,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
          ${reviewPillHtml}
        </div>`
     : `<div class="card-eyebrow kid-eyebrow">
-         <span class="furigana-rule-pill" data-testid="writing-target-header">✏️ 「${escapeHtml(card.targetReading)}」を かこう</span>
+         <span class="furigana-rule-pill" data-testid="writing-target-header">${renderAppIcon('pencil', { size: 19 })} 「${escapeHtml(card.targetReading)}」を かこう</span>
          ${reviewPillHtml}
        </div>`;
 
@@ -2179,7 +2189,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
         <div class="action-bar split-action-bar" style="border-top:none;padding-top:4px;">
           <div class="action-group">
             <button type="button" class="btn btn-hint" data-action="activate-hint" data-testid="hint-btn" aria-pressed="${card.hint.visible ? 'true' : 'false'}" ${card.hint.visible ? 'disabled' : ''}>
-              💡 ${escapeHtml(card.hint.buttonLabelJa || (card.hint.visible ? 'えいごヒント ひょうじ中' : 'えいごヒント'))}
+              ${renderAppIcon('hint', { size: 18 })} ${escapeHtml(card.hint.buttonLabelJa || (card.hint.visible ? 'えいごヒント ひょうじ中' : 'えいごヒント'))}
             </button>
           </div>
           <div class="secondary-escape-group">
@@ -2189,10 +2199,10 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
               data-testid="giveup-btn"
               data-giveup-armed="${giveUpArmed ? 'true' : 'false'}"
               ${locked ? 'disabled' : ''}>
-              ${giveUpArmed ? '⚠️ もう1かいおす・かきじゅんをみる' : '🏳️ こたえをみる（かきじゅん）'}
+              ${giveUpArmed ? `${renderAppIcon('warning', { size: 17 })} もう1かいおす・かきじゅんをみる` : `${renderAppIcon('flag', { size: 17 })} こたえをみる（かきじゅん）`}
             </button>
             <button type="button" class="btn btn-quiet-escape" data-action="skip-item" data-testid="skip-btn" ${locked ? 'disabled' : ''}>
-              ⏭ スキップ
+              ${renderAppIcon('skip', { size: 17 })} スキップ
             </button>
           </div>
         </div>
@@ -2201,7 +2211,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
       <section class="card canvas-pane" data-testid="writing-canvas-pane">
         <div class="writing-toolbar">
           <span class="pencil-badge" data-testid="grid-spec-label">
-            ${BUILDER_MODE || EMBED_MODE ? '✏️ Apple Pencil・ゆび・4×4 てんせんマス' : '✏️ 4×4 ますに かこう'}
+            ${BUILDER_MODE || EMBED_MODE ? `${renderAppIcon('pencil', { size: 17 })} Apple Pencil・ゆび・4×4 てんせんマス` : `${renderAppIcon('pencil', { size: 17 })} 4×4 ますに かこう`}
           </span>
           <div class="hand-controls">
             ${
@@ -2211,7 +2221,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      data-action="toggle-hand"
                      data-testid="swap-hand-btn"
                      aria-pressed="${payload.preferences.handPreference === 'left' ? 'true' : 'false'}">
-                     ⇄ ${payload.preferences.handPreference === 'left' ? 'ひだりて' : 'みぎて'}
+                     ${renderAppIcon(payload.preferences.handPreference === 'left' ? 'hand-left' : 'hand-right', { size: 16 })} ${payload.preferences.handPreference === 'left' ? 'ひだりて' : 'みぎて'}
                    </button>`
                 : ''
             }
@@ -2220,7 +2230,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
               data-action="toggle-pencil-only"
               data-testid="pencil-only-toggle"
               aria-pressed="${payload.preferences.pencilOnly ? 'true' : 'false'}">
-              ✎ ${payload.preferences.pencilOnly ? 'ペンだけ（オン）' : 'ペン＋ゆび'}
+              ${renderAppIcon('stylus', { size: 16 })} ${payload.preferences.pencilOnly ? 'ペンだけ（オン）' : 'ペン＋ゆび'}
             </button>
             ${
               hasTeacherOverlay
@@ -2229,7 +2239,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      data-action="toggle-trace"
                      data-testid="trace-ghost-toggle"
                      aria-pressed="${teacherOverlayVisible ? 'true' : 'false'}">
-                     👻 ${teacherOverlayVisible ? 'おてほんを かくす' : 'おてほんを みる'}
+                     ${renderAppIcon('guide', { size: 16 })} ${teacherOverlayVisible ? 'おてほんを かくす' : 'おてほんを みる'}
                    </button>`
                 : ''
             }
@@ -2237,7 +2247,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
         </div>
 
         <div class="pencil-touch-alert" data-testid="pencil-only-touch-alert" role="alert"${touchRejectedBannerVisible ? '' : ' hidden'}>
-          <span>✏️ ペンだけモード中 — ゆびでの かきこみを とめています。</span>
+          <span>${renderAppIcon('stylus', { size: 17 })} ペンだけモード中 — ゆびでの かきこみを とめています。</span>
           <button type="button" class="mini-btn active" data-action="disable-pencil-only" data-testid="allow-finger-btn">
             ゆびも つかう
           </button>
@@ -2265,7 +2275,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                             data-testid="check-trace-btn"
                             disabled
                             aria-disabled="true">
-                            ✏️ なぞりがきを チェック
+                            ${renderAppIcon('pencil', { size: 17 })} なぞりがきを チェック
                           </button>`
                        : ''
                    }`
@@ -2276,7 +2286,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
                      disabled
                      aria-disabled="true"
                      title="${EMPTY_BOXES_CHECK_HINT}">
-                     ✓ チェックする
+                     ${renderAppIcon('check', { size: 18 })} チェックする
                    </button>`
             }
             <span class="check-boxes-hint" data-testid="check-boxes-hint" aria-live="polite"${locked ? ' hidden' : ''}>
@@ -2287,7 +2297,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
 
         ${
           tracePracticeMessage
-            ? `<div class="trace-practice-banner" data-testid="trace-practice-feedback" role="status">${renderUiJa(tracePracticeMessage, effectiveGrade)}</div>`
+            ? `<div class="trace-practice-banner" data-testid="trace-practice-feedback" role="status">${renderAppIcon('sparkle', { size: 17 })} ${renderUiJa(tracePracticeMessage, effectiveGrade)}</div>`
             : ''
         }
 
@@ -2295,7 +2305,7 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
           ex.showStrokeOrderDemo
             ? `<div class="stroke-demo-section is-compact-tabs" data-testid="stroke-order-demo">
                  <div class="stroke-demo-title">
-                   <span data-testid="stroke-demo-heading">🖌️ かきじゅん — ${escapeHtml(card.targetSurface)}</span>
+                   <span data-testid="stroke-demo-heading">${renderAppIcon('brush', { size: 18 })} かきじゅん — ${escapeHtml(card.targetSurface)}</span>
                    <div class="stroke-demo-title-actions">
                      <div class="stroke-char-tabs" role="tablist" aria-label="かきじゅんを みる かんじ">
                        ${strokeTabsHtml}
@@ -2406,7 +2416,7 @@ function renderHomeScreen(payload) {
   if (daily.dailyLimitReached) {
     ctaHtml = `
       <div class="home-limit-card" data-testid="daily-limit-complete-banner" role="status">
-        <div class="home-limit-icon" aria-hidden="true">💮</div>
+        <div class="home-limit-icon" aria-hidden="true">${renderAppIcon('hanamaru', { size: 36 })}</div>
         <strong class="home-limit-title">${renderUiJa(daily.statusMessageJaAnnotated || daily.statusMessageJa, grade)}</strong>
       </div>
       <div class="home-cta-group">
@@ -2422,7 +2432,7 @@ function renderHomeScreen(payload) {
             class="btn btn-success home-secondary-cta"
             data-action="open-student-rewards"
             data-testid="home-open-rewards-btn">
-            🎁 ごほうびを みる（${quick.coins} ${renderCoin(15)}）
+            ${renderAppIcon('gift', { size: 18 })} ごほうびを みる（${quick.coins} ${renderCoin(15)}）
           </button>
           ${
             BUILDER_MODE
@@ -2431,7 +2441,7 @@ function renderHomeScreen(payload) {
                    data-action="open-rewards-hub"
                    data-hub-tab="calendar"
                    data-testid="home-open-calendar-btn">
-                   📅 カレンダーを みる
+                   ${renderAppIcon('calendar', { size: 18 })} カレンダーを みる
                  </button>`
               : ''
           }
@@ -2441,15 +2451,15 @@ function renderHomeScreen(payload) {
     const pos = Math.min((inProgress.currentIndex || 0) + 1, inProgress.totalItems || 1);
     const secondaryLabel =
       home.nextSetHasAlternative === false || (hasLocalDraft && !home.hasInProgressSession)
-        ? '🔄 はじめから やりなおす'
-        : `🔄 あたらしい ${escapeHtml(daily.nextSetLabelJa)}で はじめる`;
+        ? `${renderAppIcon('sync', { size: 17 })} はじめから やりなおす`
+        : `${renderAppIcon('sync', { size: 17 })} あたらしい ${escapeHtml(daily.nextSetLabelJa)}で はじめる`;
     ctaHtml = `
       <div class="home-cta-group">
         <button type="button"
           class="btn btn-primary home-primary-cta"
           data-action="resume-session"
           data-testid="home-resume-session-btn">
-          ▶ つづきから やる（${pos}/${inProgress.totalItems}もんめ）
+          ${renderAppIcon('play', { size: 20 })} つづきから やる（${pos}/${inProgress.totalItems}もんめ）
         </button>
         <button type="button"
           class="btn home-secondary-cta"
@@ -2461,8 +2471,8 @@ function renderHomeScreen(payload) {
   } else {
     const labelHtml =
       daily.sessionsCompletedToday > 0
-        ? `▶ ${renderUiJa(`つぎの セットを はじめる（${daily.nextSetLabelJa}）`, grade)}`
-        : `▶ ${renderUiJa(`れんしゅうを はじめる（${daily.nextSetLabelJa}）`, grade)}`;
+        ? `${renderAppIcon('play', { size: 20 })} ${renderUiJa(`つぎの セットを はじめる（${daily.nextSetLabelJa}）`, grade)}`
+        : `${renderAppIcon('play', { size: 20 })} ${renderUiJa(`れんしゅうを はじめる（${daily.nextSetLabelJa}）`, grade)}`;
     ctaHtml = `
       <div class="home-cta-group">
         <button type="button"
@@ -2477,14 +2487,14 @@ function renderHomeScreen(payload) {
                  class="btn btn-hint home-secondary-cta"
                  data-action="start-previous-review"
                  data-testid="home-previous-review-btn">
-                 🔁 ${renderUiJa(`まえの れんしゅう（${prevReview.count}もん）`, grade)}
+                 ${renderAppIcon('repeat', { size: 18 })} ${renderUiJa(`まえの れんしゅう（${prevReview.count}もん）`, grade)}
                </button>`
             : quick.bankActiveCount > 0
               ? `<button type="button"
                    class="btn btn-hint home-secondary-cta"
                    data-action="toggle-bank"
                    data-testid="home-practice-bank-btn">
-                   ★ ${renderUiJa(`れんしゅうリストから やる（${quick.bankActiveCount}もん）`, grade)}
+                   ${renderAppIcon('star', { size: 18 })} ${renderUiJa(`れんしゅうリストから やる（${quick.bankActiveCount}もん）`, grade)}
                  </button>`
               : ''
         }
@@ -2497,7 +2507,7 @@ function renderHomeScreen(payload) {
   const dailyProgressCardHtml = `
     <div class="home-daily-card ${daily.dailyLimitReached ? 'is-complete' : ''}" data-testid="home-daily-progress">
       <div class="home-daily-head">
-        <span class="home-daily-title">📅 ${renderUiJa('きょうの れんしゅう', grade)}</span>
+        <span class="home-daily-title">${renderAppIcon('calendar', { size: 19 })} ${renderUiJa('きょうの れんしゅう', grade)}</span>
         <strong class="home-daily-count" data-testid="home-daily-count">${renderUiJa(`${daily.sessionsCompletedToday} / ${daily.limit} かい`, grade)}</strong>
       </div>
       ${renderDailySlotsMarkup(displayDaily, { compact: false })}
@@ -2509,7 +2519,7 @@ function renderHomeScreen(payload) {
   const statsCardHtml = `
     <div class="card home-summary-card" data-testid="home-stats-card">
       <div class="home-card-head">
-        <h3 class="home-card-title">✨ ${renderUiJa('きょうの きろく', grade)}</h3>
+        <h3 class="home-card-title">${renderAppIcon('sparkle', { size: 19 })} ${renderUiJa('きょうの きろく', grade)}</h3>
       </div>
       <div class="home-kpi-row">
         ${
@@ -2519,12 +2529,12 @@ function renderHomeScreen(payload) {
                  data-action="open-rewards-hub"
                  data-hub-tab="calendar"
                  data-testid="home-stat-streak">
-                 <span aria-hidden="true">🔥</span>
+                 ${renderAppIcon('flame', { size: 22 })}
                  <strong>${quick.currentStreak}日</strong>
                  <small>${renderUiJa('れんぞく', grade)}</small>
                </button>`
             : `<div class="home-kpi-btn is-static" data-testid="home-stat-streak">
-                 <span aria-hidden="true">🔥</span>
+                 ${renderAppIcon('flame', { size: 22 })}
                  <strong>${quick.currentStreak}日</strong>
                  <small>${renderUiJa('れんぞく', grade)}</small>
                </div>`
@@ -2533,7 +2543,7 @@ function renderHomeScreen(payload) {
           class="home-kpi-btn"
           data-action="open-student-rewards"
           data-testid="home-stat-coins">
-          ${renderCoin(20)}
+          ${renderCoin(22)}
           <strong>${quick.coins}</strong>
           <small>コイン</small>
         </button>
@@ -2541,7 +2551,7 @@ function renderHomeScreen(payload) {
           class="home-kpi-btn"
           data-action="toggle-bank"
           data-testid="home-stat-bank">
-          <span aria-hidden="true">★</span>
+          ${renderAppIcon('star', { size: 22 })}
           <strong>${quick.bankActiveCount}</strong>
           <small>${renderUiJa('れんしゅう', grade)}</small>
         </button>
@@ -2685,7 +2695,7 @@ function renderSessionComplete(payload) {
         : 'おつかれさま！';
 
   const completionHeroHtml = isSkippedAll
-    ? '<div class="complete-nudge-icon" aria-hidden="true">🌱</div>'
+    ? `<div class="complete-nudge-icon" aria-hidden="true">${renderAppIcon('sprout', { size: 40 })}</div>`
     : renderHanamaruStampMarkup(
         sp?.completionStamp || {
           type: 'hanamaru',
@@ -2699,14 +2709,14 @@ function renderSessionComplete(payload) {
     ${
       readingCount > 0
         ? `<button type="button" class="${className}" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="review-reading-bank-from-complete">
-             📖 ${renderUiJa('{読|よ}みの れんしゅう', payload.preferences.grade)} (${readingCount})
+             ${renderAppIcon('book', { size: 18 })} ${renderUiJa('{読|よ}みの れんしゅう', payload.preferences.grade)} (${readingCount})
            </button>`
         : ''
     }
     ${
       writingCount > 0
         ? `<button type="button" class="${className}" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="review-writing-bank-from-complete">
-             ✏️ ${renderUiJa('{書|か}きの れんしゅう', payload.preferences.grade)} (${writingCount})
+             ${renderAppIcon('pencil', { size: 18 })} ${renderUiJa('{書|か}きの れんしゅう', payload.preferences.grade)} (${writingCount})
            </button>`
         : ''
     }`;
@@ -2716,7 +2726,7 @@ function renderSessionComplete(payload) {
     reviewDecisionHtml = `
       <div class="complete-decision-card is-daily-limit" data-testid="daily-limit-complete-banner" role="status">
         <div class="complete-decision-copy">
-          <span class="complete-decision-badge is-done">💮 きょう ${daily.sessionsCompletedToday} / ${daily.limit} かい</span>
+          <span class="complete-decision-badge is-done">${renderAppIcon('hanamaru', { size: 16 })} きょう ${daily.sessionsCompletedToday} / ${daily.limit} かい</span>
           <h3 class="complete-decision-title">きょうは おしまい！</h3>
           <p class="complete-decision-desc">${renderUiJa(daily.statusMessageJaAnnotated || daily.statusMessageJa, payload.preferences.grade)}</p>
         </div>
@@ -2740,7 +2750,7 @@ function renderSessionComplete(payload) {
           class="btn btn-primary complete-decision-btn"
           data-action="start-previous-review"
           data-testid="start-previous-review-from-complete">
-          🔁 まえの れんしゅう (${prevReview.count})
+          ${renderAppIcon('repeat', { size: 18 })} まえの れんしゅう (${prevReview.count})
         </button>
       </div>`;
   } else if (hasBankItems) {
@@ -2759,7 +2769,7 @@ function renderSessionComplete(payload) {
     reviewDecisionHtml = `
       <div class="complete-decision-card is-review" data-testid="complete-decision-review">
         <div class="complete-decision-copy">
-          <span class="complete-decision-badge">✨ まちがえ ゼロ！</span>
+          <span class="complete-decision-badge">${renderAppIcon('sparkle', { size: 16 })} まちがえ ゼロ！</span>
           <h3 class="complete-decision-title">もう1かい チャレンジ</h3>
           <p class="complete-decision-desc">あたらしい ${escapeHtml(daily.nextSetLabelJa)}で さらに コインが もらえるよ！</p>
         </div>
@@ -2767,7 +2777,7 @@ function renderSessionComplete(payload) {
           class="btn btn-primary complete-decision-btn"
           data-action="start-next-session"
           data-testid="restart-session-btn">
-          🔀 つぎの ${escapeHtml(daily.nextSetLabelJa)}を はじめる
+          ${renderAppIcon('shuffle', { size: 18 })} つぎの ${escapeHtml(daily.nextSetLabelJa)}を はじめる
         </button>
       </div>`;
   }
@@ -2786,7 +2796,7 @@ function renderSessionComplete(payload) {
           data-testid="open-rewards-from-complete"
           aria-haspopup="dialog"
           aria-expanded="${studentRewardsOpen ? 'true' : 'false'}">
-          🎁 ごほうびを えらぶ (${totalCoins} ${renderCoin(15)})
+          ${renderAppIcon('gift', { size: 18 })} ごほうびを えらぶ (${totalCoins} ${renderCoin(15)})
         </button>
       </div>`
     : '';
@@ -2797,21 +2807,21 @@ function renderSessionComplete(payload) {
       ${
         !EMBED_MODE
           ? `<button type="button" class="btn complete-secondary-btn" data-action="go-home" data-testid="complete-home-btn">
-               🏠 ホームへ もどる
+               ${renderAppIcon('home', { size: 18 })} ホームへ もどる
              </button>`
           : ''
       }
       ${
         !EMBED_MODE && !dailyLimitReached
           ? `<button type="button" class="btn complete-secondary-btn" data-action="toggle-split-flip" data-testid="flip-and-replay-btn">
-               🔄 ${renderUiJa('{読|よ}み{書|か}き{入替|いれかえ}でもう1かい', payload.preferences.grade)}
+               ${renderAppIcon('sync', { size: 18 })} ${renderUiJa('{読|よ}み{書|か}き{入替|いれかえ}でもう1かい', payload.preferences.grade)}
              </button>`
           : ''
       }
       ${
         showRestartInSecondary
           ? `<button type="button" class="btn complete-secondary-btn" data-action="start-next-session" data-testid="restart-session-btn">
-               🔀 つぎの ${escapeHtml(daily.nextSetLabelJa)}を はじめる
+               ${renderAppIcon('shuffle', { size: 18 })} つぎの ${escapeHtml(daily.nextSetLabelJa)}を はじめる
              </button>`
           : ''
       }
@@ -2846,7 +2856,7 @@ function renderSessionComplete(payload) {
               ${renderCoin(16)} +${sp.coinsEarnedThisSession || 0} もらったコイン${sp.completionBonusCoins > 0 ? `（ボーナス +${sp.completionBonusCoins}）` : ''}
             </span>
             <span class="complete-stat-chip" data-testid="session-complete-streak">
-              🔥 ${streakDays}日 ${renderUiJa('れんぞく{学習|がくしゅう}', payload.preferences.grade)}
+              ${renderAppIcon('flame', { size: 17 })} ${streakDays}日 ${renderUiJa('れんぞく{学習|がくしゅう}', payload.preferences.grade)}
             </span>
           </div>
           <details class="complete-stats-details" data-testid="complete-stats-details">
@@ -2925,7 +2935,7 @@ function renderLearningBankDrawer(payload, { entering = false } = {}) {
         <div class="bank-drawer-header">
           <div class="bank-drawer-head-row">
             <div>
-              <h2 class="bank-drawer-title">★ れんしゅうリスト</h2>
+              <h2 class="bank-drawer-title">${renderAppIcon('star', { size: 22 })} れんしゅうリスト</h2>
               <span style="font-size:12.5px;color:var(--ink-muted);">
                 あと：<strong>${bank.allGrades.activeCount}</strong>もん（${renderUiJa('{読|よ}み', grade)} ${bank.allGrades.readingCount}・${renderUiJa('{書|か}き', grade)} ${bank.allGrades.writingCount}）・マスター：<strong>${bank.allGrades.graduatedCount}</strong>もん
               </span>
@@ -2939,35 +2949,35 @@ function renderLearningBankDrawer(payload, { entering = false } = {}) {
             ${
               !dailyLimitReached && payload.previousReview?.available
                 ? `<button type="button" class="btn btn-success" data-action="start-previous-review" data-testid="practice-previous-review-drawer-btn">
-                     🔁 まえの れんしゅう (${payload.previousReview.count})
+                     ${renderAppIcon('repeat', { size: 18 })} まえの れんしゅう (${payload.previousReview.count})
                    </button>`
                 : ''
             }
             ${
               !dailyLimitReached && bank.allGrades.readingCount > 0 && bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="chained" data-scope="all" data-testid="practice-chained-bank-btn">
-                     ⚡ ${renderUiJa('{読|よ}み＋{書|か}き', grade)} (${bank.allGrades.activeCount})
+                     ${renderAppIcon('bolt', { size: 18 })} ${renderUiJa('{読|よ}み＋{書|か}き', grade)} (${bank.allGrades.activeCount})
                    </button>`
                 : ''
             }
             ${
               !dailyLimitReached && bank.allGrades.readingCount > 0
                 ? `<button type="button" class="btn btn-primary" data-action="start-reinforcement" data-mode="reading" data-scope="all" data-testid="practice-reading-bank-btn">
-                     📖 ${renderUiJa('{読|よ}みを れんしゅう', grade)} (${bank.allGrades.readingCount})
+                     ${renderAppIcon('book', { size: 18 })} ${renderUiJa('{読|よ}みを れんしゅう', grade)} (${bank.allGrades.readingCount})
                    </button>`
                 : ''
             }
             ${
               !dailyLimitReached && bank.allGrades.writingCount > 0
                 ? `<button type="button" class="btn btn-giveup" data-action="start-reinforcement" data-mode="writing" data-scope="all" data-testid="practice-writing-bank-btn">
-                     ✏️ ${renderUiJa('{書|か}きを れんしゅう', grade)} (${bank.allGrades.writingCount})
+                     ${renderAppIcon('pencil', { size: 18 })} ${renderUiJa('{書|か}きを れんしゅう', grade)} (${bank.allGrades.writingCount})
                    </button>`
                 : ''
             }
             ${
               BUILDER_MODE && (bank.allGrades.activeCount > 0 || bank.allGrades.graduatedCount > 0)
                 ? `<button type="button" class="mini-btn" data-action="reset-all-progress" data-testid="reset-progress-btn">
-                     🗑️ ぜんぶ リセット
+                     ${renderAppIcon('trash', { size: 16 })} ぜんぶ リセット
                    </button>`
                 : ''
             }
@@ -3805,8 +3815,8 @@ function wireEvents(payload) {
       const passedAll = results.every((r) => r.passed);
       const avg = Math.round(drawn.reduce((s, r) => s + r.score, 0) / drawn.length);
       tracePracticeMessage = passedAll
-        ? `🌟 すばらしい！なぞりがき バッチリ (${avg}%)！つぎの ことばへ すすもう！`
-        : `✏️ なぞりがき れんしゅう{中|ちゅう} (${avg}%)！うすい{赤|あか}の おてほんに そって {書|か}いてみよう！`;
+        ? `すばらしい！なぞりがき バッチリ (${avg}%)！つぎの ことばへ すすもう！`
+        : `なぞりがき れんしゅう{中|ちゅう} (${avg}%)！うすい{赤|あか}の おてほんに そって {書|か}いてみよう！`;
       if (passedAll) void audioPlayer.playChime('correct');
       snapshotCurrentPadStrokes();
       render(currentPayload);

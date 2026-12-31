@@ -62,8 +62,26 @@ const CORGI_MINI_ICON_SVG = `<svg class="companion-mini-icon companion-mini-icon
   <path d="M14.7 23.8 Q16 26.2 17.3 23.8 Z" fill="#FF8FA3"/>
 </svg>`;
 
+const CAT_MINI_ICON_SVG = `<svg class="companion-mini-icon companion-mini-icon-cat" width="20" height="20" viewBox="0 0 32 32" fill="none" aria-hidden="true" focusable="false">
+  <path d="M7.5 14.2 L6.5 6.2 L13.4 10.6 Z" fill="#F8C89C" stroke="#5A3A2B" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M8.5 12.6 L8 8.3 L11.8 10.8 Z" fill="#FFC5D0"/>
+  <path d="M24.5 14.2 L25.5 6.2 L18.6 10.6 Z" fill="#F8C89C" stroke="#5A3A2B" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M23.5 12.6 L24 8.3 L20.2 10.8 Z" fill="#FFC5D0"/>
+  <ellipse cx="16" cy="19" rx="11.2" ry="9.4" fill="#FFE6CC" stroke="#5A3A2B" stroke-width="1.6"/>
+  <path d="M13.5 10.8 V13.6 M16 10.2 V14.1 M18.5 10.8 V13.6" stroke="#C97F49" stroke-width="1.5" stroke-linecap="round"/>
+  <ellipse cx="9.6" cy="21" rx="2.2" ry="1.35" fill="#FF9EB5" opacity="0.72"/>
+  <ellipse cx="22.4" cy="21" rx="2.2" ry="1.35" fill="#FF9EB5" opacity="0.72"/>
+  <circle cx="11.6" cy="18" r="1.9" fill="#3B2722"/>
+  <circle cx="10.9" cy="17.3" r="0.7" fill="#FFFFFF"/>
+  <circle cx="20.4" cy="18" r="1.9" fill="#3B2722"/>
+  <circle cx="19.7" cy="17.3" r="0.7" fill="#FFFFFF"/>
+  <polygon points="14.7,20.2 17.3,20.2 16,21.7" fill="#E87A90"/>
+  <path d="M13.5 22.8 Q14.8 24.3 16 22.8 Q17.2 24.3 18.5 22.8" stroke="#4A342E" stroke-width="1.35" stroke-linecap="round" fill="none"/>
+</svg>`;
+
 export function renderCompanionMiniIconSvg(mode) {
   if (mode === 'corgi') return CORGI_MINI_ICON_SVG;
+  if (mode === 'cat') return CAT_MINI_ICON_SVG;
   return '';
 }
 

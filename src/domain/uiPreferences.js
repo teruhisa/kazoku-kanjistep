@@ -7,7 +7,7 @@
 
 export const DEFAULT_COIN_ICON_STYLE = 'crown-gold';
 export const DEFAULT_PARENT_KANJI_LAYOUT = 'weak-first-triage';
-export const DEFAULT_KANJI_DETAIL_STYLE = 'inline-section';
+export const DEFAULT_KANJI_DETAIL_STYLE = 'center-modal';
 export const DEFAULT_APP_LOGO_STYLE = 'grid-pencil-emblem';
 export const DEFAULT_HOME_LAYOUT = 'bento-split';
 export const DEFAULT_CORGI_NAME = 'こむぎ';
@@ -20,7 +20,7 @@ export const KANJI_DETAIL_STYLE_OPTIONS = Object.freeze([
     nameJa: '押したセクション直下にインライン展開',
     subtitleJa: '「にがて」「できた」「必修一覧」それぞれクリックしたセクションのすぐ下に詳細カードを直接展開',
     strengthJa: '上に戻らずその場で確認でき、一覧の横幅も100%広く保てる自然な操作感',
-    recommended: true,
+    recommended: false,
   }),
   Object.freeze({
     id: 'side-panel',
@@ -36,7 +36,7 @@ export const KANJI_DETAIL_STYLE_OPTIONS = Object.freeze([
     nameJa: '中央ポップアップ・モーダル',
     subtitleJa: 'どの位置でタップしても今のスクロール位置のまま画面中央に大きく詳細カルテを表示',
     strengthJa: 'iPad縦画面やスマホでも見やすく、背景タップ・×ボタン・ESCキーで即元の位置へ戻れる',
-    recommended: false,
+    recommended: true,
   }),
 ]);
 
