@@ -17,8 +17,10 @@ import {
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
   HOME_LAYOUT_OPTIONS,
+  KANJI_DETAIL_STYLE_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
+  sanitizeKanjiDetailStyle,
   sanitizeUiPreferences,
 } from '../../src/domain/uiPreferences.js';
 import { createAppServer } from '../../src/server/createAppServer.js';
@@ -140,6 +142,12 @@ test('Round 7: HTTP server serves /parent, /design-review, /api/ui-preferences, 
     assert.equal(studioHtml.status, 200);
     assert.ok((await studioHtml.text()).includes('デザイン・アイコン選択スタジオ'));
 
+    const getPrefsRes = await fetch(`${base}/api/ui-preferences`);
+    assert.equal(getPrefsRes.status, 200);
+    const getPrefsJson = await getPrefsRes.json();
+    assert.equal(getPrefsJson.kanjiDetailStyleOptions.length, 3);
+    assert.equal(getPrefsJson.preferences.kanjiDetailStyle, 'inline-section');
+
     const saveRes = await fetch(`${base}/api/ui-preferences`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -147,6 +155,7 @@ test('Round 7: HTTP server serves /parent, /design-review, /api/ui-preferences, 
         coinIconStyle: 'star-gold',
         appLogoStyle: 'grid-pencil-emblem',
         parentKanjiLayout: 'kanji-atlas-grid',
+        kanjiDetailStyle: 'center-modal',
         corgiName: 'こむぎ',
       }),
     });
@@ -155,6 +164,7 @@ test('Round 7: HTTP server serves /parent, /design-review, /api/ui-preferences, 
     assert.equal(saved.preferences.coinIconStyle, 'star-gold');
     assert.equal(saved.preferences.appLogoStyle, 'grid-pencil-emblem');
     assert.equal(saved.preferences.parentKanjiLayout, 'kanji-atlas-grid');
+    assert.equal(saved.preferences.kanjiDetailStyle, 'center-modal');
     assert.equal(saved.preferences.corgiName, 'こむぎ');
 
     // Reject invalid values with HTTP 400
@@ -164,6 +174,13 @@ test('Round 7: HTTP server serves /parent, /design-review, /api/ui-preferences, 
       body: JSON.stringify({ coinIconStyle: 'nonexistent' }),
     });
     assert.equal(badRes.status, 400);
+
+    const badDetailRes = await fetch(`${base}/api/ui-preferences`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kanjiDetailStyle: 'invalid-style' }),
+    });
+    assert.equal(badDetailRes.status, 400);
 
     // Reject cross-site CSRF & non-JSON Content-Type
     const csrfBad = await fetch(`${base}/api/ui-preferences`, {
@@ -442,6 +459,41 @@ test('Round 8: Per-kanji On-yomi / Kun-yomi split tracking, Layout A % progress 
   // Verify g2-04 (readingTargetOverride: '春') does not leak onto '夏' Kun-yomi
   const natsu = cov.byGrade[2].kanji.find((k) => k.char === '夏');
   assert.equal(natsu.kunyomiHasItems, false);
+  assert.equal(natsu.vocab, '春夏');
 
   assert.equal(HOME_LAYOUT_OPTIONS.length, 3);
+  assert.equal(KANJI_DETAIL_STYLE_OPTIONS.length, 3);
+  assert.equal(sanitizeKanjiDetailStyle('invalid'), 'inline-section');
+  assert.equal(sanitizeKanjiDetailStyle('side-panel'), 'side-panel');
+  assert.equal(sanitizeKanjiDetailStyle('inline-section'), 'inline-section');
+  assert.equal(sanitizeKanjiDetailStyle('center-modal'), 'center-modal');
+
+  // Verify all 3 Kanji detail inspector layouts render cleanly
+  const htmlSide = renderParentKanjiCoverageView(cov, {
+    activeGrade: 1,
+    layout: 'weak-first-triage',
+    detailStyle: 'side-panel',
+    selectedChar: null,
+  });
+  assert.ok(htmlSide.includes('data-testid="pk-detail-side-panel"'));
+  assert.ok(htmlSide.includes('data-testid="pk-inspector-empty"'));
+
+  const htmlInlineWeak = renderParentKanjiCoverageView(cov, {
+    activeGrade: 1,
+    layout: 'weak-first-triage',
+    detailStyle: 'inline-section',
+    selectedChar: '山',
+    selectedSection: 'weak',
+  });
+  assert.ok(htmlInlineWeak.includes('data-testid="pk-inline-inspector" data-section="weak"'));
+  assert.ok(htmlInlineWeak.includes('data-testid="pk-close-inspector"'));
+
+  const htmlModal = renderParentKanjiCoverageView(cov, {
+    activeGrade: 1,
+    layout: 'weak-first-triage',
+    detailStyle: 'center-modal',
+    selectedChar: '山',
+  });
+  assert.ok(htmlModal.includes('data-testid="pk-detail-center-modal"'));
+  assert.ok(htmlModal.includes('role="dialog"'));
 });

@@ -38,6 +38,7 @@ import {
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
   HOME_LAYOUT_OPTIONS,
+  KANJI_DETAIL_STYLE_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
   isValidAppLogoStyle,
@@ -45,6 +46,7 @@ import {
   isValidCoinIconStyle,
   isValidCorgiName,
   isValidHomeLayout,
+  isValidKanjiDetailStyle,
   isValidParentKanjiLayout,
 } from '../domain/uiPreferences.js';
 import { FileStateStore } from './stateStore.js';
@@ -611,6 +613,7 @@ export function createAppServer({
           preferences: store.getUiPreferences(),
           coinIconOptions: COIN_ICON_OPTIONS,
           parentKanjiLayoutOptions: PARENT_KANJI_LAYOUT_OPTIONS,
+          kanjiDetailStyleOptions: KANJI_DETAIL_STYLE_OPTIONS,
           homeLayoutOptions: HOME_LAYOUT_OPTIONS,
           appLogoCandidates: APP_LOGO_CANDIDATES,
           topThreeAppLogos: TOP_THREE_APP_LOGOS,
@@ -636,6 +639,12 @@ export function createAppServer({
             return sendJson(res, 400, { ok: false, error: 'Invalid parentKanjiLayout' });
           }
           patch.parentKanjiLayout = body.parentKanjiLayout;
+        }
+        if (body.kanjiDetailStyle !== undefined) {
+          if (!isValidKanjiDetailStyle(body.kanjiDetailStyle)) {
+            return sendJson(res, 400, { ok: false, error: 'Invalid kanjiDetailStyle' });
+          }
+          patch.kanjiDetailStyle = body.kanjiDetailStyle;
         }
         if (body.appLogoStyle !== undefined) {
           if (!isValidAppLogoStyle(body.appLogoStyle)) {

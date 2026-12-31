@@ -8,8 +8,10 @@
  */
 
 import {
+  DEFAULT_KANJI_DETAIL_STYLE,
   DEFAULT_PARENT_KANJI_LAYOUT,
   PARENT_KANJI_LAYOUT_OPTIONS,
+  sanitizeKanjiDetailStyle,
   sanitizeParentKanjiLayout,
 } from '../../src/domain/uiPreferences.js';
 
@@ -93,8 +95,18 @@ function renderGradeProgressCard(gradeData) {
     </div>`;
 }
 
-function renderSelectedInspector(entry) {
-  if (!entry) return '';
+function renderSelectedInspector(entry, { variant = 'default' } = {}) {
+  if (!entry) {
+    if (variant === 'side') {
+      return `
+        <div class="pk-inspector-empty" data-testid="pk-inspector-empty">
+          <div class="pk-inspector-empty-icon" aria-hidden="true">🔍</div>
+          <strong>漢字カルテ（詳細）</strong>
+          <p>左の「いま苦手な漢字」「できた漢字」「必修漢字一覧」から漢字をタップすると、ここに音読み・訓読み・書き別の習得状況が表示されます。</p>
+        </div>`;
+    }
+    return '';
+  }
   const on = modeSymbolJa(entry.onyomiStatus, entry.onyomiHasItems);
   const kun = modeSymbolJa(entry.kunyomiStatus, entry.kunyomiHasItems);
   const w = modeSymbolJa(entry.writingStatus, entry.inCurriculum);
@@ -110,13 +122,22 @@ function renderSelectedInspector(entry) {
       : '収録なし';
 
   return `
-    <div class="pk-inspector" data-testid="parent-kanji-inspector">
-      <div class="pk-inspector-char is-${escapeHtml(entry.status)}">${escapeHtml(entry.char)}</div>
-      <div class="pk-inspector-body">
-        <div class="pk-inspector-head">
-          <strong>小学${entry.grade}年生・${escapeHtml(statusLabelJa(entry.status))}</strong>
+    <div class="pk-inspector is-${escapeHtml(variant)}" data-testid="parent-kanji-inspector">
+      <div class="pk-inspector-top">
+        <div class="pk-inspector-char is-${escapeHtml(entry.status)}">${escapeHtml(entry.char)}</div>
+        <div class="pk-inspector-title-col">
+          <div class="pk-inspector-head">
+            <strong>小学${entry.grade}年生・${escapeHtml(statusLabelJa(entry.status))}</strong>
+            <button type="button"
+              class="pk-inspector-close"
+              data-action="pk-close-inspector"
+              data-testid="pk-close-inspector"
+              aria-label="詳細をとじる">✕</button>
+          </div>
           ${entry.vocab ? `<span class="pk-inspector-vocab">代表語：${escapeHtml(entry.vocab)}（${escapeHtml(entry.readingJa || '')}）</span>` : '<span class="pk-inspector-vocab">学習データ拡張予定（文科省配当漢字）</span>'}
         </div>
+      </div>
+      <div class="pk-inspector-body">
         <div class="pk-inspector-modes" data-testid="pk-inspector-onkun">
           <span class="pk-mode-badge ${on.cls}">音読み：${on.symbol} ${on.label}</span>
           <span class="pk-mode-badge ${kun.cls}">訓読み：${kun.symbol} ${kun.label}</span>
@@ -194,8 +215,22 @@ function renderOnKunWritingBadges(k) {
     <span class="pk-mini-pill ${w.cls}" title="書き：${w.label}">書${w.symbol}</span>`;
 }
 
-function renderLayoutA(gradeData, { filter, selectedChar }) {
+function renderLayoutA(gradeData, { filter, selectedChar, detailStyle, selectedSection, selectedEntry }) {
   const filtered = filterKanjiList(gradeData.kanji, filter);
+  const inlineSectionTarget =
+    detailStyle === 'inline-section' && selectedEntry
+      ? selectedSection === 'weak' && gradeData.weakKanji.length > 0
+        ? 'weak'
+        : selectedSection === 'mastered' && (gradeData.masteredKanji || []).length > 0
+          ? 'mastered'
+          : 'all'
+      : null;
+
+  const inlineInspectorFor = (sec) =>
+    inlineSectionTarget === sec
+      ? `<div class="pk-inline-inspector" data-testid="pk-inline-inspector" data-section="${sec}">${renderSelectedInspector(selectedEntry, { variant: 'inline' })}</div>`
+      : '';
+
   const weakCardsHtml =
     gradeData.weakKanji.length === 0
       ? `<div class="pk-empty-weak">✨ ${escapeHtml(gradeData.labelJa)}のにがて漢字はありません！この調子で進みましょう。</div>`
@@ -208,7 +243,9 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
                 <button type="button"
                   class="pk-weak-card ${selectedChar === k.char ? 'is-selected' : ''}"
                   data-action="pk-inspect-char"
-                  data-char="${escapeHtml(k.char)}">
+                  data-section="weak"
+                  data-char="${escapeHtml(k.char)}"
+                  aria-pressed="${selectedChar === k.char ? 'true' : 'false'}">
                   <span class="pk-weak-char">${escapeHtml(k.char)}</span>
                   <div class="pk-weak-meta">
                     <strong>${escapeHtml(k.vocab || k.char)} <small>${escapeHtml(k.readingJa || '')}</small></strong>
@@ -234,7 +271,9 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
             <button type="button"
               class="pk-mastered-card ${selectedChar === k.char ? 'is-selected' : ''}"
               data-action="pk-inspect-char"
-              data-char="${escapeHtml(k.char)}">
+              data-section="mastered"
+              data-char="${escapeHtml(k.char)}"
+              aria-pressed="${selectedChar === k.char ? 'true' : 'false'}">
               <span class="pk-mastered-char">${escapeHtml(k.char)}</span>
               <div class="pk-weak-meta">
                 <strong>${escapeHtml(k.vocab || k.char)} <small>${escapeHtml(k.readingJa || '')}</small></strong>
@@ -249,23 +288,25 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
     <div class="pk-layout pk-layout-triage" data-testid="pk-layout-weak-first-triage">
       ${renderGradeProgressCard(gradeData)}
 
-      <section class="pk-section">
+      <section class="pk-section" data-testid="pk-section-weak">
         <div class="pk-section-head">
           <h4>⚠️ いま苦手な漢字（優先復習・${gradeData.weakCount}字）</h4>
           <span class="pk-section-sub">音読み・訓読み・書き別（△にがて / ◎できた / ―未出題）</span>
         </div>
+        ${inlineInspectorFor('weak')}
         ${weakCardsHtml}
       </section>
 
-      <section class="pk-section">
+      <section class="pk-section" data-testid="pk-section-mastered">
         <div class="pk-section-head">
           <h4>✅ できた漢字（習得済み・${masteredList.length}字）</h4>
           <span class="pk-section-sub">音・訓・書きの習得内訳つき</span>
         </div>
+        ${inlineInspectorFor('mastered')}
         ${masteredHtml}
       </section>
 
-      <section class="pk-section">
+      <section class="pk-section" data-testid="pk-section-all">
         <div class="pk-section-head">
           <h4>📋 ${escapeHtml(gradeData.labelJa)} 必修漢字一覧（全${gradeData.mextTotal}字）</h4>
           <span class="pk-legend">
@@ -276,6 +317,7 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
           </span>
         </div>
         ${renderFilterPills(gradeData, filter)}
+        ${inlineInspectorFor('all')}
         <div class="pk-tile-grid is-compact" data-testid="pk-kanji-grid">
           ${filtered
             .map(
@@ -283,7 +325,9 @@ function renderLayoutA(gradeData, { filter, selectedChar }) {
             <button type="button"
               class="pk-kanji-tile is-${escapeHtml(k.status)} ${k.inCurriculum ? 'in-pool' : ''} ${selectedChar === k.char ? 'is-selected' : ''}"
               data-action="pk-inspect-char"
+              data-section="all"
               data-char="${escapeHtml(k.char)}"
+              aria-pressed="${selectedChar === k.char ? 'true' : 'false'}"
               title="${escapeHtml(k.char)}（${escapeHtml(statusLabelJa(k.status))}${k.vocab ? `・${escapeHtml(k.vocab)}` : ''}）">
               <span>${escapeHtml(k.char)}</span>
             </button>`
@@ -411,7 +455,9 @@ export function renderParentKanjiCoverageView(
     activeGrade = 1,
     filter = 'all',
     layout = DEFAULT_PARENT_KANJI_LAYOUT,
+    detailStyle = DEFAULT_KANJI_DETAIL_STYLE,
     selectedChar = null,
+    selectedSection = null,
     showLayoutSwitcher = false,
   } = {}
 ) {
@@ -419,6 +465,7 @@ export function renderParentKanjiCoverageView(
   const safeGrade = kanjiCoverage.byGrade[activeGrade] ? activeGrade : 1;
   const gradeData = kanjiCoverage.byGrade[safeGrade];
   const safeLayout = sanitizeParentKanjiLayout(layout, DEFAULT_PARENT_KANJI_LAYOUT);
+  const safeDetailStyle = sanitizeKanjiDetailStyle(detailStyle, DEFAULT_KANJI_DETAIL_STYLE);
   const selectedEntry = selectedChar
     ? gradeData.kanji.find((k) => k.char === selectedChar) || null
     : null;
@@ -428,7 +475,13 @@ export function renderParentKanjiCoverageView(
       ? renderLayoutB(gradeData, { filter, selectedChar })
       : safeLayout === 'reading-writing-ledger'
         ? renderLayoutC(gradeData, { filter, selectedChar })
-        : renderLayoutA(gradeData, { filter, selectedChar });
+        : renderLayoutA(gradeData, {
+            filter,
+            selectedChar,
+            detailStyle: safeDetailStyle,
+            selectedSection,
+            selectedEntry,
+          });
 
   const layoutSwitcherHtml = showLayoutSwitcher
     ? `<div class="pk-layout-bar">
@@ -448,8 +501,34 @@ export function renderParentKanjiCoverageView(
        </div>`
     : '';
 
+  let contentHtml = '';
+  if (safeDetailStyle === 'side-panel') {
+    contentHtml = `
+      <div class="pk-split-shell" data-testid="pk-detail-side-panel">
+        <div class="pk-split-main">${layoutBodyHtml}</div>
+        <aside class="pk-side-inspector ${selectedEntry ? 'has-selection' : ''}" aria-label="漢字の詳しい情報">
+          ${renderSelectedInspector(selectedEntry, { variant: 'side' })}
+        </aside>
+      </div>`;
+  } else if (safeDetailStyle === 'center-modal') {
+    const modalHtml = selectedEntry
+      ? `<div class="pk-modal-backdrop" data-action="pk-close-inspector" data-testid="pk-detail-center-modal" role="dialog" aria-modal="true" aria-label="漢字の詳しい情報">
+           <div class="pk-modal-card">
+             ${renderSelectedInspector(selectedEntry, { variant: 'modal' })}
+           </div>
+         </div>`
+      : '';
+    contentHtml = `${layoutBodyHtml}${modalHtml}`;
+  } else {
+    const fallbackInline =
+      safeLayout !== 'weak-first-triage' && selectedEntry
+        ? `<div class="pk-inline-inspector" data-testid="pk-inline-inspector">${renderSelectedInspector(selectedEntry, { variant: 'inline' })}</div>`
+        : '';
+    contentHtml = `<div data-testid="pk-detail-inline-section">${fallbackInline}${layoutBodyHtml}</div>`;
+  }
+
   return `
-    <div class="pk-root" data-testid="parent-kanji-coverage">
+    <div class="pk-root" data-testid="parent-kanji-coverage" data-kanji-detail-style="${escapeHtml(safeDetailStyle)}">
       <div class="pk-summary-strip">
         <div class="pk-summary-stat">
           <span>小学生 必修漢字</span>
@@ -471,8 +550,7 @@ export function renderParentKanjiCoverageView(
 
       ${renderGradeTabs(kanjiCoverage, safeGrade)}
       ${layoutSwitcherHtml}
-      ${renderSelectedInspector(selectedEntry)}
-      ${layoutBodyHtml}
+      ${contentHtml}
 
       <p class="pk-footnote">
         ※ ${escapeHtml(gradeData.labelJa)}は文部科学省2020年度配当表の全${gradeData.mextTotal}字を表示しています（現在の問題収録：${gradeData.inCurriculumCount}字／枠線付きタイルが収録済み漢字）。タイルをタップすると音読み・訓読み・書き別の詳細が表示されます。

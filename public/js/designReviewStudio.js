@@ -15,6 +15,7 @@ import {
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
   HOME_LAYOUT_OPTIONS,
+  KANJI_DETAIL_STYLE_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
   sanitizeUiPreferences,
@@ -380,6 +381,7 @@ function render() {
                   activeGrade: previewLayoutGrade,
                   filter: previewLayoutFilter,
                   layout: opt.id,
+                  detailStyle: 'inline-section',
                   selectedChar: previewSelectedChar,
                   showLayoutSwitcher: false,
                 })}
@@ -455,6 +457,68 @@ function render() {
         }).join('')}
       </div>
     </section>
+
+    <section class="st-section" id="kanji-detail">
+      <div class="st-section-head">
+        <h2>6. 漢字リスト詳細カルテの表示位置（3案）</h2>
+        <span>クリックしたセクションのすぐ下／右サイド追従／中央ポップアップから1クリックで適用できます</span>
+      </div>
+      <div class="st-grid-3">
+        ${KANJI_DETAIL_STYLE_OPTIONS.map((opt) => {
+          const selected = prefs.kanjiDetailStyle === opt.id;
+          const wireframeHtml =
+            opt.id === 'side-panel'
+              ? `<div style="display:grid;grid-template-columns:1.25fr 0.95fr;gap:6px;width:100%;font-size:10px;font-weight:800;">
+                   <div style="display:flex;flex-direction:column;gap:4px;">
+                     <div style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:6px;padding:4px 6px;color:#991B1B;">⚠️ にがて漢字</div>
+                     <div style="background:#F0FDF4;border:1px solid #86EFAC;border-radius:6px;padding:4px 6px;color:#166534;">✅ できた漢字</div>
+                     <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:6px;padding:5px 6px;color:#334155;">📋 必修一覧 [山][川][森]</div>
+                   </div>
+                   <div style="background:#EFF6FF;border:2px solid #3B82F6;border-radius:8px;padding:6px;color:#1E3A8A;display:flex;flex-direction:column;justify-content:center;">
+                     📌 右サイド固定カルテ<br/><span style="font-size:9px;font-weight:700;color:#2563EB;">音◎ / 訓△ / 書◎<br/>スクロール追従！</span>
+                   </div>
+                 </div>`
+              : opt.id === 'inline-section'
+                ? `<div style="display:flex;flex-direction:column;gap:5px;width:100%;font-size:10px;font-weight:800;">
+                     <div style="background:#FEF2F2;border:1px solid #FCA5A5;border-radius:6px;padding:4px 6px;color:#991B1B;">⚠️ にがて漢字</div>
+                     <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:6px;padding:5px 6px;color:#334155;">
+                       📋 必修漢字一覧
+                       <div style="margin-top:4px;background:#EFF6FF;border:1.5px solid #60A5FA;border-radius:6px;padding:4px 6px;color:#1E3A8A;">🔍 押したセクションのすぐ下に詳細展開！</div>
+                       <div style="margin-top:4px;color:#64748B;">[山] [川] [森] [林] ...</div>
+                     </div>
+                   </div>`
+                : `<div style="position:relative;width:100%;background:#E2E8F0;border-radius:8px;padding:10px 8px;font-size:10px;font-weight:800;">
+                     <div style="opacity:0.45;color:#475569;font-size:9px;">⚠️ にがて / ✅ できた / 📋 一覧（背景）</div>
+                     <div style="margin-top:4px;background:#FFFFFF;border:2px solid #3B82F6;border-radius:8px;padding:7px 8px;color:#1E3A8A;box-shadow:0 4px 12px rgba(15,23,42,0.18);">
+                       🪟 中央ポップアップ・モーダル ✕<br/><span style="font-size:9px;font-weight:700;color:#2563EB;">今の位置のまま画面中央に大きく表示</span>
+                     </div>
+                   </div>`;
+          return `
+            <div class="st-choice-card ${selected ? 'is-selected' : ''}" data-testid="kanji-detail-card-${escapeHtml(opt.id)}">
+              <div class="st-badge-row">
+                <strong>${escapeHtml(opt.labelCode)}：${escapeHtml(opt.nameJa)}</strong>
+                ${
+                  selected
+                    ? '<span class="st-pill is-active">適用中</span>'
+                    : opt.recommended
+                      ? '<span class="st-pill is-rec">おすすめ</span>'
+                      : ''
+                }
+              </div>
+              <div class="st-preview-stage" style="padding:10px;">${wireframeHtml}</div>
+              <p style="margin:0;font-size:12.5px;color:#475569;line-height:1.45;">${escapeHtml(opt.subtitleJa)}</p>
+              <p style="margin:0;font-size:11.5px;color:#1D4ED8;font-weight:700;">💡 ${escapeHtml(opt.strengthJa)}</p>
+              <button type="button"
+                class="btn ${selected ? 'btn-success' : 'btn-primary'}"
+                data-action="apply-kanji-detail"
+                data-value="${escapeHtml(opt.id)}"
+                data-testid="apply-kanji-detail-${escapeHtml(opt.id)}">
+                ${selected ? '✅ おとなポータルで適用中' : `${escapeHtml(opt.labelCode)}を適用する！`}
+              </button>
+            </div>`;
+        }).join('')}
+      </div>
+    </section>
   `;
 
   rootEl.querySelectorAll('[data-action="apply-coin"]').forEach((btn) => {
@@ -492,6 +556,17 @@ function render() {
     });
   });
 
+  rootEl.querySelectorAll('[data-action="apply-kanji-detail"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.value;
+      const opt = KANJI_DETAIL_STYLE_OPTIONS.find((o) => o.id === id);
+      void applyPatch(
+        { kanjiDetailStyle: id },
+        `漢字リストの詳細表示を「${opt?.labelCode}：${opt?.nameJa}」に変更しました！`
+      );
+    });
+  });
+
   rootEl.querySelectorAll('[data-action="apply-corgi-name"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.value;
@@ -518,6 +593,14 @@ function render() {
     btn.addEventListener('click', () => {
       const ch = btn.dataset.char || null;
       previewSelectedChar = previewSelectedChar === ch ? null : ch;
+      render();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pk-close-inspector"]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      previewSelectedChar = null;
       render();
     });
   });

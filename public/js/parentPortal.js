@@ -34,6 +34,7 @@ let activeTab = 'progress'; // 'progress' | 'kanji' | 'rewards' | 'calendar' | '
 let kanjiGrade = 1;
 let kanjiFilter = 'all';
 let selectedKanjiChar = null;
+let selectedKanjiSection = null;
 let statusMessage = '';
 let errorMessage = '';
 let syncStatusLabel = '同期OK';
@@ -72,6 +73,7 @@ async function fetchUiPreferences() {
       const changed =
         next.coinIconStyle !== uiPrefs.coinIconStyle ||
         next.parentKanjiLayout !== uiPrefs.parentKanjiLayout ||
+        next.kanjiDetailStyle !== uiPrefs.kanjiDetailStyle ||
         next.appLogoStyle !== uiPrefs.appLogoStyle ||
         next.corgiName !== uiPrefs.corgiName ||
         next.catName !== uiPrefs.catName;
@@ -451,7 +453,9 @@ function render() {
           activeGrade: kanjiGrade,
           filter: kanjiFilter,
           layout: DEFAULT_PARENT_KANJI_LAYOUT,
+          detailStyle: uiPrefs.kanjiDetailStyle,
           selectedChar: selectedKanjiChar,
+          selectedSection: selectedKanjiSection,
           showLayoutSwitcher: false,
         })}
       </div>`;
@@ -510,13 +514,20 @@ function render() {
     <main>${bodyHtml}</main>
   `;
 
+  const modalEl = rootEl.querySelector('[data-testid="pk-detail-center-modal"]');
+  document.body.classList.toggle('pk-modal-open', Boolean(modalEl));
   wireEvents();
+  if (modalEl) {
+    modalEl.querySelector('[data-testid="pk-close-inspector"]')?.focus({ preventScroll: true });
+  }
 }
 
 function wireEvents() {
   rootEl.querySelectorAll('[data-action="switch-pp-tab"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeTab = btn.dataset.tab || 'progress';
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
       statusMessage = '';
       errorMessage = '';
       render();
@@ -534,6 +545,7 @@ function wireEvents() {
       kanjiGrade = Number(btn.dataset.grade) || 1;
       kanjiFilter = 'all';
       selectedKanjiChar = null;
+      selectedKanjiSection = null;
       activeTab = 'kanji';
       render();
     });
@@ -544,6 +556,7 @@ function wireEvents() {
       kanjiGrade = Number(btn.dataset.grade) || 1;
       kanjiFilter = 'weak';
       selectedKanjiChar = btn.dataset.char || null;
+      selectedKanjiSection = 'weak';
       activeTab = 'kanji';
       render();
     });
@@ -553,6 +566,7 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       kanjiGrade = Number(btn.dataset.grade) || 1;
       selectedKanjiChar = null;
+      selectedKanjiSection = null;
       render();
     });
   });
@@ -567,7 +581,26 @@ function wireEvents() {
   rootEl.querySelectorAll('[data-action="pk-inspect-char"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const ch = btn.dataset.char || null;
-      selectedKanjiChar = selectedKanjiChar === ch ? null : ch;
+      const sec = btn.dataset.section || 'all';
+      if (selectedKanjiChar === ch && selectedKanjiSection === sec) {
+        selectedKanjiChar = null;
+        selectedKanjiSection = null;
+      } else {
+        selectedKanjiChar = ch;
+        selectedKanjiSection = sec;
+      }
+      render();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pk-close-inspector"]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.currentTarget.classList.contains('pk-modal-backdrop') && e.target !== e.currentTarget) {
+        return;
+      }
+      e.stopPropagation();
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
       render();
     });
   });
@@ -618,6 +651,8 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       const g = Number(btn.dataset.grade);
       kanjiGrade = g;
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
       dispatchParentCommand('select_grade', { grade: g }, `小学${g}年生に変更しました（学習画面に反映済み）。`);
     });
   });
@@ -702,6 +737,13 @@ async function boot() {
       } catch {
         // ignore
       }
+    }
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activeTab === 'kanji' && selectedKanjiChar) {
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
+      render();
     }
   });
   window.addEventListener('focus', () => {
