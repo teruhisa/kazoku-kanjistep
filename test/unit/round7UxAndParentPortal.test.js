@@ -139,7 +139,7 @@ test('Round 7: HTTP server serves /parent, /design-review, /api/ui-preferences, 
   try {
     const parentHtml = await fetch(`${base}/parent`);
     assert.equal(parentHtml.status, 200);
-    assert.ok((await parentHtml.text()).includes('おとな専用ポータル'));
+    assert.ok((await parentHtml.text()).includes('保護者専用ポータル'));
 
     const studioHtml = await fetch(`${base}/design-review`);
     assert.equal(studioHtml.status, 200);

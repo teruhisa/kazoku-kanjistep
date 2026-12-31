@@ -209,7 +209,7 @@ function renderReturningBanner() {
           ${renderAppIcon('kid', { size: 18 })} こども学習画面へ
         </a>
         <a class="btn" href="${escapeHtml(parentHref)}" style="text-decoration:none;">
-          ${renderAppIcon('settings', { size: 18 })} おとな専用ポータルへ
+          ${renderAppIcon('settings', { size: 18 })} 保護者専用ポータルへ
         </a>
       </div>
     </section>`;
@@ -223,7 +223,7 @@ function renderCreatedKit() {
   });
   const parentQrSvg = renderSafeQrCodeSvg(createdFamily.parentUrl, {
     size: 204,
-    label: 'おとな専用ポータルのQRコード',
+    label: '保護者専用ポータルのQRコード',
   });
 
   return `
@@ -247,7 +247,7 @@ function renderCreatedKit() {
               ${renderAppIcon('kid', { size: 20 })} こども用（iPad・タブレット）
             </strong>
             <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
-              お子さまのiPadカメラでQRを読み取るだけでスタート。大人設定は一切表示されません。
+              お子さまのiPadカメラでQRを読み取るだけでスタート。保護者の設定は一切表示されません。
             </p>
           </div>
           <div class="lp-qr-stage" data-testid="landing-kid-qr">${kidQrSvg}</div>
@@ -261,17 +261,17 @@ function renderCreatedKit() {
         <div class="lp-qr-card is-parent" data-testid="landing-parent-card">
           <div>
             <strong style="font-size:15.5px;color:#92400E;display:flex;align-items:center;gap:6px;">
-              ${renderAppIcon('settings', { size: 20 })} おとな専用ポータル（保護者スマホ・PC）
+              ${renderAppIcon('settings', { size: 20 })} 保護者専用ポータル（スマホ・PC）
             </strong>
             <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
               カギ付き専用URLです。ブックマークしておくと、お子さまの進捗確認・学年変更・ごほうび交換がいつでもできます。
             </p>
           </div>
           <div class="lp-qr-stage" data-testid="landing-parent-qr">${parentQrSvg}</div>
-          <input class="lp-url-box" type="text" readonly value="${escapeHtml(createdFamily.parentUrl)}" aria-label="おとな専用ポータルURL" data-testid="landing-parent-url" />
+          <input class="lp-url-box" type="text" readonly value="${escapeHtml(createdFamily.parentUrl)}" aria-label="保護者専用ポータルURL" data-testid="landing-parent-url" />
           <div class="lp-qr-actions">
             <button type="button" class="btn" data-action="copy-parent-url">URLをコピー</button>
-            <a class="btn btn-primary" href="${escapeHtml(createdFamily.parentPath)}" style="text-decoration:none;" data-testid="landing-open-parent">おとなポータルを開く →</a>
+            <a class="btn btn-primary" href="${escapeHtml(createdFamily.parentPath)}" style="text-decoration:none;" data-testid="landing-open-parent">保護者専用ポータルを開く →</a>
           </div>
         </div>
       </div>
@@ -634,7 +634,7 @@ function wireEvents() {
   });
 
   rootEl.querySelector('[data-action="copy-parent-url"]')?.addEventListener('click', () => {
-    if (createdFamily) void copyText(createdFamily.parentUrl, 'おとな専用ポータルURL');
+    if (createdFamily) void copyText(createdFamily.parentUrl, '保護者専用ポータルURL');
   });
 }
 

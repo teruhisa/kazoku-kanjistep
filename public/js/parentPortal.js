@@ -273,7 +273,7 @@ async function handleUnlockWithInput(rawInput) {
   }
 
   if (!candidateKey) {
-    errorMessage = '保護者用のカギ（?k=...）が含まれていません。おとな専用ポータルのQRまたはURLを使ってください。';
+    errorMessage = '保護者用のカギ（?k=...）が含まれていません。保護者専用ポータルのQRまたはURLを使ってください。';
     render();
     return;
   }
@@ -286,7 +286,7 @@ async function handleUnlockWithInput(rawInput) {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.verified) {
-      errorMessage = '保護者用のカギが一致しませんでした。正しいおとな専用URLをご確認ください。';
+      errorMessage = '保護者用のカギが一致しませんでした。正しい保護者専用URLをご確認ください。';
       render();
       return;
     }
@@ -303,7 +303,7 @@ async function handleUnlockWithInput(rawInput) {
     parentAuthorized = true;
     lockScannerOpen = false;
     qrScanner.stop();
-    statusMessage = 'おとな専用ポータルのロックを解除しました。';
+    statusMessage = '保護者専用ポータルのロックを解除しました。';
     await initAuthorizedPortal();
   } catch {
     errorMessage = '認証の確認に失敗しました。通信状況をご確認ください。';
@@ -671,7 +671,7 @@ function renderDevicesTab() {
   const parentQrSvg = FAMILY_ID
     ? renderSafeQrCodeSvg(parentUrl, {
         size: 184,
-        label: 'おとな専用ポータルのQRコード',
+        label: '保護者専用ポータルのQRコード',
       })
     : '';
 
@@ -679,7 +679,7 @@ function renderDevicesTab() {
     <div class="pp-card" data-testid="pp-devices-panel">
       <h2>${renderAppIcon('qr', { size: 22 })} こども用iPadをつなぐ（QRコード・URL）</h2>
       <p style="margin:0 0 14px;font-size:13px;color:#475569;">
-        お子さまのiPadでおとな画面を触らずに学習できるよう、専用QRコードを表示しています。
+        お子さまのiPadから保護者の管理画面を触らずに学習できるよう、専用QRコードを表示しています。
       </p>
 
       <div class="pp-pairing-grid">
@@ -716,7 +716,7 @@ function renderDevicesTab() {
                    </p>
                  </div>
                  <div class="pp-qr-stage" data-testid="pp-parent-qr-svg">${parentQrSvg}</div>
-                 <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(parentUrl)}" aria-label="おとな専用ポータルURL" data-testid="pp-parent-url-input" />
+                 <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(parentUrl)}" aria-label="保護者専用ポータルURL" data-testid="pp-parent-url-input" />
                  <div style="display:flex;flex-wrap:wrap;gap:8px;">
                    <button type="button" class="btn" data-action="pp-copy-parent-url">保護者URLをコピー</button>
                    <button type="button" class="mini-btn" data-action="pp-copy-family-id">家族コード (${escapeHtml(FAMILY_ID)}) をコピー</button>
@@ -778,7 +778,7 @@ function renderDevicesTab() {
                  <a class="btn btn-primary" href="${escapeHtml(scannedDeviceTarget.kidPath)}" style="text-decoration:none;">こども用画面を開く →</a>
                  ${
                    scannedDeviceTarget.parentPath && scannedDeviceTarget.familyId !== FAMILY_ID
-                     ? `<a class="btn" href="${escapeHtml(scannedDeviceTarget.parentPath)}" style="text-decoration:none;">この家族のおとなポータルへ切替</a>`
+                     ? `<a class="btn" href="${escapeHtml(scannedDeviceTarget.parentPath)}" style="text-decoration:none;">この家族の保護者専用ポータルへ切替</a>`
                      : ''
                  }
                </div>
@@ -810,7 +810,7 @@ function renderLockScreen() {
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
         ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 44 })}
         <div>
-          <h1 style="margin:0;font-size:19px;">おとな専用ポータル（ロック中）</h1>
+          <h1 style="margin:0;font-size:19px;">保護者専用ポータル（ロック中）</h1>
           <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${familyName ? `「${escapeHtml(familyName)}」 · ` : ''}家族コード: <code>${escapeHtml(FAMILY_ID)}</code></p>
         </div>
       </div>
@@ -826,7 +826,7 @@ function renderLockScreen() {
           type="text"
           name="unlockInput"
           value="${escapeHtml(lockInputDraft)}"
-          placeholder="おとな専用URL（?k=...）または保護者キーを入力"
+          placeholder="保護者専用URL（?k=...）または保護者キーを入力"
           aria-label="保護者用URLまたはキー"
           data-testid="pp-unlock-input"
         />
@@ -955,7 +955,7 @@ function render() {
       <div class="pp-brand">
         ${renderAppLogoSvg(uiPrefs.appLogoStyle || DEFAULT_APP_LOGO_STYLE, { size: 42 })}
         <div>
-          <h1>おとな専用ポータル（保護者管理）</h1>
+          <h1>保護者専用ポータル</h1>
           <p>${brandSubtitle}</p>
         </div>
       </div>
@@ -970,7 +970,7 @@ function render() {
     ${statusMessage ? `<div class="pp-toast" role="status">${escapeHtml(statusMessage)}</div>` : ''}
     ${errorMessage ? `<div class="pp-error" role="alert">${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</div>` : ''}
 
-    <nav class="pp-nav-tabs" role="tablist" aria-label="おとなポータルメニュー">
+    <nav class="pp-nav-tabs" role="tablist" aria-label="保護者専用ポータルメニュー">
       <button type="button" role="tab" aria-selected="${activeTab === 'progress' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="progress" data-testid="pp-tab-progress">
         <span>${renderAppIcon('chart', { size: 18 })} 学習進捗</span>
         <small>今日 ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}回</small>
@@ -1212,7 +1212,7 @@ function wireEvents() {
   });
 
   rootEl.querySelector('[data-action="pp-copy-parent-url"]')?.addEventListener('click', () => {
-    void copyTextWithToast(getParentAppFullUrl(), 'おとな専用ポータルのURL');
+    void copyTextWithToast(getParentAppFullUrl(), '保護者専用ポータルのURL');
   });
 
   rootEl.querySelector('[data-action="pp-copy-family-id"]')?.addEventListener('click', () => {

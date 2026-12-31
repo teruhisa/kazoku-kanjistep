@@ -183,7 +183,7 @@ async function applyPatch(patch, message) {
         toastText = '';
         saveErrorText =
           res.status === 403
-            ? '保護者用のカギが確認できないため保存できませんでした。おとな専用ポータルから開き直してください。'
+            ? '保護者用のカギが確認できないため保存できませんでした。保護者専用ポータルから開き直してください。'
             : '設定の保存に失敗しました（サーバーエラー）。';
         render();
       }
@@ -235,7 +235,7 @@ function render() {
              <span>✅ ${escapeHtml(toastText)}</span>
              <div style="display:flex;gap:8px;">
                <a class="mini-btn" href="${KID_HREF}" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">学習画面で確認</a>
-               <a class="mini-btn" href="${PARENT_HREF}" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">おとなポータルで確認</a>
+               <a class="mini-btn" href="${PARENT_HREF}" style="text-decoration:none;background:#FFFFFF;color:#0F172A;">保護者専用ポータルで確認</a>
              </div>
            </div>`
         : ''
@@ -250,7 +250,7 @@ function render() {
         </div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;">
-        <a class="btn" href="${PARENT_HREF}" style="text-decoration:none;">🔒 おとなポータル</a>
+        <a class="btn" href="${PARENT_HREF}" style="text-decoration:none;">🔒 保護者専用ポータル</a>
         <a class="btn btn-primary" href="${KID_HREF}" style="text-decoration:none;">👦 こども学習画面へ</a>
       </div>
     </header>
@@ -415,7 +415,7 @@ function render() {
     <!-- 4. 3 Parent Kanji Mastery Page Layout Candidates -->
     <section class="st-section" id="kanji-layouts">
       <div class="st-section-head">
-        <h2>📚 4. おとな専用「漢字リスト・にがて画面」3つのデザイン候補</h2>
+        <h2>📚 4. 保護者専用「漢字リスト・にがて画面」3つのデザイン候補</h2>
         <span>実際の小1必修80字（サンプル進捗入り）で操作感を比較して選択できます</span>
       </div>
 
@@ -435,7 +435,7 @@ function render() {
                   data-action="apply-layout"
                   data-value="${escapeHtml(opt.id)}"
                   data-testid="apply-layout-${escapeHtml(opt.id)}">
-                  ${selected ? '✅ おとなポータルで適用中' : `${escapeHtml(opt.labelCode)}に決定！`}
+                  ${selected ? '✅ 保護者専用ポータルで適用中' : `${escapeHtml(opt.labelCode)}に決定！`}
                 </button>
               </div>
               <div class="st-layout-preview-box">
@@ -575,7 +575,7 @@ function render() {
                 data-action="apply-kanji-detail"
                 data-value="${escapeHtml(opt.id)}"
                 data-testid="apply-kanji-detail-${escapeHtml(opt.id)}">
-                ${selected ? '✅ おとなポータルで適用中' : `${escapeHtml(opt.labelCode)}を適用する！`}
+                ${selected ? '✅ 保護者専用ポータルで適用中' : `${escapeHtml(opt.labelCode)}を適用する！`}
               </button>
             </div>`;
         }).join('')}
