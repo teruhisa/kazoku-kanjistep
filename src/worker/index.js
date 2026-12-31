@@ -18,6 +18,7 @@ import {
 } from '../domain/curriculum.js';
 import { applyCommand } from '../domain/commandDispatcher.js';
 import {
+  generateCuteFamilyNickname,
   generateFamilyId,
   generateParentKey,
   isValidFamilyId,
@@ -495,10 +496,8 @@ export default {
         if (csrfErr) return csrfErr;
         const parsed = await readBoundedJson(request);
         if (parsed.errorResponse) return parsed.errorResponse;
-        const familyName =
-          isPlainObject(parsed.body) && typeof parsed.body.familyName === 'string'
-            ? parsed.body.familyName
-            : '';
+        // Zero PII: ignore any client-supplied personal name and auto-generate a cute hiragana nickname
+        const familyName = generateCuteFamilyNickname();
 
         const parentKey = generateParentKey();
         const parentKeyHash = await sha256Hex(parentKey);

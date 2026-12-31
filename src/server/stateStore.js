@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isFinalistSlug } from '../data/designCandidates.js';
 import {
+  generateCuteFamilyNickname,
   generateFamilyId,
   generateParentKey,
   isValidFamilyId,
@@ -198,7 +199,7 @@ export class FileStateStore {
     return record;
   }
 
-  async createFamily({ familyName = '', nowIso = new Date().toISOString() } = {}) {
+  async createFamily({ nowIso = new Date().toISOString() } = {}) {
     let familyId = null;
     for (let i = 0; i < 6; i += 1) {
       const candidate = generateFamilyId();
@@ -214,7 +215,8 @@ export class FileStateStore {
     const parentKey = generateParentKey();
     const parentKeyHash = await sha256Hex(parentKey);
     const createdAt = typeof nowIso === 'string' ? nowIso : new Date().toISOString();
-    const cleanName = sanitizeFamilyName(familyName);
+    // Always auto-generate an anonymous cute hiragana nickname (zero PII persisted)
+    const cleanName = generateCuteFamilyNickname();
     const record = {
       familyId,
       familyName: cleanName,

@@ -26,7 +26,6 @@ const scanner = createQrScannerController();
 
 let createdFamily = null; // { familyId, familyName, parentKey, kidUrl, parentUrl, kidPath, parentPath }
 let creating = false;
-let familyNameDraft = '';
 let joinInputDraft = '';
 let scannerOpen = false;
 let scannerStatus = '';
@@ -122,7 +121,7 @@ async function handleCreateFamily(e) {
     const res = await fetch('/api/families', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ familyName: familyNameDraft.trim() }),
+      body: JSON.stringify({}),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ok || !data.familyId || !data.parentKey) {
@@ -231,11 +230,11 @@ function renderCreatedKit() {
     <div data-testid="landing-family-kit" style="margin-top:18px;border-top:1px solid #E2E8F0;padding-top:16px;">
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
         <div>
-          <strong style="font-size:16px;color:#0F172A;">
+          <strong style="font-size:16px;color:#0F172A;" data-testid="landing-family-nickname">
             ${createdFamily.familyName ? `「${escapeHtml(createdFamily.familyName)}」の専用スペース` : 'ご家族専用スペースが完成しました'}
           </strong>
           <div style="font-size:12.5px;color:#475569;margin-top:2px;">
-            家族コード: <code data-testid="landing-family-id" style="font-weight:800;color:#1E40AF;">${escapeHtml(createdFamily.familyId)}</code>
+            家族コード: <code data-testid="landing-family-id" style="font-weight:800;color:#1E40AF;">${escapeHtml(createdFamily.familyId)}</code>（プライバシー保護のため自動でひらがな名を発行しました）
           </div>
         </div>
         <button type="button" class="mini-btn" data-action="copy-family-id">家族コードをコピー</button>
@@ -500,25 +499,15 @@ function render() {
     <section class="lp-card" data-testid="landing-create-section">
       <h2>${renderAppIcon('sparkle', { size: 22 })} あたらしい家族スペースをつくる（無料・登録不要）</h2>
       <p class="lp-card-sub">
-        ご家庭ごとに完全分離された学習スペースを発行します。アカウント登録やパスワード管理は不要で、発行されたQRコードをiPadで読み取るだけですぐ使えます。
+        ご家庭ごとに完全分離された学習スペースを発行します。本名やメールアドレスの登録は不要で、プライバシー保護のため<strong>かわいいひらがなの呼び名（例：ぽかぽか・うさぎ）</strong>と専用URL・QRコードを自動で発行します。
       </p>
       <form class="lp-create-form" data-action="create-family-form" autocomplete="off">
-        <input
-          class="lp-input"
-          type="text"
-          name="familyName"
-          maxlength="30"
-          value="${escapeHtml(familyNameDraft)}"
-          placeholder="ご家庭のなまえ（任意・例：さとう家、すずき家）"
-          aria-label="ご家庭のなまえ（任意）"
-          data-testid="landing-family-name-input"
-        />
         <button
           type="submit"
           class="btn btn-primary lp-cta-btn"
           data-testid="landing-create-family-btn"
           ${creating ? 'disabled' : ''}>
-          ${creating ? '作成中…' : '家族用URL・QRコードを生成する'}
+          ${creating ? '作成中…' : '家族用URL・QRコードを生成する（ひらがな名を自動発行）'}
         </button>
       </form>
 
@@ -607,10 +596,6 @@ function render() {
 }
 
 function wireEvents() {
-  rootEl.querySelector('[data-testid="landing-family-name-input"]')?.addEventListener('input', (e) => {
-    familyNameDraft = e.currentTarget.value;
-  });
-
   rootEl.querySelector('[data-action="create-family-form"]')?.addEventListener('submit', (e) => {
     void handleCreateFamily(e);
   });

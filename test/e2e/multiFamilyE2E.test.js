@@ -133,33 +133,32 @@ test(
     const secondRes = await fetch(`${baseUrl}/api/families`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ familyName: 'たなか家' }),
+      body: JSON.stringify({}),
     });
     const secondFamily = await secondRes.json();
+    assert.match(secondFamily.familyName, /^[ぁ-んー]+・[ぁ-んー]+$/);
     const secondKidUrl = `${baseUrl}${secondFamily.kidPath}`;
 
-    // 1. Open /landing, verify 3 feature graphics, enter family name, generate URLs & QR codes
+    // 1. Open /landing, verify hero banner + 3 feature graphics + NO personal family-name input, generate URLs & QR codes
     await cdp.navigate(`${baseUrl}/landing`);
     await cdp.waitForSelector('[data-testid="landing-create-family-btn"]');
 
     const landingVisuals = await cdp.evaluate(`(() => ({
       hasHeroBanner: Boolean(document.querySelector('[data-testid="lp-hero-banner"] svg')),
       featureGraphicsCount: document.querySelectorAll('[data-testid^="lp-graphic-"] svg').length,
+      hasFamilyNameInput: Boolean(document.querySelector('[data-testid="landing-family-name-input"]')),
     }))()`);
     assert.equal(landingVisuals.hasHeroBanner, true);
     assert.equal(landingVisuals.featureGraphicsCount, 3);
+    assert.equal(landingVisuals.hasFamilyNameInput, false);
 
-    await cdp.evaluate(`(() => {
-      const inp = document.querySelector('[data-testid="landing-family-name-input"]');
-      inp.value = 'すずき家';
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
-      document.querySelector('[data-testid="landing-create-family-btn"]').click();
-    })()`);
+    await cdp.evaluate(`document.querySelector('[data-testid="landing-create-family-btn"]').click()`);
 
     await cdp.waitForSelector('[data-testid="landing-family-kit"]');
 
     const created = await cdp.evaluate(`(() => ({
       familyId: document.querySelector('[data-testid="landing-family-id"]')?.textContent?.trim(),
+      nicknameText: document.querySelector('[data-testid="landing-family-nickname"]')?.textContent?.trim(),
       kidUrl: document.querySelector('[data-testid="landing-kid-url"]')?.value,
       parentUrl: document.querySelector('[data-testid="landing-parent-url"]')?.value,
       hasKidQrSvg: Boolean(document.querySelector('[data-testid="landing-kid-qr"] svg path')),
@@ -167,6 +166,7 @@ test(
     }))()`);
 
     assert.ok(created.familyId && created.familyId.length === 16);
+    assert.match(created.nicknameText, /「[ぁ-んー]+・[ぁ-んー]+」/);
     assert.equal(created.kidUrl, `${baseUrl}/f/${created.familyId}/kid`);
     assert.match(created.parentUrl, new RegExp(`^${baseUrl}/f/${created.familyId}/parent\\?k=`));
     assert.equal(created.hasKidQrSvg, true);
@@ -218,7 +218,7 @@ test(
       text: document.querySelector('[data-testid="pp-scan-result"]')?.textContent || '',
       hasQr: Boolean(document.querySelector('[data-testid="pp-scan-result"] svg path')),
     }))()`);
-    assert.match(scanResult.text, /たなか家/);
+    assert.ok(scanResult.text.includes(secondFamily.familyName));
     assert.equal(scanResult.hasQr, true);
 
     // 6. Change Grade to 3 and Corgi mode in Parent Settings, then open Kid iPad URL with clean localStorage to prove server sync!

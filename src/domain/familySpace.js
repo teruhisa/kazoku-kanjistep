@@ -11,6 +11,81 @@ export const PARENT_KEY_RE = /^[A-Za-z0-9_-]{16,48}$/;
 const FAMILY_ID_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'; // 31 unambiguous lowercase/digit chars
 const PARENT_KEY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789-_';
 
+export const CUTE_FAMILY_PREFIXES = Object.freeze([
+  'ぽかぽか',
+  'ふわふわ',
+  'にこにこ',
+  'きらきら',
+  'もこもこ',
+  'ころころ',
+  'るんるん',
+  'すやすや',
+  'ぴょんぴょん',
+  'わくわく',
+  'ほっこり',
+  'そよそよ',
+  'ぷかぷか',
+  'とことこ',
+  'のびのび',
+  'うきうき',
+  'さらさら',
+  'ぴかぴか',
+  'ふんわり',
+  'ほんわか',
+  'ゆるゆる',
+  'ぱちぱち',
+  'てくてく',
+  'ぐんぐん',
+]);
+
+export const CUTE_FAMILY_ANIMALS = Object.freeze([
+  'うさぎ',
+  'こぐま',
+  'りす',
+  'ひよこ',
+  'ひつじ',
+  'ぱんだ',
+  'こいぬ',
+  'こねこ',
+  'きつね',
+  'たぬき',
+  'あひる',
+  'こあら',
+  'ぺんぎん',
+  'いるか',
+  'かめ',
+  'ふくろう',
+  'きりん',
+  'ぞう',
+  'らっこ',
+  'あるぱか',
+  'はりねずみ',
+  'ももんが',
+  'しか',
+  'あざらし',
+]);
+
+function randomIndex(maxExclusive) {
+  const limit = Math.floor(256 / maxExclusive) * maxExclusive;
+  const buf = new Uint8Array(4);
+  while (true) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length; i += 1) {
+      if (buf[i] < limit) return buf[i] % maxExclusive;
+    }
+  }
+}
+
+/**
+ * Auto-generates an anonymous, cute all-hiragana family nickname (e.g. `ぽかぽか・うさぎ`)
+ * using Web Crypto so zero personal names (PII) are ever entered or stored.
+ */
+export function generateCuteFamilyNickname() {
+  const prefix = CUTE_FAMILY_PREFIXES[randomIndex(CUTE_FAMILY_PREFIXES.length)];
+  const animal = CUTE_FAMILY_ANIMALS[randomIndex(CUTE_FAMILY_ANIMALS.length)];
+  return `${prefix}・${animal}`;
+}
+
 export function isValidFamilyId(raw) {
   return typeof raw === 'string' && FAMILY_ID_RE.test(raw);
 }

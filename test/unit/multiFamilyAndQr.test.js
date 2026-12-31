@@ -7,6 +7,7 @@ import { encodeQrMatrix, renderQrCodeSvg } from '../../src/domain/qrCode.js';
 import {
   buildFamilyApiBase,
   buildFamilyUrls,
+  generateCuteFamilyNickname,
   generateFamilyId,
   generateParentKey,
   isValidFamilyId,
@@ -78,6 +79,8 @@ test('familySpace utilities generate high-entropy IDs/keys, parse URLs/codes, an
   assert.equal(timingSafeEqualHex(h1, h2), false);
 
   assert.equal(sanitizeFamilyName('  さとう家\u0000  '), 'さとう家');
+  const nick = generateCuteFamilyNickname();
+  assert.match(nick, /^[ぁ-んー]+・[ぁ-んー]+$/);
   assert.equal(buildFamilyApiBase(id1), `/api/f/${id1}`);
   assert.equal(buildFamilyApiBase(null), '/api');
 
@@ -152,26 +155,28 @@ test('HTTP server multi-family API isolates families, enforces X-Parent-Key, and
   const landingHtml = await landingRes.text();
   assert.match(landingHtml, /landing-root/);
 
-  // Create Family A & Family B
+  // Create Family A & Family B (server MUST ignore supplied personal familyName and auto-generate cute hiragana nickname)
   const createA = await fetch(`${baseUrl}/api/families`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ familyName: 'さとう家' }),
+    body: JSON.stringify({ familyName: '田中太郎' }),
   });
   assert.equal(createA.status, 201);
   const famA = await createA.json();
   assert.equal(famA.ok, true);
-  assert.equal(famA.familyName, 'さとう家');
+  assert.notEqual(famA.familyName, '田中太郎');
+  assert.match(famA.familyName, /^[ぁ-んー]+・[ぁ-んー]+$/);
   assert.ok(isValidFamilyId(famA.familyId));
   assert.ok(isValidParentKey(famA.parentKey));
 
   const createB = await fetch(`${baseUrl}/api/families`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ familyName: 'たなか家' }),
+    body: JSON.stringify({}),
   });
   assert.equal(createB.status, 201);
   const famB = await createB.json();
+  assert.match(famB.familyName, /^[ぁ-んー]+・[ぁ-んー]+$/);
   assert.notEqual(famA.familyId, famB.familyId);
 
   // Family HTML routes serve proper pages with Referrer-Policy: no-referrer
