@@ -1,7 +1,7 @@
 {
   "name": "jyouyou-kanji-learner",
   "version": "1.0.0",
-  "description": "かぞく×かんじステップ (Kazoku × KanjiStep) — Family-synced Japanese Joyo Kanji reading & writing webapp (Grades 1–6 MEXT 1,026 kanji, expanding to junior & senior high Joyo Kanji) with grade-aware furigana, English hints, 4x4 Apple Pencil canvas, KanjiVG stroke animations, and Cloudflare Workers + Durable Objects cloud sync.",
+  "description": "かぞく×かんじステップ — 小1〜小6（全1,026字）から中学・高校の常用漢字へ順次対応する、iPad Apple Pencil手書き・読み上げ音声・英語ヒント・親子クラウド同期（Cloudflare Workers + Durable Objects）対応の無料漢字学習Webアプリ。",
   "type": "module",
   "scripts": {
     "start": "node src/server/main.js",

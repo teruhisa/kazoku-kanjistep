@@ -1,69 +1,87 @@
-# かぞく×かんじステップ (Kazoku × KanjiStep)
+# かぞく×かんじステップ
 
-[![Live on Cloudflare Workers](https://img.shields.io/badge/Live-Cloudflare%20Workers-F38020?logo=cloudflare)](https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/)
-[![Zero Dependencies](https://img.shields.io/badge/Runtime%20Dependencies-0-16A34A)](#architecture)
+[![Cloudflare Workers で公開中](https://img.shields.io/badge/公開中-Cloudflare%20Workers-F38020?logo=cloudflare)](https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/)
+[![外部依存ライブラリ ゼロ](https://img.shields.io/badge/外部ランタイム依存-0個-16A34A)](#アーキテクチャ)
 
-A zero-dependency, family-synced Japanese **Jōyō Kanji** reading & writing web app built for kids on iPad (Apple Pencil) and parents on mobile/desktop.
+**かぞく×かんじステップ**は、お子さまの iPad（Apple Pencil 対応）と保護者のスマホ・PC をクラウドで自動同期しながら、家族いっしょに楽しく常用漢字の「読み・書き・復習」を続けられる無料・登録不要の漢字学習 Web アプリです。
 
-- **Current Curriculum**: Official **2020 MEXT Gakunenbetsu Kanji Haitōhyō (1,026 Elementary Kanji, Grades 1–6)** with contextual reading & writing sentences, spiral lower-grade review mixing, and On-yomi / Kun-yomi / Writing mastery tracking.
-- **Roadmap**: Expanding step-by-step from Elementary (1,026 kanji) into **Junior High & High School Jōyō Kanji (all 2,136 characters)**.
-- **Live Cloud App**: https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/
-
----
-
-## Key Features
-
-- **Multi-Family Cloud Spaces & QR Pairing (No Sign-Up Required)**:
-  - Landing page generates an isolated per-family space backed by its own **Cloudflare SQLite Durable Object** (`FamilySpaceDO`) with **Kid iPad URL + QR code** and key-protected **Parent Portal URL + QR code**.
-  - Parent Portal includes an **iPad Pairing & QR/URL Scanner** tab to share or scan family QR codes across devices.
-- **Reading Mode (Sentence Format + Grade-Aware Furigana + Audio)**:
-  - Automatically renders `<ruby>` furigana strictly on kanji above the learner's grade level.
-  - Supports 4-choice answers, hiragana/katakana/romaji input, spoken sentence audio, and **English Hint Mode** for bilingual families.
-- **Writing Mode (Contextual Vocabulary + 4×4 Apple Pencil Canvas)**:
-  - Free-form handwriting canvas with **Apple Pencil** pressure sensitivity, optional palm rejection, 4×4 dotted guide grid, and live stroke evaluation.
-  - **Give Up → Stroke-by-Stroke Order Animation** powered by **KanjiVG** (CC BY-SA 3.0) with step/speed/trace controls.
-- **Reinforcement Learning Bank & Gamification**:
-  - Automatically collects missed, hinted, skipped, or given-up items for dedicated 復習 (Review) sessions.
-  - Rewards daily sessions with coins, hanamaru stamps, streak calendar tracking, and encouraging companion mascots (**もこ** the chubby cat & **こむぎ** the red-and-white corgi).
-- **Dedicated Parent Portal (`/f/<familyId>/parent`)**:
-  - Completely separated from the child's learning screen: view all 1,026 kanji mastery & weak-kanji cards (split by On-yomi / Kun-yomi / Writing), approve custom coin rewards, inspect the streak calendar, and adjust grade/mascot/hand settings.
+- **公開アプリ（すぐ使えます）**: https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/
+- **現在の対応範囲**: 文部科学省 2020年度版「学年別漢字配当表」 **小学1〜6年生 全1,026字**（下の学年の復習ミックス・音読み／訓読み／書き別の習得管理に対応）
+- **今後の拡張予定**: 小学校1,026字に加え、**中学・高校の常用漢字（全2,136字）** へステップアップ対応を順次拡大予定
 
 ---
 
-## Quick Start (Local Development)
+## 主な特長
+
+### 1. 複数家庭対応・プライバシー重視のクラウド同期（無料・登録不要）
+- アカウント登録・メールアドレス・本名入力は一切不要。
+- トップページからワンタップで、ご家庭ごとに完全分離された専用クラウド空間（Cloudflare SQLite Durable Object）と、**かわいいひらがなの呼び名**（例：`ぽかぽか・うさぎ`）および **こども用 iPad QRコード／保護者専用ポータル QRコード** を自動発行します。
+- 保護者専用ポータル（`/f/<家族ID>/parent`）は暗号ランダムな保護者キーで保護されており、お子さま側から設定画面を誤って操作できない設計です。
+- おとな専用ポータル内の **「iPad連携・QR」タブ** から、こども用 iPad の QRコード表示・コピーや、カメラによる QRコード／URL スキャン連携が行えます。
+
+### 2. 読みモード（文章形式・学年別ふりがな・読み上げ音声・英語ヒント）
+- 選択した学年より上の漢字（未習漢字）にだけ自動でふりがな（`<ruby>`）を付与し、既習漢字はそのまま表示して定着を促します。
+- 4択タップ入力・ひらがな／ローマ字キーボード入力の両方に対応。
+- 問題文の音声読み上げに対応。解答前は出題対象の漢字部分を **「まるまる」** と読み上げるため、文頭に問題漢字が来る文章でも聞き取りやすく、答えをネタバレせずに文脈を聞き取れます。
+- **英語ヒントモード** を搭載しており、海外在住やバイリンガル環境のお子さまも日本語の語彙を英語訳から直感的に理解できます。
+
+### 3. 書きモード（熟語・文脈学習 ＋ 4×4 ます目 Apple Pencil 手書き）
+- 漢字単体ではなく例文の中の言葉として書き取り練習を行います。
+- **Apple Pencil 対応の 4×4 点線ます目キャンバス** を採用し、指タッチ無効化（Apple Pencil 専用モード）や左きき／右ききレイアウト切替に対応。
+- 分からない時は **「おてほんを見る（あきらめる）」** で **KanjiVG**（CC BY-SA 3.0）準拠の一画ずつの書き順アニメーション・なぞり練習を確認できます。
+
+### 4. にがて復習リスト ＆ ごほうびコイン・マスコット応援
+- 間違えた問題・英語ヒントを使った問題・スキップ／あきらめた問題を読み書き別で自動記録し、専用の **「ふくしゅう（復習）」セッション** で優先的に再出題します。
+- 毎日の学習セッション完了でコインやはなまるスタンプが貯まり、連続学習カレンダーで日々の取り組みを一目で確認できます。
+- ぽっちゃり可愛いねこの **「もこ」** と、赤白模様のコーギー **「こむぎ」** が学習を応援します（おとな専用ポータルから切替可能）。
+
+### 5. おとな専用ポータル（保護者管理画面）
+- お子さまの学習画面とは完全に分離された専用ページで、以下の管理が行えます：
+  - **学習進捗サマリー**: 本日の学習回数・連続学習日数・学年別進捗バー
+  - **必修漢字リスト（全1,026字）**: 音読み／訓読み／書き別の習得状況とにがて漢字カルテ
+  - **ごほうび交換ショップ**: 家庭オリジナルのごほうび追加・コイン交換承認
+  - **学習カレンダー**: 学習した日／おやすみの日の月別一覧
+  - **学年・設定**: 学年変更・下の学年の復習ミックス・マスコット設定・右きき／左きき・Apple Pencil 専用設定
+  - **iPad連携・QR**: こども用 iPad 向け QRコード表示 ＆ QR／URL スキャン
+
+---
+
+## ローカル起動方法
+
+Node.js 20 以上があれば、外部パッケージのインストール不要（`npm install` 不要）でそのまま起動できます。
 
 ```bash
 npm start
-# Kid App (local single-family):   http://127.0.0.1:3456/
-# Multi-Family Landing Page:       http://127.0.0.1:3456/landing
-# Parent Portal (local):           http://127.0.0.1:3456/parent
-# 10->3 Design Prototype Studio:   http://127.0.0.1:3456/prototypes
+# こども学習画面（ローカル単独モード）: http://127.0.0.1:3456/
+# 複数家庭ランディングページ:          http://127.0.0.1:3456/landing
+# おとな専用ポータル（ローカル）:      http://127.0.0.1:3456/parent
 ```
 
-## Deploy to Cloudflare Workers
+## Cloudflare Workers へのデプロイ方法
 
 ```bash
 npm run build:cf-assets
 npx wrangler deploy
 ```
 
-## Verification & Tests
+## テスト・検証コマンド
 
 ```bash
-npm run lint:syntax   # Syntax checks across server, worker, domain, and client
-npm test              # 197 unit & HTTP/SDUI contract tests
-npm run test:e2e      # Headless Chrome CDP E2E tests (kid, parent, multi-family QR)
-npm run build:data    # Re-verify MEXT 2020 1,026 kanji table & KanjiVG strokes
+npm run lint:syntax   # サーバー・Worker・ドメイン・クライアント全ファイルの構文チェック
+npm test              # 単体テスト＆HTTP/SDUI契約テスト
+npm run test:e2e      # ヘッドレス Chrome によるブラウザ E2E テスト
+npm run build:data    # 文科省2020年度1,026字配当表＆KanjiVG書き順データの再検証
 ```
 
-## Architecture
+## アーキテクチャ
 
-- `src/domain/`: Isomorphic, zero-dependency domain modules (`curriculum.js`, `furiganaTokenizer.js`, `reinforcementEngine.js`, `strokeMatcher.js`, `sessionEngine.js`, `sduiPresenter.js`, `qrCode.js`, `familySpace.js`).
-- `src/worker/index.js`: Cloudflare Worker + SQLite-backed `FamilySpaceDO` Durable Object.
-- `src/server/`: Local zero-dependency Node.js HTTP server (`createAppServer.js`, `stateStore.js`, `main.js`).
-- `public/`: Declarative SDUI Kid client (`app.js`), Parent Portal (`parentPortal.js`), Multi-Family Landing Page (`landing.js`), 4×4 Apple Pencil canvas (`canvasPad.js`), KanjiVG stroke animator (`strokeAnimator.js`), and camera QR scanner (`qrScanner.js`).
+- `src/domain/`: 外部依存ゼロの純粋ドメインロジック（カリキュラム・ふりがな解析・復習アルゴリズム・手書きストローク採点・セッション管理・SDUIプレゼンター・QRコード生成・家族スペース管理）
+- `src/worker/index.js`: Cloudflare Workers 本体および SQLite Durable Object（`FamilySpaceDO`）
+- `src/server/`: ローカル開発・検証用のゼロ依存 Node.js HTTP サーバー
+- `public/`: SDUI こども学習クライアント（`app.js`）、おとな専用ポータル（`parentPortal.js`）、複数家庭ランディングページ（`landing.js`）、4×4 手書きキャンバス（`canvasPad.js`）、書き順アニメーター（`strokeAnimator.js`）、読み上げプレイヤー（`audioPlayer.js`）、カメラQRスキャナー（`qrScanner.js`）
 
-## License & Attribution
+## ライセンス・出典
 
-- Code: MIT License
-- Kanji stroke order data: [KanjiVG](https://kanjivg.tagaini.net/) (CC BY-SA 3.0)
+- ソースコード: MIT License
+- 漢字書き順データ: [KanjiVG](https://kanjivg.tagaini.net/)（CC BY-SA 3.0）
+- 学年別漢字配当表: 文部科学省 2020年度版 小学校学習指導要領（全1,026字）

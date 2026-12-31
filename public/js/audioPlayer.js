@@ -8,11 +8,26 @@
  *     voices, speaking pure kana readings so kanji are never mispronounced, and guarding
  *     against WebKit's utterance GC bug).
  *
- * Supports Reading Mode masked dictation (`prefix` -> musical chime `[♪]` -> `suffix`)
+ * Supports Reading Mode masked dictation (`prefix` -> spoken 「まるまる」 -> `suffix`)
  * before answering so kids can hear the full sentence context without spoiling the target kanji.
  */
 
 const SOUND_PREF_KEY = 'jyouyou_kanji_learner.soundEnabled.v1';
+export const READING_MASK_SPOKEN_JA = 'まるまる';
+
+/**
+ * Builds a single natural Japanese TTS string for Reading Mode before the learner answers,
+ * replacing the hidden target kanji slot with spoken 「まるまる」 so leading, middle, and
+ * trailing target positions are all immediately clear to elementary learners.
+ */
+export function buildMaskedReadingSpeechText(prefixKana = '', suffixKana = '') {
+  const pre = String(prefixKana || '').trim();
+  const post = String(suffixKana || '').trim();
+  if (pre && post) return `${pre}、${READING_MASK_SPOKEN_JA}、${post}`;
+  if (pre) return `${pre}、${READING_MASK_SPOKEN_JA}`;
+  if (post) return `${READING_MASK_SPOKEN_JA}、${post}`;
+  return READING_MASK_SPOKEN_JA;
+}
 
 function escapeSafeStorage(storage) {
   if (!storage || typeof storage.getItem !== 'function') return null;
@@ -313,15 +328,27 @@ export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/m
       if (audioSpec.masked) {
         const preKey = `${audioSpec.itemId}-reading-pre`;
         const postKey = `${audioSpec.itemId}-reading-post`;
+        const hasPreClip = Boolean(audioSpec.clipUrls?.prefix && manifest?.clips?.[preKey]);
+        const hasPostClip = Boolean(audioSpec.clipUrls?.suffix && manifest?.clips?.[postKey]);
         const hasPrefix = Boolean(String(audioSpec.readingPrefixKana || '').trim());
-        if (hasPrefix) {
-          await playClipOrSpeak(preKey, audioSpec.clipUrls?.prefix, audioSpec.readingPrefixKana, token, manifest);
-        }
-        if (token !== playSeqToken) return;
-        await playChime(hasPrefix ? 'mask' : 'mask_leading', { force: true });
-        if (token !== playSeqToken) return;
-        if (audioSpec.readingSuffixKana) {
-          await playClipOrSpeak(postKey, audioSpec.clipUrls?.suffix, audioSpec.readingSuffixKana, token, manifest);
+        const hasSuffix = Boolean(String(audioSpec.readingSuffixKana || '').trim());
+
+        if (hasPreClip || hasPostClip) {
+          if (hasPrefix) {
+            await playClipOrSpeak(preKey, audioSpec.clipUrls?.prefix, audioSpec.readingPrefixKana, token, manifest);
+          }
+          if (token !== playSeqToken) return;
+          await speakTextWebSpeech(READING_MASK_SPOKEN_JA, token);
+          if (token !== playSeqToken) return;
+          if (hasSuffix) {
+            await playClipOrSpeak(postKey, audioSpec.clipUrls?.suffix, audioSpec.readingSuffixKana, token, manifest);
+          }
+        } else {
+          const maskedText = buildMaskedReadingSpeechText(
+            audioSpec.readingPrefixKana,
+            audioSpec.readingSuffixKana
+          );
+          await speakTextWebSpeech(maskedText, token);
         }
       } else {
         const fullKey =
