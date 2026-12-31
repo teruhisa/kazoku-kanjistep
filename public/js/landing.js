@@ -275,6 +275,114 @@ function renderCreatedKit() {
     </div>`;
 }
 
+function renderFeatureGraphic(kind) {
+  if (kind === 'curriculum') {
+    return `
+      <div class="lp-feature-graphic" data-testid="lp-graphic-curriculum" aria-hidden="true">
+        <svg viewBox="0 0 260 116" xmlns="http://www.w3.org/2000/svg" role="presentation">
+          <rect x="0" y="0" width="260" height="116" rx="10" fill="#EFF6FF"/>
+          <!-- Grade 1-6 colorful step pills -->
+          <rect x="14" y="76" width="32" height="24" rx="7" fill="#3B82F6"/>
+          <text x="30" y="92" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小1</text>
+          <rect x="52" y="66" width="32" height="34" rx="7" fill="#0EA5E9"/>
+          <text x="68" y="87" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小2</text>
+          <rect x="90" y="56" width="32" height="44" rx="7" fill="#10B981"/>
+          <text x="106" y="82" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小3</text>
+          <rect x="128" y="44" width="32" height="56" rx="7" fill="#F59E0B"/>
+          <text x="144" y="76" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小4</text>
+          <rect x="166" y="32" width="32" height="68" rx="7" fill="#EC4899"/>
+          <text x="182" y="70" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小5</text>
+          <rect x="204" y="20" width="40" height="80" rx="8" fill="#4F46E5"/>
+          <text x="224" y="58" text-anchor="middle" font-size="11.5" font-weight="800" fill="#FFFFFF">小6</text>
+          <text x="224" y="74" text-anchor="middle" font-size="9" font-weight="700" fill="#DBEAFE">1,026字</text>
+          <!-- Mini kanji card with furigana & English hint pill -->
+          <rect x="14" y="12" width="102" height="40" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <text x="38" y="24" text-anchor="middle" font-size="8.5" font-weight="700" fill="#2563EB">かん</text>
+          <text x="38" y="44" text-anchor="middle" font-size="21" font-weight="900" fill="#0F172A">漢</text>
+          <rect x="60" y="21" width="46" height="20" rx="10" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2"/>
+          <text x="83" y="34" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400E">ENヒント</text>
+        </svg>
+      </div>`;
+  }
+
+  if (kind === 'handwriting') {
+    return `
+      <div class="lp-feature-graphic" data-testid="lp-graphic-handwriting" aria-hidden="true">
+        <svg viewBox="0 0 260 116" xmlns="http://www.w3.org/2000/svg" role="presentation">
+          <rect x="0" y="0" width="260" height="116" rx="10" fill="#F0FDF4"/>
+          <!-- iPad frame -->
+          <rect x="22" y="12" width="142" height="92" rx="12" fill="#1E293B"/>
+          <rect x="30" y="18" width="126" height="80" rx="7" fill="#FFFFFF"/>
+          <circle cx="26" cy="58" r="2" fill="#64748B"/>
+          <!-- 4x4 dotted Kanji grid inside iPad -->
+          <rect x="54" y="24" width="68" height="68" rx="6" fill="#FFFDF7" stroke="#16A34A" stroke-width="1.6"/>
+          <line x1="88" y1="24" x2="88" y2="92" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
+          <line x1="54" y1="58" x2="122" y2="58" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
+          <line x1="71" y1="24" x2="71" y2="92" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+          <line x1="105" y1="24" x2="105" y2="92" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+          <line x1="54" y1="41" x2="122" y2="41" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+          <line x1="54" y1="75" x2="122" y2="75" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
+          <!-- Handwritten kanji stroke '山' -->
+          <path d="M88 33 V78 M68 50 V78 H108 V48" fill="none" stroke="#0F172A" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <!-- Stroke order number badge -->
+          <circle cx="88" cy="31" r="6" fill="#EF4444"/>
+          <text x="88" y="34" text-anchor="middle" font-size="8" font-weight="800" fill="#FFFFFF">1</text>
+          <!-- Apple Pencil angled into stroke -->
+          <g transform="translate(116 54) rotate(-38)">
+            <rect x="0" y="-5" width="54" height="10" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.4"/>
+            <rect x="44" y="-5" width="10" height="10" rx="3" fill="#CBD5E1"/>
+            <polygon points="0,-5 -11,0 0,5" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1"/>
+            <polygon points="-7,-1.8 -11,0 -7,1.8" fill="#1E293B"/>
+          </g>
+          <!-- Audio speaker + sound waves on right -->
+          <circle cx="204" cy="40" r="16" fill="#0284C7"/>
+          <path d="M196 36h4l5-4v16l-5-4h-4z" fill="#FFFFFF"/>
+          <path d="M224 31a12 12 0 0 1 0 18" fill="none" stroke="#0284C7" stroke-width="2.6" stroke-linecap="round"/>
+          <path d="M231 25a19 19 0 0 1 0 30" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round"/>
+          <rect x="180" y="68" width="66" height="24" rx="12" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.4"/>
+          <text x="213" y="83" text-anchor="middle" font-size="10" font-weight="800" fill="#0369A1">よみあげ</text>
+        </svg>
+      </div>`;
+  }
+
+  return `
+    <div class="lp-feature-graphic" data-testid="lp-graphic-cloud-sync" aria-hidden="true">
+      <svg viewBox="0 0 260 116" xmlns="http://www.w3.org/2000/svg" role="presentation">
+        <rect x="0" y="0" width="260" height="116" rx="10" fill="#FFFBEB"/>
+        <!-- Kid iPad (Left) -->
+        <rect x="14" y="34" width="68" height="58" rx="9" fill="#1E293B"/>
+        <rect x="20" y="39" width="56" height="48" rx="5" fill="#EFF6FF"/>
+        <circle cx="48" cy="59" r="12" fill="#FDE68A" stroke="#F59E0B" stroke-width="2"/>
+        <path d="M43 59l3.5 3.5L54 55" fill="none" stroke="#B45309" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="48" y="82" text-anchor="middle" font-size="8.5" font-weight="800" fill="#1E40AF">こどもiPad</text>
+        <!-- Cloud in top center -->
+        <path d="M104 42a12 12 0 0 1 11-12 16 16 0 0 1 30 2 11 11 0 0 1 2 22h-40a11 11 0 0 1-3-12z" fill="#38BDF8" stroke="#0284C7" stroke-width="1.5"/>
+        <path d="M120 39a8 8 0 0 1 14-3m4 6a8 8 0 0 1-14 3" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
+        <!-- Sync arcs between iPad, Cloud, and Parent Phone -->
+        <path d="M84 48 Q94 34 103 36" fill="none" stroke="#0284C7" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/>
+        <path d="M156 36 Q168 34 178 46" fill="none" stroke="#0284C7" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/>
+        <!-- Family-isolated QR pill at bottom center -->
+        <rect x="98" y="72" width="64" height="24" rx="12" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+        <rect x="106" y="78" width="11" height="11" rx="2" fill="#1E293B"/>
+        <rect x="108" y="80" width="3" height="3" fill="#FFFFFF"/>
+        <rect x="112" y="84" width="3" height="3" fill="#FFFFFF"/>
+        <text x="139" y="87" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400E">QR連携</text>
+        <!-- Parent Smartphone (Right) -->
+        <rect x="186" y="24" width="54" height="76" rx="10" fill="#1E293B"/>
+        <rect x="191" y="31" width="44" height="62" rx="6" fill="#FFFFFF"/>
+        <!-- Mini progress bars + coin inside parent phone -->
+        <rect x="196" y="38" width="34" height="7" rx="3.5" fill="#DBEAFE"/>
+        <rect x="196" y="38" width="24" height="7" rx="3.5" fill="#2563EB"/>
+        <rect x="196" y="50" width="34" height="7" rx="3.5" fill="#DCFCE7"/>
+        <rect x="196" y="50" width="29" height="7" rx="3.5" fill="#16A34A"/>
+        <circle cx="204" cy="70" r="6.5" fill="#F59E0B"/>
+        <text x="204" y="73" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">★</text>
+        <text x="222" y="73" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0F172A">120</text>
+        <text x="213" y="88" text-anchor="middle" font-size="8" font-weight="800" fill="#475569">保護者スマホ</text>
+      </svg>
+    </div>`;
+}
+
 function render() {
   if (!rootEl) return;
 
@@ -363,15 +471,18 @@ function render() {
     <section class="lp-features" aria-label="アプリの特長">
       <div class="lp-feature-item">
         <strong>${renderAppIcon('grad-cap', { size: 18 })} 小1〜小6・全1,026字対応</strong>
-        文科省の学年別配当表に準拠。未習漢字のふりがな・英語ヒント・下の学年の復習ミックスに対応しています。
+        ${renderFeatureGraphic('curriculum')}
+        <p>文科省の学年別配当表に準拠。未習漢字のふりがな・英語ヒント・下の学年の復習ミックスに対応しています。</p>
       </div>
       <div class="lp-feature-item">
         <strong>${renderAppIcon('pencil', { size: 18 })} iPad手書き＆読み上げ</strong>
-        Apple Pencil対応の4×4ます目書き取りと、書き順アニメーション・読み上げ音声で楽しく定着できます。
+        ${renderFeatureGraphic('handwriting')}
+        <p>Apple Pencil対応の4×4ます目書き取りと、書き順アニメーション・読み上げ音声で楽しく定着できます。</p>
       </div>
       <div class="lp-feature-item">
         <strong>${renderAppIcon('chart', { size: 18 })} 親子の端末をクラウド同期</strong>
-        ご家庭ごとに独立したクラウド空間へ自動保存。保護者のスマホから習得状況やごほうびをいつでも管理できます。
+        ${renderFeatureGraphic('cloud-sync')}
+        <p>ご家庭ごとに独立したクラウド空間へ自動保存。保護者のスマホから習得状況やごほうびをいつでも管理できます。</p>
       </div>
     </section>
   `;

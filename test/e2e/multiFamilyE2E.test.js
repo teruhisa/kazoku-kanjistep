@@ -138,9 +138,14 @@ test(
     const secondFamily = await secondRes.json();
     const secondKidUrl = `${baseUrl}${secondFamily.kidPath}`;
 
-    // 1. Open /landing, enter family name, generate URLs & QR codes
+    // 1. Open /landing, verify 3 feature graphics, enter family name, generate URLs & QR codes
     await cdp.navigate(`${baseUrl}/landing`);
     await cdp.waitForSelector('[data-testid="landing-create-family-btn"]');
+
+    const featureGraphicsCount = await cdp.evaluate(
+      `document.querySelectorAll('[data-testid^="lp-graphic-"] svg').length`
+    );
+    assert.equal(featureGraphicsCount, 3);
 
     await cdp.evaluate(`(() => {
       const inp = document.querySelector('[data-testid="landing-family-name-input"]');
