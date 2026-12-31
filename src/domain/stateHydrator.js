@@ -51,7 +51,11 @@ const VALID_BANK_REASONS = new Set([
 const VALID_FLAG_REASONS = new Set(['hint_used', 'wrong', 'gave_up', 'skipped']);
 const VALID_SOURCES = new Set(['curriculum', 'reinforcement', 'previous_review']);
 const MAX_STROKE_DETAILS = 40;
+const MAX_WRITING_BOXES = 12;
 const MAX_FAILED_ATTEMPTS = 999;
+const MAX_READING_INPUT_LEN = 120;
+const MAX_FEEDBACK_TEXT_LEN = 400;
+const MAX_BOX_FEEDBACK_LEN = 240;
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -236,15 +240,15 @@ function sanitizeBoxEvaluation(rawBox) {
     userStrokeCount: toNonNegativeInt(rawBox.userStrokeCount),
     expectedStrokeCount: toNonNegativeInt(rawBox.expectedStrokeCount),
     strokeCountMatch: Boolean(rawBox.strokeCountMatch),
-    feedbackJa: typeof rawBox.feedbackJa === 'string' ? rawBox.feedbackJa : '',
-    feedbackEn: typeof rawBox.feedbackEn === 'string' ? rawBox.feedbackEn : '',
+    feedbackJa: typeof rawBox.feedbackJa === 'string' ? rawBox.feedbackJa.slice(0, MAX_BOX_FEEDBACK_LEN) : '',
+    feedbackEn: typeof rawBox.feedbackEn === 'string' ? rawBox.feedbackEn.slice(0, MAX_BOX_FEEDBACK_LEN) : '',
     strokeDetails: sanitizeStrokeDetails(rawBox.strokeDetails),
   };
 }
 
 function sanitizeWritingResult(rawResult) {
   if (!isPlainObject(rawResult) || !Array.isArray(rawResult.boxes)) return null;
-  const boxes = rawResult.boxes.map(sanitizeBoxEvaluation).filter(Boolean);
+  const boxes = rawResult.boxes.slice(0, MAX_WRITING_BOXES).map(sanitizeBoxEvaluation).filter(Boolean);
   return {
     passed: Boolean(rawResult.passed),
     averageScore: Math.min(100, toNonNegativeInt(rawResult.averageScore)),
@@ -299,10 +303,14 @@ function sanitizeAttempt(rawAttempt) {
   const status = VALID_ATTEMPT_STATUSES.has(rawAttempt.status) ? rawAttempt.status : 'pending';
   const hintVisible = Boolean(rawAttempt.hintVisible);
   const choiceHintVisible = Boolean(rawAttempt.choiceHintVisible);
-  const rawFeedbackJa = typeof rawAttempt.feedbackJa === 'string' ? rawAttempt.feedbackJa : '';
+  const rawFeedbackJa =
+    typeof rawAttempt.feedbackJa === 'string' ? rawAttempt.feedbackJa.slice(0, MAX_FEEDBACK_TEXT_LEN) : '';
   const rawFeedbackJaAnnotated =
-    typeof rawAttempt.feedbackJaAnnotated === 'string' ? rawAttempt.feedbackJaAnnotated : '';
-  const rawFeedbackEn = typeof rawAttempt.feedbackEn === 'string' ? rawAttempt.feedbackEn : '';
+    typeof rawAttempt.feedbackJaAnnotated === 'string'
+      ? rawAttempt.feedbackJaAnnotated.slice(0, MAX_FEEDBACK_TEXT_LEN)
+      : '';
+  const rawFeedbackEn =
+    typeof rawAttempt.feedbackEn === 'string' ? rawAttempt.feedbackEn.slice(0, MAX_FEEDBACK_TEXT_LEN) : '';
   const nearMiss = isReadingNearMissFeedback(rawFeedbackJa);
   const normalizedFeedback =
     status === 'incorrect' && isReadingIncorrectFeedback(rawFeedbackJa)
@@ -327,7 +335,9 @@ function sanitizeAttempt(rawAttempt) {
     skipped: Boolean(rawAttempt.skipped),
     status,
     submittedReading:
-      typeof rawAttempt.submittedReading === 'string' ? rawAttempt.submittedReading : null,
+      typeof rawAttempt.submittedReading === 'string'
+        ? rawAttempt.submittedReading.slice(0, MAX_READING_INPUT_LEN)
+        : null,
     writingResult: sanitizeWritingResult(rawAttempt.writingResult),
     showStrokeOrderDemo: Boolean(rawAttempt.showStrokeOrderDemo),
     feedbackJa: normalizedFeedback.feedbackJa,

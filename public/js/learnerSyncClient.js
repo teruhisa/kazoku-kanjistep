@@ -42,6 +42,7 @@ export function createLearnerSyncClient({
   familyId = null,
   endpoint = null,
   storageKey = null,
+  getParentKey = null,
   getLocalState = () => null,
   hasLocalSavedState = () => false,
   onRemoteState = null,
@@ -152,9 +153,14 @@ export function createLearnerSyncClient({
         pendingEntry = null;
         const effectiveBase = entry.baseRevision;
 
+        const headers = { 'Content-Type': 'application/json' };
+        const parentKey = typeof getParentKey === 'function' ? getParentKey() : null;
+        if (typeof parentKey === 'string' && parentKey) {
+          headers['X-Parent-Key'] = parentKey;
+        }
         const res = await fetchFn(resolvedEndpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({
             state: entry.state,
             baseRevision: effectiveBase,
@@ -169,6 +175,11 @@ export function createLearnerSyncClient({
             if (pendingEntry && pendingEntry.baseRevision === effectiveBase) {
               pendingEntry = { ...pendingEntry, baseRevision: revision };
             }
+          }
+          // If the server clamped/adjusted protected fields and no newer local mutation is queued,
+          // reconcile local client state immediately to prevent silent divergence.
+          if (data?.adjusted && data?.state && !pendingEntry && typeof onRemoteState === 'function') {
+            onRemoteState(data.state, { revision, updatedAt: data?.updatedAt || null });
           }
           if (typeof onSynced === 'function') {
             onSynced({ revision, updatedAt: data?.updatedAt || null });

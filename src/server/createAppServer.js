@@ -50,6 +50,7 @@ import {
   isValidParentKanjiLayout,
 } from '../domain/uiPreferences.js';
 import { isValidFamilyId } from '../domain/familySpace.js';
+import { enforceLearnerSyncAuthority } from '../domain/syncAuthority.js';
 import { FileStateStore } from './stateStore.js';
 import { FeedbackStore } from './feedbackStore.js';
 import { FeedbackDispatcher } from './feedbackDispatcher.js';
@@ -82,6 +83,20 @@ const OVERSIZED_DRAIN_GRACE_MS = 150;
 const REQUEST_BASE_ORIGIN = 'http://127.0.0.1';
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?$/i;
 
+const HTML_CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self'",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
+
 function isLoopbackRemoteAddress(addr) {
   if (typeof addr !== 'string') return false;
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -98,12 +113,13 @@ function assertLoopbackOnly(req) {
 
 function isAllowedSameHostOrigin(originHeader, hostHeader) {
   if (typeof originHeader !== 'string' || !originHeader) return false;
-  if (LOCALHOST_ORIGIN_RE.test(originHeader)) return true;
-  if (typeof hostHeader !== 'string' || !hostHeader) return false;
   try {
     const parsedOrigin = new URL(originHeader);
     if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') return false;
-    return parsedOrigin.host.toLowerCase() === hostHeader.trim().toLowerCase();
+    if (typeof hostHeader === 'string' && hostHeader.trim()) {
+      return parsedOrigin.host.toLowerCase() === hostHeader.trim().toLowerCase();
+    }
+    return LOCALHOST_ORIGIN_RE.test(originHeader);
   } catch {
     return false;
   }
@@ -125,13 +141,21 @@ function assertLocalJsonFeedbackRequest(req) {
     throw err;
   }
   const origin = req.headers.origin;
-  if (origin !== undefined && !isAllowedSameHostOrigin(String(origin), req.headers.host)) {
-    const err = new Error('Untrusted Origin header for feedback endpoint');
-    err.statusCode = 403;
-    throw err;
+  if (origin !== undefined) {
+    if (!isAllowedSameHostOrigin(String(origin), req.headers.host)) {
+      const err = new Error('Untrusted Origin header for feedback endpoint');
+      err.statusCode = 403;
+      throw err;
+    }
+  } else if (req.headers.referer !== undefined) {
+    if (!isAllowedSameHostOrigin(String(req.headers.referer), req.headers.host)) {
+      const err = new Error('Untrusted Referer header');
+      err.statusCode = 403;
+      throw err;
+    }
   }
-  const contentType = String(req.headers['content-type'] || '').toLowerCase();
-  if (!contentType.startsWith('application/json')) {
+  const mediaType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') {
     const err = new Error('Content-Type must be application/json');
     err.statusCode = 415;
     throw err;
@@ -196,6 +220,8 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
     ...extraHeaders,
   });
   res.end(body);
@@ -436,10 +462,20 @@ function serveStaticFile(res, rawPathname, extraHeaders = {}) {
     }
   });
   stream.on('open', () => {
+    const htmlSecurityHeaders =
+      ext === '.html'
+        ? {
+            'Content-Security-Policy': HTML_CONTENT_SECURITY_POLICY,
+            'X-Frame-Options': 'SAMEORIGIN',
+            'Referrer-Policy': 'no-referrer',
+            'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
+          }
+        : {};
     res.writeHead(200, {
       'Content-Type': contentType,
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
+      ...htmlSecurityHeaders,
       ...extraHeaders,
     });
     stream.pipe(res);
@@ -602,6 +638,19 @@ export function createAppServer({
 
       // Stateless Command Dispatcher (zero learner-state.json disk writes)
       if (req.method === 'POST' && pathname === '/api/command') {
+        const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+        if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+          return sendJson(res, 403, { ok: false, error: 'Cross-site requests are forbidden' });
+        }
+        if (req.headers.origin !== undefined) {
+          if (!isAllowedSameHostOrigin(String(req.headers.origin), req.headers.host)) {
+            return sendJson(res, 403, { ok: false, error: 'Untrusted Origin header' });
+          }
+        } else if (req.headers.referer !== undefined) {
+          if (!isAllowedSameHostOrigin(String(req.headers.referer), req.headers.host)) {
+            return sendJson(res, 403, { ok: false, error: 'Untrusted Referer header' });
+          }
+        }
         const body = await readJsonBody(req);
         if (!isPlainObject(body) || typeof body.command !== 'string') {
           return sendJson(res, 400, { error: 'Missing required string field: command' });
@@ -633,7 +682,7 @@ export function createAppServer({
         }
         const strokes = getStrokeDataForChar(char);
         if (!strokes) {
-          return sendJson(res, 404, { error: `No stroke data found for '${char}'` });
+          return sendJson(res, 404, { error: `No stroke data found for '${char.slice(0, 8)}'` });
         }
         return sendJson(res, 200, strokes);
       }
@@ -650,6 +699,7 @@ export function createAppServer({
       }
 
       if (req.method === 'POST' && pathname === '/api/design-selection') {
+        assertLocalJsonFeedbackRequest(req);
         const body = await readJsonBody(req);
         const slug = body?.candidateSlug;
         const valid = TOP_THREE_CANDIDATES.find((c) => c.slug === slug);
@@ -793,12 +843,58 @@ export function createAppServer({
           if (!isPlainObject(body) || !isPlainObject(body.state)) {
             return sendJson(res, 400, { ok: false, error: 'state object is required' });
           }
-          const baseRevision =
-            Number.isInteger(body.baseRevision) && body.baseRevision >= 0 ? body.baseRevision : null;
+          const rawBaseRev = body.baseRevision;
+          const hasValidBaseRev = Number.isInteger(rawBaseRev) && rawBaseRev >= 0;
+          if (rawBaseRev !== undefined && rawBaseRev !== null && !hasValidBaseRev) {
+            return sendJson(res, 400, { ok: false, error: 'baseRevision must be a non-negative integer' });
+          }
+          const parentKey = String(req.headers['x-parent-key'] || '').trim();
+          let isParentAuthorized = false;
+          if (parentKey) {
+            const auth = await store.verifyFamilyParentKey(familyId, parentKey);
+            if (!auth.exists) {
+              return sendJson(res, 404, { ok: false, error: 'Family not found' });
+            }
+            if (!auth.verified) {
+              return sendJson(res, 403, { ok: false, error: 'Invalid X-Parent-Key header' });
+            }
+            isParentAuthorized = true;
+          } else if (!hasValidBaseRev) {
+            return sendJson(res, 400, {
+              ok: false,
+              error: 'baseRevision is required for unprivileged learner sync',
+            });
+          }
+          const baseRevision = hasValidBaseRev ? rawBaseRev : null;
           const hydrated = hydrateLearnerState(body.state, {
             defaultDesignCandidate: getDefaultDesignSlug(),
           });
-          const saved = store.saveFamilySharedSync(familyId, hydrated, { baseRevision });
+          const foundExisting = store.getFamilySharedSync(familyId);
+          if (!foundExisting.exists) {
+            return sendJson(res, 404, { ok: false, error: 'Family not found' });
+          }
+          const existingHydrated = foundExisting.sync?.state
+            ? hydrateLearnerState(foundExisting.sync.state, {
+                defaultDesignCandidate: getDefaultDesignSlug(),
+              })
+            : null;
+          const nowIso = new Date().toISOString();
+          const utcDate = nowIso.slice(0, 10);
+          const dailyKidCoinsUsed = isParentAuthorized
+            ? 0
+            : store.getFamilyKidCoinBudgetUsed(familyId, utcDate);
+          const { state: authorizedState, coinGain, adjusted } = enforceLearnerSyncAuthority({
+            incomingState: hydrated,
+            existingState: existingHydrated,
+            isParentAuthorized,
+            dailyKidCoinsUsed,
+            defaultDesignCandidate: getDefaultDesignSlug(),
+          });
+          const saved = store.saveFamilySharedSync(familyId, authorizedState, {
+            baseRevision,
+            nowIso,
+            kidCoinGain: isParentAuthorized ? 0 : coinGain,
+          });
           if (!saved.exists) {
             return sendJson(res, 404, { ok: false, error: 'Family not found' });
           }
@@ -814,6 +910,7 @@ export function createAppServer({
           }
           return sendJson(res, 200, {
             ok: true,
+            adjusted: Boolean(adjusted),
             revision: saved.revision,
             updatedAt: saved.updatedAt,
             state: saved.state,
@@ -870,6 +967,10 @@ export function createAppServer({
 
       // In-App Region Feedback & Autonomous Implementation / EGM / Publish Pipeline
       if (req.method === 'GET' && pathname === '/api/feedback') {
+        const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+        if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+          return sendJson(res, 403, { ok: false, error: 'Cross-site requests to feedback endpoints are forbidden' });
+        }
         const active = fbStore.getActiveItem();
         return sendJson(res, 200, {
           ok: true,
@@ -1034,9 +1135,19 @@ export function createAppServer({
           res.end();
           return;
         }
-        const extraHeaders = pathname.startsWith('/f/')
-          ? { 'Referrer-Policy': 'no-referrer' }
-          : {};
+        const extraHeaders =
+          pathname === '/parent' ||
+          pathname === '/parent.html' ||
+          /^\/f\/[a-z0-9]{10,32}\/(parent|design-review)\/?$/.test(pathname)
+            ? { 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }
+            : /^\/f\/[a-z0-9]{10,32}\/kid\/?$/.test(pathname)
+              ? {
+                  'Referrer-Policy': 'no-referrer',
+                  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+                }
+              : pathname.startsWith('/f/')
+                ? { 'Referrer-Policy': 'no-referrer' }
+                : {};
         return serveStaticFile(res, pathname, extraHeaders);
       }
 
@@ -1045,15 +1156,18 @@ export function createAppServer({
       if (err?.aborted || res.writableEnded || res.destroyed) {
         return;
       }
-      const code = err?.statusCode || 500;
+      const code = Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 600
+        ? err.statusCode
+        : 500;
       const extraHeaders = err?.closeConnection || code === 413 ? { Connection: 'close' } : {};
+      const publicError = code >= 500 ? 'Internal Server Error' : err?.message || 'Request Failed';
       sendJson(
         res,
         code,
         {
           ok: false,
-          error: err?.message || 'Internal Server Error',
-          ...(typeof err?.code === 'string' && err.code ? { code: err.code } : {}),
+          error: publicError,
+          ...(code < 500 && typeof err?.code === 'string' && err.code ? { code: err.code } : {}),
         },
         extraHeaders
       );

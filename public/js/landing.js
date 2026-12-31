@@ -172,10 +172,20 @@ async function navigateFromParsedInput(rawValue) {
       role: parsed.role || 'kid',
     });
     if (parsed.role === 'parent') {
-      const target = parsed.parentKey
-        ? `/f/${parsed.familyId}/parent?k=${encodeURIComponent(parsed.parentKey)}`
-        : `/f/${parsed.familyId}/parent`;
-      window.location.assign(target);
+      if (parsed.parentKey) {
+        // Hand off candidate key via ephemeral sessionStorage instead of HTTP GET ?k= URL / history
+        try {
+          window.sessionStorage?.setItem(
+            `jyouyou_kanji_learner.pendingParentKey.v1:${parsed.familyId}`,
+            parsed.parentKey
+          );
+        } catch {
+          // fallback if sessionStorage is disabled
+          window.location.assign(`/f/${parsed.familyId}/parent?k=${encodeURIComponent(parsed.parentKey)}`);
+          return;
+        }
+      }
+      window.location.assign(`/f/${parsed.familyId}/parent`);
       return;
     }
     window.location.assign(`/f/${parsed.familyId}/kid`);
@@ -190,9 +200,8 @@ function renderReturningBanner() {
   if (!last) return '';
   if (createdFamily && createdFamily.familyId === last.familyId) return '';
 
-  const parentHref = last.parentKey
-    ? `/f/${last.familyId}/parent?k=${encodeURIComponent(last.parentKey)}`
-    : `/f/${last.familyId}/parent`;
+  // Never embed secret ?k= in returning-banner href; parentPortal loads & verifies cached key from localStorage.
+  const parentHref = `/f/${last.familyId}/parent`;
 
   return `
     <section class="lp-returning" data-testid="landing-returning-banner">
@@ -271,7 +280,7 @@ function renderCreatedKit() {
           <input class="lp-url-box" type="text" readonly value="${escapeHtml(createdFamily.parentUrl)}" aria-label="保護者専用ポータルURL" data-testid="landing-parent-url" />
           <div class="lp-qr-actions">
             <button type="button" class="btn" data-action="copy-parent-url">URLをコピー</button>
-            <a class="btn btn-primary" href="${escapeHtml(createdFamily.parentPath)}" style="text-decoration:none;" data-testid="landing-open-parent">保護者専用ポータルを開く →</a>
+            <a class="btn btn-primary" href="/f/${escapeHtml(createdFamily.familyId)}/parent" style="text-decoration:none;" data-testid="landing-open-parent">保護者専用ポータルを開く →</a>
           </div>
         </div>
       </div>

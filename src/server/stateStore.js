@@ -170,6 +170,14 @@ export class FileStateStore {
         parentKeyHash: typeof val.parentKeyHash === 'string' ? val.parentKeyHash : '',
         createdAt: typeof val.createdAt === 'string' ? val.createdAt : null,
         uiPreferences: sanitizeUiPreferences(val.uiPreferences),
+        kidCoinBudget:
+          val.kidCoinBudget &&
+          typeof val.kidCoinBudget === 'object' &&
+          typeof val.kidCoinBudget.utcDate === 'string' &&
+          Number.isInteger(val.kidCoinBudget.coinsUsed) &&
+          val.kidCoinBudget.coinsUsed >= 0
+            ? { utcDate: val.kidCoinBudget.utcDate, coinsUsed: val.kidCoinBudget.coinsUsed }
+            : null,
         sharedSync:
           val.sharedSync &&
           typeof val.sharedSync === 'object' &&
@@ -279,7 +287,17 @@ export class FileStateStore {
     return { exists: true, sync: rec.sharedSync };
   }
 
-  saveFamilySharedSync(familyId, state, { nowIso = new Date().toISOString(), baseRevision = null } = {}) {
+  getFamilyKidCoinBudgetUsed(familyId, utcDate) {
+    const rec = this._loadFamilyRecord(familyId);
+    if (!rec || !rec.kidCoinBudget || rec.kidCoinBudget.utcDate !== utcDate) return 0;
+    return rec.kidCoinBudget.coinsUsed;
+  }
+
+  saveFamilySharedSync(
+    familyId,
+    state,
+    { nowIso = new Date().toISOString(), baseRevision = null, kidCoinGain = 0 } = {}
+  ) {
     const rec = this._loadFamilyRecord(familyId);
     if (!rec) return { exists: false, conflict: false };
     const currentRevision = rec.sharedSync?.revision || 0;
@@ -297,10 +315,16 @@ export class FileStateStore {
         state: rec.sharedSync?.state || null,
       };
     }
+    const stamp = typeof nowIso === 'string' ? nowIso : new Date().toISOString();
+    if (Number.isInteger(kidCoinGain) && kidCoinGain > 0) {
+      const utcDate = stamp.slice(0, 10);
+      const prevUsed = rec.kidCoinBudget?.utcDate === utcDate ? rec.kidCoinBudget.coinsUsed : 0;
+      rec.kidCoinBudget = { utcDate, coinsUsed: prevUsed + kidCoinGain };
+    }
     const nextRevision = currentRevision + 1;
     const syncRecord = {
       revision: nextRevision,
-      updatedAt: typeof nowIso === 'string' ? nowIso : new Date().toISOString(),
+      updatedAt: stamp,
       state,
     };
     rec.sharedSync = syncRecord;

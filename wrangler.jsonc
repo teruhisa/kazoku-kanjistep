@@ -24,6 +24,8 @@
       "/parent.html",
       "/design-review",
       "/design-review.html",
+      "/prototypes",
+      "/prototypes.html",
       "/f/*",
       "/api/*"
     ]

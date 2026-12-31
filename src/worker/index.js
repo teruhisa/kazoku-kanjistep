@@ -31,6 +31,7 @@ import { buildSduiPayload } from '../domain/sduiPresenter.js';
 import { startSession } from '../domain/sessionEngine.js';
 import { hydrateLearnerState } from '../domain/stateHydrator.js';
 import { toLocalDateKey } from '../domain/streakCalendar.js';
+import { enforceLearnerSyncAuthority } from '../domain/syncAuthority.js';
 import {
   APP_LOGO_CANDIDATES,
   COIN_ICON_OPTIONS,
@@ -57,21 +58,47 @@ import {
 } from '../data/designCandidates.js';
 
 const MAX_JSON_BODY_BYTES = 512 * 1024;
+const VERIFY_RATE_WINDOW_MS = 60_000;
+const VERIFY_MAX_FAILURES_PER_WINDOW = 20;
+const VERIFY_MAX_TRACKED_IPS = 256;
+
+const HTML_CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self'",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
-function jsonResponse(payload, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-      ...extraHeaders,
-    },
-  });
+function getClientIp(request) {
+  const cfIp = (request?.headers?.get('cf-connecting-ip') || '').trim();
+  if (cfIp) return cfIp.slice(0, 64);
+  const xff = (request?.headers?.get('x-forwarded-for') || '').split(',')[0].trim();
+  if (xff) return xff.slice(0, 64);
+  return 'unknown';
+}
+
+function jsonResponse(payload, status = 200, extraHeaders = {}, isHttps = false) {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    ...(isHttps ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+    ...extraHeaders,
+  };
+  return new Response(JSON.stringify(payload), { status, headers });
 }
 
 function validateUiPreferencesPatch(body) {
@@ -139,9 +166,21 @@ function assertSameOriginJsonPost(request, requestUrl) {
     } catch {
       return jsonResponse({ ok: false, error: 'Invalid Origin header' }, 403);
     }
+  } else {
+    const referer = request.headers.get('referer');
+    if (referer) {
+      try {
+        const parsedReferer = new URL(referer);
+        if (parsedReferer.origin.toLowerCase() !== requestUrl.origin.toLowerCase()) {
+          return jsonResponse({ ok: false, error: 'Untrusted Referer header' }, 403);
+        }
+      } catch {
+        return jsonResponse({ ok: false, error: 'Invalid Referer header' }, 403);
+      }
+    }
   }
-  const contentType = (request.headers.get('content-type') || '').toLowerCase();
-  if (!contentType.startsWith('application/json')) {
+  const mediaType = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') {
     return jsonResponse({ ok: false, error: 'Content-Type must be application/json' }, 415);
   }
   return null;
@@ -201,6 +240,13 @@ async function serveHtmlAsset(env, requestUrl, assetPath, extraHeaders = {}, met
   headers.set('Content-Type', 'text/html; charset=utf-8');
   headers.set('Cache-Control', 'no-cache');
   headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'SAMEORIGIN');
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('Content-Security-Policy', HTML_CONTENT_SECURITY_POLICY);
+  headers.set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  if (requestUrl.protocol === 'https:') {
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   for (const [k, v] of Object.entries(extraHeaders)) {
     headers.set(k, v);
   }
@@ -214,6 +260,7 @@ async function serveHtmlAsset(env, requestUrl, assetPath, extraHeaders = {}, met
 export class FamilySpaceDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this._verifyFailuresByIp = new Map();
     ctx.blockConcurrencyWhile(async () => {
       this.ctx.storage.sql.exec(`
         CREATE TABLE IF NOT EXISTS family_meta (
@@ -233,6 +280,11 @@ export class FamilySpaceDO extends DurableObject {
           id INTEGER PRIMARY KEY CHECK (id = 1),
           prefs_json TEXT NOT NULL,
           updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS family_kid_budget (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          utc_date TEXT NOT NULL,
+          coins_used INTEGER NOT NULL DEFAULT 0
         );
       `);
     });
@@ -324,16 +376,53 @@ export class FamilySpaceDO extends DurableObject {
     };
   }
 
-  async verifyParentKey(candidateKey) {
+  _recordVerifyFailure(ipKey, now) {
+    let list = this._verifyFailuresByIp.get(ipKey) || [];
+    list = list.filter((ts) => now - ts < VERIFY_RATE_WINDOW_MS);
+    list.push(now);
+    this._verifyFailuresByIp.delete(ipKey);
+    this._verifyFailuresByIp.set(ipKey, list);
+    while (this._verifyFailuresByIp.size > VERIFY_MAX_TRACKED_IPS) {
+      const oldestKey = this._verifyFailuresByIp.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._verifyFailuresByIp.delete(oldestKey);
+    }
+  }
+
+  async verifyParentKey(candidateKey, { clientIp = 'unknown', countFailure = true } = {}) {
     const meta = this._getMetaRow();
-    if (!meta) return { exists: false, verified: false };
+    if (!meta) return { exists: false, verified: false, rateLimited: false };
+
+    const ipKey = String(clientIp || 'unknown').slice(0, 64);
+    const now = Date.now();
+    const recentFailures = (this._verifyFailuresByIp.get(ipKey) || []).filter(
+      (ts) => now - ts < VERIFY_RATE_WINDOW_MS
+    );
+    if (recentFailures.length > 0) {
+      this._verifyFailuresByIp.set(ipKey, recentFailures);
+    } else {
+      this._verifyFailuresByIp.delete(ipKey);
+    }
+
+    if (countFailure && recentFailures.length >= VERIFY_MAX_FAILURES_PER_WINDOW) {
+      return { exists: true, verified: false, rateLimited: true };
+    }
+
     if (!isValidParentKey(candidateKey) || !meta.parent_key_hash) {
-      return { exists: true, verified: false };
+      if (countFailure) this._recordVerifyFailure(ipKey, now);
+      return { exists: true, verified: false, rateLimited: false };
     }
     const hash = await sha256Hex(candidateKey);
+    const verified = timingSafeEqualHex(hash, String(meta.parent_key_hash));
+    if (verified) {
+      this._verifyFailuresByIp.delete(ipKey);
+    } else if (countFailure) {
+      this._recordVerifyFailure(ipKey, now);
+    }
     return {
       exists: true,
-      verified: timingSafeEqualHex(hash, String(meta.parent_key_hash)),
+      verified,
+      rateLimited: false,
     };
   }
 
@@ -363,7 +452,19 @@ export class FamilySpaceDO extends DurableObject {
     return this._getSyncSync();
   }
 
-  async saveSync(state, { baseRevision = null, nowIso = new Date().toISOString() } = {}) {
+  _getKidCoinBudgetUsed(utcDate) {
+    const rows = this.ctx.storage.sql
+      .exec('SELECT utc_date, coins_used FROM family_kid_budget WHERE id = 1')
+      .toArray();
+    if (rows.length === 0 || rows[0].utc_date !== utcDate) return 0;
+    const used = Number(rows[0].coins_used);
+    return Number.isInteger(used) && used >= 0 ? used : 0;
+  }
+
+  async saveSync(
+    state,
+    { baseRevision = null, nowIso = new Date().toISOString(), isParentAuthorized = false } = {}
+  ) {
     return this.ctx.storage.transactionSync(() => {
       const existing = this._getSyncSync();
       if (!existing.exists) return { exists: false, conflict: false };
@@ -382,19 +483,42 @@ export class FamilySpaceDO extends DurableObject {
           state: existing.state,
         };
       }
+      const existingHydrated =
+        existing.hasData && existing.state
+          ? hydrateLearnerState(existing.state, {
+              defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+            })
+          : null;
+      const utcDate = String(nowIso || new Date().toISOString()).slice(0, 10);
+      const dailyKidCoinsUsed = isParentAuthorized ? 0 : this._getKidCoinBudgetUsed(utcDate);
+      const { state: authorizedState, coinGain, adjusted } = enforceLearnerSyncAuthority({
+        incomingState: state,
+        existingState: existingHydrated,
+        isParentAuthorized,
+        dailyKidCoinsUsed,
+        defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+      });
+      if (!isParentAuthorized && coinGain > 0) {
+        this.ctx.storage.sql.exec(
+          'INSERT OR REPLACE INTO family_kid_budget (id, utc_date, coins_used) VALUES (1, ?, ?)',
+          utcDate,
+          dailyKidCoinsUsed + coinGain
+        );
+      }
       const nextRevision = currentRevision + 1;
       this.ctx.storage.sql.exec(
         'INSERT OR REPLACE INTO family_sync (id, revision, updated_at, state_json) VALUES (1, ?, ?, ?)',
         nextRevision,
         nowIso,
-        JSON.stringify(state)
+        JSON.stringify(authorizedState)
       );
       return {
         exists: true,
         conflict: false,
+        adjusted: Boolean(adjusted),
         revision: nextRevision,
         updatedAt: nowIso,
-        state,
+        state: authorizedState,
       };
     });
   }
@@ -405,6 +529,10 @@ export default {
     try {
       const url = new URL(request.url);
       const pathname = url.pathname;
+      const isHttps = url.protocol === 'https:';
+      const clientIp = getClientIp(request);
+      const respondJson = (payload, status = 200, extraHeaders = {}) =>
+        jsonResponse(payload, status, extraHeaders, isHttps);
 
       if (request.method === 'GET' && pathname === '/api/health') {
         return jsonResponse({
@@ -434,7 +562,7 @@ export default {
         }
         const strokes = getStrokeDataForChar(char);
         if (!strokes) {
-          return jsonResponse({ error: `No stroke data found for '${char}'` }, 404);
+          return jsonResponse({ error: `No stroke data found for '${char.slice(0, 8)}'` }, 404);
         }
         return jsonResponse(strokes, 200);
       }
@@ -554,43 +682,58 @@ export default {
               : '') ||
             request.headers.get('x-parent-key') ||
             '';
-          const result = await stub.verifyParentKey(candidateKey);
+          const result = await stub.verifyParentKey(candidateKey, { clientIp, countFailure: true });
           if (!result.exists) {
-            return jsonResponse({ ok: false, exists: false, error: 'Family not found' }, 404);
+            return respondJson({ ok: false, exists: false, error: 'Family not found' }, 404);
+          }
+          if (result.rateLimited) {
+            console.warn(JSON.stringify({ level: 'warn', event: 'parent_verify_rate_limited', familyId }));
+            return respondJson(
+              { ok: false, verified: false, error: 'Too many failed verification attempts. Please retry later.' },
+              429,
+              { 'Retry-After': '60' }
+            );
           }
           if (!result.verified) {
             console.warn(JSON.stringify({ level: 'warn', event: 'parent_verify_failed', familyId }));
           }
-          return jsonResponse({ ok: true, verified: result.verified }, 200);
+          return respondJson({ ok: true, verified: result.verified }, 200);
         }
 
         if (request.method === 'GET' && resource === 'ui-preferences') {
           const res = await stub.getUiPreferences();
           if (!res.exists) {
-            return jsonResponse({ ok: false, error: 'Family not found' }, 404);
+            return respondJson({ ok: false, error: 'Family not found' }, 404);
           }
-          return jsonResponse(buildUiPreferencesCatalogPayload(res.preferences), 200);
+          return respondJson(buildUiPreferencesCatalogPayload(res.preferences), 200);
         }
 
         if (request.method === 'POST' && resource === 'ui-preferences') {
           const csrfErr = assertSameOriginJsonPost(request, url);
           if (csrfErr) return csrfErr;
           const parentKey = request.headers.get('x-parent-key') || '';
-          const auth = await stub.verifyParentKey(parentKey);
+          const auth = await stub.verifyParentKey(parentKey, { clientIp, countFailure: true });
           if (!auth.exists) {
-            return jsonResponse({ ok: false, error: 'Family not found' }, 404);
+            return respondJson({ ok: false, error: 'Family not found' }, 404);
+          }
+          if (auth.rateLimited) {
+            return respondJson(
+              { ok: false, error: 'Too many failed authentication attempts. Please retry later.' },
+              429,
+              { 'Retry-After': '60' }
+            );
           }
           if (!auth.verified) {
-            return jsonResponse({ ok: false, error: 'Valid X-Parent-Key header required' }, 403);
+            return respondJson({ ok: false, error: 'Valid X-Parent-Key header required' }, 403);
           }
           const parsed = await readBoundedJson(request);
           if (parsed.errorResponse) return parsed.errorResponse;
           const { patch, error } = validateUiPreferencesPatch(parsed.body);
           if (error) {
-            return jsonResponse({ ok: false, error }, 400);
+            return respondJson({ ok: false, error }, 400);
           }
           const saved = await stub.saveUiPreferences(patch, new Date().toISOString());
-          return jsonResponse({ ok: true, preferences: saved.preferences }, 200);
+          return respondJson({ ok: true, preferences: saved.preferences }, 200);
         }
 
         if (request.method === 'GET' && resource === 'learner-sync') {
@@ -626,19 +769,48 @@ export default {
           if (parsed.errorResponse) return parsed.errorResponse;
           const body = parsed.body;
           if (!isPlainObject(body) || !isPlainObject(body.state)) {
-            return jsonResponse({ ok: false, error: 'state object is required' }, 400);
+            return respondJson({ ok: false, error: 'state object is required' }, 400);
           }
-          const baseRevision =
-            Number.isInteger(body.baseRevision) && body.baseRevision >= 0 ? body.baseRevision : null;
+          const rawBaseRev = body.baseRevision;
+          const hasValidBaseRev = Number.isInteger(rawBaseRev) && rawBaseRev >= 0;
+          if (rawBaseRev !== undefined && rawBaseRev !== null && !hasValidBaseRev) {
+            return respondJson({ ok: false, error: 'baseRevision must be a non-negative integer' }, 400);
+          }
+          const parentKey = (request.headers.get('x-parent-key') || '').trim();
+          let isParentAuthorized = false;
+          if (parentKey) {
+            const auth = await stub.verifyParentKey(parentKey, { clientIp, countFailure: true });
+            if (!auth.exists) {
+              return respondJson({ ok: false, error: 'Family not found' }, 404);
+            }
+            if (auth.rateLimited) {
+              return respondJson(
+                { ok: false, error: 'Too many failed authentication attempts. Please retry later.' },
+                429,
+                { 'Retry-After': '60' }
+              );
+            }
+            if (!auth.verified) {
+              return respondJson({ ok: false, error: 'Invalid X-Parent-Key header' }, 403);
+            }
+            isParentAuthorized = true;
+          } else if (!hasValidBaseRev) {
+            return respondJson(
+              { ok: false, error: 'baseRevision is required for unprivileged learner sync' },
+              400
+            );
+          }
+          const baseRevision = hasValidBaseRev ? rawBaseRev : null;
           const hydrated = hydrateLearnerState(body.state, {
             defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
           });
           const saved = await stub.saveSync(hydrated, {
             baseRevision,
             nowIso: new Date().toISOString(),
+            isParentAuthorized,
           });
           if (!saved.exists) {
-            return jsonResponse({ ok: false, error: 'Family not found' }, 404);
+            return respondJson({ ok: false, error: 'Family not found' }, 404);
           }
           if (saved.conflict) {
             console.log(
@@ -650,7 +822,7 @@ export default {
                 serverRevision: saved.revision,
               })
             );
-            return jsonResponse(
+            return respondJson(
               {
                 ok: false,
                 conflict: true,
@@ -662,8 +834,9 @@ export default {
               409
             );
           }
-          return jsonResponse({
+          return respondJson({
             ok: true,
+            adjusted: Boolean(saved.adjusted),
             revision: saved.revision,
             updatedAt: saved.updatedAt,
             state: saved.state,
@@ -681,15 +854,25 @@ export default {
           return serveHtmlAsset(env, url, '/landing.html', {}, request.method);
         }
 
-        // Legacy single-family routes redirect cleanly to multi-family landing page
+        // Legacy single-family & dev-only routes redirect cleanly to multi-family landing page
         if (
           pathname === '/index.html' ||
           pathname === '/parent' ||
           pathname === '/parent.html' ||
           pathname === '/design-review' ||
-          pathname === '/design-review.html'
+          pathname === '/design-review.html' ||
+          pathname === '/prototypes' ||
+          pathname === '/prototypes.html'
         ) {
-          return Response.redirect(new URL('/', url.origin).toString(), 302);
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location: '/',
+              'Referrer-Policy': 'no-referrer',
+              'Cache-Control': 'no-store',
+              ...(isHttps ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+            },
+          });
         }
 
         // Family pages with Referrer-Policy: no-referrer to protect ?k=
@@ -707,13 +890,24 @@ export default {
 
         const familyPageMatch = pathname.match(/^\/f\/([a-z0-9]{10,32})\/(kid|parent|design-review)\/?$/);
         if (familyPageMatch && isValidFamilyId(familyPageMatch[1])) {
+          const role = familyPageMatch[2];
           const targetHtml =
-            familyPageMatch[2] === 'parent'
+            role === 'parent'
               ? '/parent.html'
-              : familyPageMatch[2] === 'design-review'
+              : role === 'design-review'
                 ? '/design-review.html'
                 : '/index.html';
-          return serveHtmlAsset(env, url, targetHtml, { 'Referrer-Policy': 'no-referrer' }, request.method);
+          const pageHeaders =
+            role === 'kid'
+              ? {
+                  'Referrer-Policy': 'no-referrer',
+                  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+                }
+              : {
+                  'Referrer-Policy': 'no-referrer',
+                  'Cache-Control': 'no-store',
+                };
+          return serveHtmlAsset(env, url, targetHtml, pageHeaders, request.method);
         }
 
         // Strictly block private directories if someone probes them
@@ -730,8 +924,22 @@ export default {
 
       return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
     } catch (err) {
-      console.error(JSON.stringify({ level: 'error', msg: 'worker_unhandled_error', error: err?.message || String(err) }));
-      return jsonResponse({ ok: false, error: 'Internal Server Error' }, 500);
+      const code =
+        Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 500
+          ? err.statusCode
+          : 500;
+      if (code >= 500) {
+        console.error(JSON.stringify({ level: 'error', msg: 'worker_unhandled_error', error: err?.message || String(err) }));
+        return jsonResponse({ ok: false, error: 'Internal Server Error' }, 500);
+      }
+      return jsonResponse(
+        {
+          ok: false,
+          error: err?.message || 'Bad Request',
+          ...(typeof err?.code === 'string' && err.code ? { code: err.code } : {}),
+        },
+        code
+      );
     }
   },
 };

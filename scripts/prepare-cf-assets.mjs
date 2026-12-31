@@ -17,14 +17,18 @@ const OUT_DIR = path.join(ROOT_DIR, '.cf-assets');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const SRC_DIR = path.join(ROOT_DIR, 'src');
 
-function copyDirClean(src, dest) {
+const EXCLUDED_PUBLIC_PATHS = new Set(['prototypes.html', 'js/prototypesStudio.js']);
+
+function copyDirClean(src, dest, relPrefix = '') {
   fs.mkdirSync(dest, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
     if (entry.name.startsWith('.')) continue;
+    const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    if (EXCLUDED_PUBLIC_PATHS.has(relPath)) continue;
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
     if (entry.isDirectory()) {
-      copyDirClean(srcPath, destPath);
+      copyDirClean(srcPath, destPath, relPath);
     } else if (entry.isFile()) {
       fs.copyFileSync(srcPath, destPath);
     }

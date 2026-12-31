@@ -305,12 +305,23 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
           }
         })();
       const urls = buildFamilyUrls(window.location.origin, parsed.familyId, savedKey);
+      // Never leak ?k= into DOM hrefs; parentPortal verifies from localStorage or ephemeral sessionStorage
+      if (parsed.parentKey) {
+        try {
+          window.sessionStorage?.setItem(
+            `jyouyou_kanji_learner.pendingParentKey.v1:${parsed.familyId}`,
+            parsed.parentKey
+          );
+        } catch {
+          // ignore
+        }
+      }
       scannedDeviceTarget = {
         familyId: parsed.familyId,
         familyName: info?.familyName || '',
         kidUrl: urls.kidUrl,
         kidPath: urls.kidPath,
-        parentPath: savedKey ? urls.parentPath : `/f/${parsed.familyId}/parent`,
+        parentPath: `/f/${parsed.familyId}/parent`,
         hasParentKey: Boolean(savedKey),
         role: parsed.role || 'kid',
       };
@@ -324,10 +335,17 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
     }
   }
 
-  // Fallback: allow opening a same-origin URL (e.g. local LAN URL)
+  // Fallback: allow opening a safe same-origin app URL (e.g. local LAN URL), blocking protocol-relative open redirects
   try {
     const asUrl = new URL(trimmed);
-    if (asUrl.origin === window.location.origin) {
+    const safePath =
+      (asUrl.protocol === 'http:' || asUrl.protocol === 'https:') &&
+      asUrl.origin === window.location.origin &&
+      asUrl.pathname.startsWith('/') &&
+      !asUrl.pathname.startsWith('//') &&
+      !asUrl.pathname.startsWith('/\\') &&
+      (asUrl.pathname === '/' || asUrl.pathname === '/index.html' || asUrl.pathname.startsWith('/f/'));
+    if (safePath) {
       const normalizedUrl = asUrl.toString();
       if (new TextEncoder().encode(normalizedUrl).length > MAX_QR_UTF8_BYTES) {
         errorMessage = 'URLが長すぎるためQRコードに変換できません（213バイト以内にしてください）。';
@@ -404,7 +422,8 @@ async function handleUnlockWithInput(rawInput) {
       // ignore
     }
     if (targetFamilyId !== FAMILY_ID) {
-      window.location.assign(`/f/${targetFamilyId}/parent?k=${encodeURIComponent(candidateKey)}`);
+      // Key is already verified & stored in localStorage for targetFamilyId; navigate without ?k= in URL
+      window.location.assign(`/f/${targetFamilyId}/parent`);
       return;
     }
     activeParentKey = candidateKey;
@@ -1642,6 +1661,7 @@ async function initAuthorizedPortal() {
   syncClient = createLearnerSyncClient({
     storage: safeStorage,
     familyId: FAMILY_ID,
+    getParentKey: () => activeParentKey,
     getLocalState: () => stateStore.getState(),
     hasLocalSavedState: () => stateStore.hasSavedState(),
     onRemoteState: (remoteState) => {
@@ -1706,8 +1726,16 @@ async function verifyParentKeyWithServer(candidateKey) {
 
 async function boot() {
   if (FAMILY_ID) {
-    const urlKey = FAMILY_ROUTE.parentKey || null;
-    if (urlKey) {
+    let pendingSessionKey = null;
+    try {
+      const pendingStorageKey = `jyouyou_kanji_learner.pendingParentKey.v1:${FAMILY_ID}`;
+      pendingSessionKey = window.sessionStorage?.getItem(pendingStorageKey) || null;
+      if (pendingSessionKey) window.sessionStorage?.removeItem(pendingStorageKey);
+    } catch {
+      pendingSessionKey = null;
+    }
+    const urlKey = FAMILY_ROUTE.parentKey || pendingSessionKey || null;
+    if (FAMILY_ROUTE.parentKey) {
       try {
         const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
         window.history.replaceState(null, '', cleanUrl);
