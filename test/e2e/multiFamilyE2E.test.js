@@ -143,14 +143,31 @@ test(
     await cdp.navigate(`${baseUrl}/landing`);
     await cdp.waitForSelector('[data-testid="landing-create-family-btn"]');
 
-    const landingVisuals = await cdp.evaluate(`(() => ({
-      hasHeroBanner: Boolean(document.querySelector('[data-testid="lp-hero-banner"] svg')),
-      featureGraphicsCount: document.querySelectorAll('[data-testid^="lp-graphic-"] svg').length,
-      hasFamilyNameInput: Boolean(document.querySelector('[data-testid="landing-family-name-input"]')),
-    }))()`);
+    const landingVisuals = await cdp.evaluate(`(() => {
+      const bannerSvg = document.querySelector('[data-testid="lp-hero-banner"] .lp-banner-scene svg');
+      const pillRect = bannerSvg?.querySelector('rect[rx="13"]');
+      const pillText = Array.from(bannerSvg?.querySelectorAll('text') || []).find((t) =>
+        (t.textContent || '').includes('毎日たのしく')
+      );
+      const rb = pillRect?.getBBox?.();
+      const tb = pillText?.getBBox?.();
+      return {
+        hasHeroBanner: Boolean(bannerSvg),
+        featureGraphicsCount: document.querySelectorAll('[data-testid^="lp-graphic-"] svg').length,
+        hasFamilyNameInput: Boolean(document.querySelector('[data-testid="landing-family-name-input"]')),
+        pillFitsText: Boolean(rb && tb && tb.x >= rb.x + 8 && tb.x + tb.width <= rb.x + rb.width - 8),
+        pillWidth: rb?.width || 0,
+        textWidth: tb?.width || 0,
+      };
+    })()`);
     assert.equal(landingVisuals.hasHeroBanner, true);
     assert.equal(landingVisuals.featureGraphicsCount, 3);
     assert.equal(landingVisuals.hasFamilyNameInput, false);
+    assert.equal(
+      landingVisuals.pillFitsText,
+      true,
+      `Banner ribbon text (${landingVisuals.textWidth}px) must fit comfortably inside pill (${landingVisuals.pillWidth}px)`
+    );
 
     await cdp.evaluate(`document.querySelector('[data-testid="landing-create-family-btn"]').click()`);
 

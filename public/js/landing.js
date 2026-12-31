@@ -299,11 +299,11 @@ function renderFeatureGraphic(kind) {
           <text x="224" y="58" text-anchor="middle" font-size="11.5" font-weight="800" fill="#FFFFFF">小6</text>
           <text x="224" y="74" text-anchor="middle" font-size="9" font-weight="700" fill="#DBEAFE">1,026字</text>
           <!-- Mini kanji card with furigana & English hint pill -->
-          <rect x="14" y="12" width="102" height="40" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
-          <text x="38" y="24" text-anchor="middle" font-size="8.5" font-weight="700" fill="#2563EB">かん</text>
-          <text x="38" y="44" text-anchor="middle" font-size="21" font-weight="900" fill="#0F172A">漢</text>
-          <rect x="60" y="21" width="46" height="20" rx="10" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2"/>
-          <text x="83" y="34" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400E">ENヒント</text>
+          <rect x="14" y="12" width="110" height="40" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+          <text x="37" y="24" text-anchor="middle" font-size="8.5" font-weight="700" fill="#2563EB">かん</text>
+          <text x="37" y="44" text-anchor="middle" font-size="21" font-weight="900" fill="#0F172A">漢</text>
+          <rect x="58" y="21" width="58" height="20" rx="10" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2"/>
+          <text x="87" y="34" text-anchor="middle" font-size="8.5" font-weight="800" fill="#92400E">ENヒント</text>
         </svg>
       </div>`;
   }
@@ -353,11 +353,11 @@ function renderFeatureGraphic(kind) {
       <svg viewBox="0 0 260 116" xmlns="http://www.w3.org/2000/svg" role="presentation">
         <rect x="0" y="0" width="260" height="116" rx="10" fill="#FFFBEB"/>
         <!-- Kid iPad (Left) -->
-        <rect x="14" y="34" width="68" height="58" rx="9" fill="#1E293B"/>
-        <rect x="20" y="39" width="56" height="48" rx="5" fill="#EFF6FF"/>
-        <circle cx="48" cy="59" r="12" fill="#FDE68A" stroke="#F59E0B" stroke-width="2"/>
-        <path d="M43 59l3.5 3.5L54 55" fill="none" stroke="#B45309" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <text x="48" y="82" text-anchor="middle" font-size="8.5" font-weight="800" fill="#1E40AF">こどもiPad</text>
+        <rect x="12" y="34" width="70" height="58" rx="9" fill="#1E293B"/>
+        <rect x="18" y="39" width="58" height="48" rx="5" fill="#EFF6FF"/>
+        <circle cx="47" cy="59" r="12" fill="#FDE68A" stroke="#F59E0B" stroke-width="2"/>
+        <path d="M42 59l3.5 3.5L53 55" fill="none" stroke="#B45309" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <text x="47" y="82" text-anchor="middle" font-size="8" font-weight="800" fill="#1E40AF">こどもiPad</text>
         <!-- Cloud in top center -->
         <path d="M104 42a12 12 0 0 1 11-12 16 16 0 0 1 30 2 11 11 0 0 1 2 22h-40a11 11 0 0 1-3-12z" fill="#38BDF8" stroke="#0284C7" stroke-width="1.5"/>
         <path d="M120 39a8 8 0 0 1 14-3m4 6a8 8 0 0 1-14 3" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
@@ -365,23 +365,23 @@ function renderFeatureGraphic(kind) {
         <path d="M84 48 Q94 34 103 36" fill="none" stroke="#0284C7" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/>
         <path d="M156 36 Q168 34 178 46" fill="none" stroke="#0284C7" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/>
         <!-- Family-isolated QR pill at bottom center -->
-        <rect x="98" y="72" width="64" height="24" rx="12" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
-        <rect x="106" y="78" width="11" height="11" rx="2" fill="#1E293B"/>
-        <rect x="108" y="80" width="3" height="3" fill="#FFFFFF"/>
-        <rect x="112" y="84" width="3" height="3" fill="#FFFFFF"/>
-        <text x="139" y="87" text-anchor="middle" font-size="9.5" font-weight="800" fill="#92400E">QR連携</text>
+        <rect x="94" y="72" width="72" height="24" rx="12" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
+        <rect x="102" y="78" width="11" height="11" rx="2" fill="#1E293B"/>
+        <rect x="104" y="80" width="3" height="3" fill="#FFFFFF"/>
+        <rect x="108" y="84" width="3" height="3" fill="#FFFFFF"/>
+        <text x="139" y="87" text-anchor="middle" font-size="9" font-weight="800" fill="#92400E">QR連携</text>
         <!-- Parent Smartphone (Right) -->
-        <rect x="186" y="24" width="54" height="76" rx="10" fill="#1E293B"/>
-        <rect x="191" y="31" width="44" height="62" rx="6" fill="#FFFFFF"/>
+        <rect x="182" y="24" width="64" height="76" rx="10" fill="#1E293B"/>
+        <rect x="187" y="31" width="54" height="62" rx="6" fill="#FFFFFF"/>
         <!-- Mini progress bars + coin inside parent phone -->
-        <rect x="196" y="38" width="34" height="7" rx="3.5" fill="#DBEAFE"/>
-        <rect x="196" y="38" width="24" height="7" rx="3.5" fill="#2563EB"/>
-        <rect x="196" y="50" width="34" height="7" rx="3.5" fill="#DCFCE7"/>
-        <rect x="196" y="50" width="29" height="7" rx="3.5" fill="#16A34A"/>
-        <circle cx="204" cy="70" r="6.5" fill="#F59E0B"/>
-        <text x="204" y="73" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">★</text>
-        <text x="222" y="73" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0F172A">120</text>
-        <text x="213" y="88" text-anchor="middle" font-size="8" font-weight="800" fill="#475569">保護者スマホ</text>
+        <rect x="193" y="38" width="42" height="7" rx="3.5" fill="#DBEAFE"/>
+        <rect x="193" y="38" width="30" height="7" rx="3.5" fill="#2563EB"/>
+        <rect x="193" y="50" width="42" height="7" rx="3.5" fill="#DCFCE7"/>
+        <rect x="193" y="50" width="35" height="7" rx="3.5" fill="#16A34A"/>
+        <circle cx="203" cy="70" r="6.5" fill="#F59E0B"/>
+        <text x="203" y="73" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">★</text>
+        <text x="223" y="73" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0F172A">120</text>
+        <text x="214" y="88" text-anchor="middle" font-size="7.5" font-weight="800" fill="#475569">保護者スマホ</text>
       </svg>
     </div>`;
 }
@@ -404,9 +404,9 @@ function renderHeroBanner() {
             <path d="M422 18 l3 7 7 3 -7 3 -3 7 -3-7 -7-3 7-3z" fill="#F59E0B"/>
             <path d="M22 114 l2 5 5 2 -5 2 -2 5 -2-5 -5-2 5-2z" fill="#38BDF8"/>
 
-            <!-- Floating grade ribbon above iPad -->
-            <rect x="66" y="8" width="212" height="24" rx="12" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.4"/>
-            <text x="172" y="24" text-anchor="middle" font-size="11.5" font-weight="900" fill="#1E40AF">よみ・かき・ふくしゅう を 毎日たのしく！</text>
+            <!-- Floating grade ribbon above iPad (generous pill width for Japanese text) -->
+            <rect x="28" y="6" width="286" height="26" rx="13" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
+            <text x="171" y="23" text-anchor="middle" font-size="11" font-weight="900" fill="#1E40AF">よみ・かき・ふくしゅう を 毎日たのしく！</text>
 
             <!-- Kid iPad centerpiece -->
             <rect x="44" y="38" width="248" height="106" rx="15" fill="#1E293B"/>
@@ -416,13 +416,13 @@ function renderHeroBanner() {
             <!-- Reading sentence card (left inside iPad) -->
             <rect x="62" y="53" width="114" height="44" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
             <text x="72" y="67" font-size="8.5" font-weight="700" fill="#2563EB">はる</text>
-            <text x="69" y="87" font-size="18" font-weight="900" fill="#0F172A">春の風</text>
-            <text x="128" y="85" font-size="10.5" font-weight="700" fill="#475569">がふく</text>
+            <text x="69" y="87" font-size="17" font-weight="900" fill="#0F172A">春の風</text>
+            <text x="126" y="85" font-size="10.5" font-weight="700" fill="#475569">がふく</text>
             <!-- Coin reward chip inside iPad -->
-            <rect x="62" y="104" width="114" height="25" rx="12" fill="#FEF9C3" stroke="#F59E0B" stroke-width="1.3"/>
+            <rect x="62" y="104" width="114" height="25" rx="12.5" fill="#FEF9C3" stroke="#F59E0B" stroke-width="1.3"/>
             <circle cx="77" cy="116.5" r="7.5" fill="#F59E0B"/>
             <text x="77" y="119.5" text-anchor="middle" font-size="9" font-weight="900" fill="#FFFFFF">★</text>
-            <text x="126" y="120.5" text-anchor="middle" font-size="10.5" font-weight="900" fill="#92400E">+10 コインゲット!</text>
+            <text x="129" y="120.5" text-anchor="middle" font-size="10" font-weight="900" fill="#92400E">+10 コイン！</text>
 
             <!-- 4x4 dotted Kanji writing pad (right inside iPad) -->
             <rect x="186" y="53" width="84" height="78" rx="8" fill="#FFFDF7" stroke="#16A34A" stroke-width="1.6"/>
@@ -444,18 +444,18 @@ function renderHeroBanner() {
             <text x="326" y="60" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">同期</text>
 
             <!-- Parent smartphone (right) -->
-            <rect x="358" y="34" width="74" height="110" rx="13" fill="#1E293B"/>
-            <rect x="364" y="42" width="62" height="94" rx="8" fill="#FFFFFF"/>
-            <text x="395" y="56" text-anchor="middle" font-size="8.5" font-weight="900" fill="#1E3A8A">保護者ポータル</text>
-            <rect x="371" y="63" width="48" height="8" rx="4" fill="#DBEAFE"/>
-            <rect x="371" y="63" width="36" height="8" rx="4" fill="#2563EB"/>
-            <rect x="371" y="76" width="48" height="8" rx="4" fill="#DCFCE7"/>
-            <rect x="371" y="76" width="41" height="8" rx="4" fill="#16A34A"/>
-            <rect x="371" y="90" width="48" height="22" rx="6" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
-            <text x="395" y="100" text-anchor="middle" font-size="7.5" font-weight="800" fill="#92400E">連続 7日</text>
-            <text x="395" y="109" text-anchor="middle" font-size="7.5" font-weight="800" fill="#166534">QRで連携OK</text>
-            <rect x="379" y="118" width="32" height="11" rx="5.5" fill="#2563EB"/>
-            <text x="395" y="126" text-anchor="middle" font-size="7" font-weight="800" fill="#FFFFFF">ごほうび</text>
+            <rect x="354" y="34" width="80" height="110" rx="13" fill="#1E293B"/>
+            <rect x="360" y="42" width="68" height="94" rx="8" fill="#FFFFFF"/>
+            <text x="394" y="56" text-anchor="middle" font-size="7.5" font-weight="900" fill="#1E3A8A">保護者ポータル</text>
+            <rect x="368" y="63" width="52" height="8" rx="4" fill="#DBEAFE"/>
+            <rect x="368" y="63" width="38" height="8" rx="4" fill="#2563EB"/>
+            <rect x="368" y="76" width="52" height="8" rx="4" fill="#DCFCE7"/>
+            <rect x="368" y="76" width="44" height="8" rx="4" fill="#16A34A"/>
+            <rect x="368" y="90" width="52" height="22" rx="6" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+            <text x="394" y="100" text-anchor="middle" font-size="7.2" font-weight="800" fill="#92400E">連続 7日</text>
+            <text x="394" y="109" text-anchor="middle" font-size="7" font-weight="800" fill="#166534">QRで連携OK</text>
+            <rect x="376" y="118" width="36" height="11" rx="5.5" fill="#2563EB"/>
+            <text x="394" y="126" text-anchor="middle" font-size="7" font-weight="800" fill="#FFFFFF">ごほうび</text>
           </svg>
         </div>
 
