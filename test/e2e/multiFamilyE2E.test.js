@@ -144,7 +144,7 @@ test(
 
     await cdp.evaluate(`(() => {
       const inp = document.querySelector('[data-testid="landing-family-name-input"]');
-      inp.value = 'はるぐち家';
+      inp.value = 'すずき家';
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       document.querySelector('[data-testid="landing-create-family-btn"]').click();
     })()`);

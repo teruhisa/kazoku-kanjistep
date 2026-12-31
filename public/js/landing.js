@@ -311,7 +311,7 @@ function render() {
           name="familyName"
           maxlength="30"
           value="${escapeHtml(familyNameDraft)}"
-          placeholder="ご家庭のなまえ（任意・例：さとう家、はるぐち家）"
+          placeholder="ご家庭のなまえ（任意・例：さとう家、すずき家）"
           aria-label="ご家庭のなまえ（任意）"
           data-testid="landing-family-name-input"
         />
