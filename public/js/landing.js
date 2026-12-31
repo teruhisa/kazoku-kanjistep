@@ -389,7 +389,7 @@ function renderFeatureGraphic(kind) {
 
 function renderHeroBanner() {
   return `
-    <div class="lp-hero-banner" data-testid="lp-hero-banner" aria-label="小学生かんじ学習 アプリ紹介バナー">
+    <div class="lp-hero-banner" data-testid="lp-hero-banner" aria-label="かぞく×かんじステップ アプリ紹介バナー">
       <div class="lp-hero-banner-stage">
         <div class="lp-banner-mascot" aria-hidden="true">
           ${renderChubbyCatSvg('cheer')}
@@ -467,7 +467,7 @@ function renderHeroBanner() {
       </div>
 
       <div class="lp-banner-pills">
-        <span class="lp-banner-pill">${renderAppIcon('grad-cap', { size: 16 })} 文科省 1,026字（小1〜小6）</span>
+        <span class="lp-banner-pill">${renderAppIcon('grad-cap', { size: 16 })} 常用漢字対応（小1〜小6・中高順次拡張）</span>
         <span class="lp-banner-pill">${renderAppIcon('pencil', { size: 16 })} Apple Pencil 4×4手書き</span>
         <span class="lp-banner-pill">${renderCoinIconSvg('crown-gold', { size: 16 })} ごほうびコイン＆連続記録</span>
         <span class="lp-banner-pill">${renderAppIcon('qr', { size: 16 })} 無料・登録不要・QRですぐ開始</span>
@@ -484,8 +484,8 @@ function render() {
         <div class="lp-brand">
           ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 54 })}
           <div>
-            <h1>小学生かんじ学習</h1>
-            <p>小学1〜6年生（文科省1,026字）の読み・書き・復習を、お子さまのiPadと保護者のスマホで自動同期。</p>
+            <h1>かぞく×かんじステップ</h1>
+            <p>小学1〜6年生（1,026字）から中学・高校の常用漢字（順次拡張）まで。お子さまのiPadと保護者のスマホで、家族いっしょに学ぶクラウド同期アプリ。</p>
           </div>
         </div>
       </div>
@@ -560,9 +560,9 @@ function render() {
 
     <section class="lp-features" aria-label="アプリの特長">
       <div class="lp-feature-item">
-        <strong>${renderAppIcon('grad-cap', { size: 18 })} 小1〜小6・全1,026字対応</strong>
+        <strong>${renderAppIcon('grad-cap', { size: 18 })} 小1〜小6・常用漢字ステップアップ</strong>
         ${renderFeatureGraphic('curriculum')}
-        <p>文科省の学年別配当表に準拠。未習漢字のふりがな・英語ヒント・下の学年の復習ミックスに対応しています。</p>
+        <p>文科省の学年別配当表（1,026字）に準拠し、今後は中学・高校の常用漢字2,136字へ順次拡張予定。ふりがな・英語ヒント・復習ミックスに対応しています。</p>
       </div>
       <div class="lp-feature-item">
         <strong>${renderAppIcon('pencil', { size: 18 })} iPad手書き＆読み上げ</strong>

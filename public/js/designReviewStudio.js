@@ -372,7 +372,7 @@ function render() {
               <div class="st-preview-stage" style="justify-content:flex-start;padding:12px 14px;">
                 ${renderAppLogoSvg(logo.id, { size: 58 })}
                 <div style="text-align:left;">
-                  <div style="font-size:15px;font-weight:900;color:#0F172A;">小学生かんじ学習</div>
+                  <div style="font-size:15px;font-weight:900;color:#0F172A;">かぞく×かんじステップ</div>
                   <div style="font-size:11.5px;color:#64748B;">ホーム画面ヘッダー見本</div>
                 </div>
               </div>

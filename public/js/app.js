@@ -1290,8 +1290,8 @@ function renderTopbar(payload, designSlug) {
         ${topbarHomeBtn}
         <div class="brand-mark brand-mark-svg" data-testid="app-brand-logo">${logoHtml}</div>
         <div class="brand-copy">
-          <h1 class="brand-title">${renderUiJa('{小学生|しょうがくせい}かんじ{学習|がくしゅう}', payload.preferences.grade)}</h1>
-          ${BUILDER_MODE ? '<p class="brand-sub">文部科学省 2020年度版（小学1〜6年生・ビルダーモード）</p>' : ''}
+          <h1 class="brand-title">かぞく×かんじステップ</h1>
+          ${BUILDER_MODE ? '<p class="brand-sub">常用漢字ステップ学習（小学1〜6年生対応・ビルダーモード）</p>' : ''}
         </div>
         ${gradeBadgeHtml}
       </div>

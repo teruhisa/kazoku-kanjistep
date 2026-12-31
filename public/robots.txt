@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /f/
+Disallow: /api/
+Disallow: /parent
+Disallow: /design-review
+
+Sitemap: https://jyouyou-kanji-learner.teruhisa-kanji.workers.dev/sitemap.xml

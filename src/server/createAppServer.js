@@ -70,6 +70,8 @@ const MIME_TYPES = Object.freeze({
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
 });
