@@ -137,13 +137,15 @@
       background: rgba(30, 64, 175, 0.12);
       pointer-events: none;
     }
-    .lp-banner-mascot svg {
+    .lp-banner-mascot svg,
+    .lp-banner-mascot img {
       position: relative;
       z-index: 1;
-      width: 108px;
-      height: 108px;
+      width: 112px;
+      height: 112px;
       display: block;
-      filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.1));
+      object-fit: contain;
+      filter: drop-shadow(0 4px 8px rgba(15, 23, 42, 0.12));
     }
     .lp-banner-mascot span {
       position: relative;

@@ -47,7 +47,7 @@ test('Round 7: Cute Corgi mini icon, 6 Coin icon SVGs, 10->3 App Logos, and 3 Co
 
   const fullCorgi = renderRedWhiteCorgiSvg('study');
   assert.ok(fullCorgi.includes('companion-svg-corgi'));
-  assert.ok(fullCorgi.includes('#EB8B3E'));
+  assert.ok(fullCorgi.includes('/assets/mascots/komugi-study.png'));
 
   assert.ok(renderCoinIconMarkup('classic').includes('🪙'));
   for (const opt of COIN_ICON_OPTIONS) {

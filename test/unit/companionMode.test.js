@@ -98,27 +98,26 @@ test('Companion mode state, command dispatch, hydration, and SDUI presenter mood
   assert.equal(unhydratedSdui.companion.mode, 'none');
 });
 
-test('Companion SVG generators render distinct chubby cat, red-and-white corgi, paw stamps, and sanitize invalid moods', () => {
+test('Companion mascot renderers return Chibi SD anime sprites for cat & corgi, paw stamps, and sanitize invalid moods', () => {
   for (const mood of ['study', 'hint', 'encourage', 'celebrate']) {
-    const catSvg = renderChubbyCatSvg(mood);
-    assert.ok(catSvg.includes('companion-svg-cat'));
-    assert.ok(catSvg.includes(`mood-${mood}`));
-    assert.ok(catSvg.includes('ぽっちゃりねこ'));
-    // Verify cat tail outline is painted before apricot fill (outer border, not center stripe)
-    assert.ok(
-      catSvg.indexOf('stroke="#4A342E" stroke-width="12"') < catSvg.indexOf('stroke="#E5A268" stroke-width="7.6"'),
-      'Cat tail dark outline must be painted underneath apricot fill'
-    );
-    assert.equal(renderCompanionMascotSvg('cat', mood), catSvg);
+    const catMarkup = renderChubbyCatSvg(mood);
+    assert.ok(catMarkup.includes('companion-svg-cat'));
+    assert.ok(catMarkup.includes(`mood-${mood}`));
+    assert.ok(catMarkup.includes(`/assets/mascots/moko-${mood}.png`));
+    assert.ok(catMarkup.includes('ぽっちゃりねこ'));
+    assert.equal(renderCompanionMascotSvg('cat', mood), catMarkup);
 
-    const corgiSvg = renderRedWhiteCorgiSvg(mood);
-    assert.ok(corgiSvg.includes('companion-svg-corgi'));
-    assert.ok(corgiSvg.includes(`mood-${mood}`));
-    assert.ok(corgiSvg.includes('#EB8B3E'), 'Corgi SVG must include warm red-fawn coat color');
-    assert.ok(corgiSvg.includes('#FFFFFF'), 'Corgi SVG must include snowy-white markings');
-    assert.ok(corgiSvg.includes('あかしろコーギー'));
-    assert.equal(renderCompanionMascotSvg('corgi', mood), corgiSvg);
+    const corgiMarkup = renderRedWhiteCorgiSvg(mood);
+    assert.ok(corgiMarkup.includes('companion-svg-corgi'));
+    assert.ok(corgiMarkup.includes(`mood-${mood}`));
+    assert.ok(corgiMarkup.includes(`/assets/mascots/komugi-${mood}.png`));
+    assert.ok(corgiMarkup.includes('あかしろコーギー'));
+    assert.equal(renderCompanionMascotSvg('corgi', mood), corgiMarkup);
   }
+
+  // Hero/cheer alias resolves cleanly to the waving hero anime pose
+  assert.ok(renderChubbyCatSvg('cheer').includes('/assets/mascots/moko-hero.png'));
+  assert.ok(renderRedWhiteCorgiSvg('cheer').includes('/assets/mascots/komugi-hero.png'));
 
   // Invalid / XSS mood falls back safely to mood-study with zero injected markup
   const xssCat = renderChubbyCatSvg('"><script>alert(1)</script>');

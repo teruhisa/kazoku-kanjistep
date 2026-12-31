@@ -3272,9 +3272,23 @@ body[data-design="pencil-workbench"] .prompt-pane .sentence-jp {
 }
 
 .companion-svg {
-  width: 66px;
-  height: 66px;
+  width: 68px;
+  height: 68px;
   display: block;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.companion-mini-icon {
+  width: 22px;
+  height: 22px;
+  display: inline-block;
+  vertical-align: middle;
+  object-fit: contain;
+  border-radius: 999px;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .companion-sparkle {
