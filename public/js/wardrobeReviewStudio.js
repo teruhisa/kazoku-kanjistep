@@ -27,7 +27,7 @@ const COSTUMES = Object.freeze([
     id: 'default',
     labelJa: 'いつもの ようふく',
     seasonJa: 'つうじょう',
-    emoji: '🎀',
+    emoji: '✨',
     available: true,
     spriteDir: '/assets/mascots',
     speechCat: 'いつもの リボンで がんばるにゃ〜！',
@@ -120,7 +120,7 @@ function renderActionButton(costume) {
     return `<button type="button" class="wr-action-btn success" disabled>✓ いま きてるよ！</button>`;
   }
   if (state.unlocked.has(costume.id)) {
-    return `<button type="button" class="wr-action-btn primary" data-action="equip-costume" data-costume="${escapeHtml(costume.id)}">🎀 この いしょうに きがえる</button>`;
+    return `<button type="button" class="wr-action-btn primary" data-action="equip-costume" data-costume="${escapeHtml(costume.id)}">この いしょうに きがえる</button>`;
   }
   if (state.tickets > 0) {
     return `<button type="button" class="wr-action-btn gold" data-action="unlock-costume" data-costume="${escapeHtml(costume.id)}">🎟️ チケット1まいで ゲット＆きがえる！</button>`;
@@ -168,7 +168,7 @@ function renderLayoutA() {
   const speech = state.char === 'corgi' ? active.speechCorgi : active.speechCat;
   return `
     <div class="wr-device-frame">
-      ${renderAppTopbar(`🎀 ${getCharName()}の おめかしルーム`)}
+      ${renderAppTopbar(`${getCharName()}の きせかえルーム`)}
       <div class="wr-a-stage ${active.id === 'new-year' ? 'is-ny' : ''}">
         <span class="wr-pill is-rec">${escapeHtml(active.seasonJa)} · ${escapeHtml(active.labelJa)}</span>
         <img class="wr-mascot-hero" src="${escapeHtml(getSpriteUrl(active.id))}" alt="${escapeHtml(getCharName())}" />
@@ -322,7 +322,7 @@ function render() {
   rootEl.innerHTML = `
     <header class="wr-hero">
       <div>
-        <h1>🎀 こども専用「きせかえページ」レイアウト3案比較</h1>
+        <h1>こども専用「きせかえルーム」レイアウト3案比較</h1>
         <p>親のごほうび交換で手に入れた <strong>🎟️ きせかえチケット（1枚 = 1,500コイン目安）</strong> を使い、子どもが親の承認なしで <strong>1チケット＝1衣装</strong> を解放＆いつでも着せ替えできる専用ページの3案です。</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">

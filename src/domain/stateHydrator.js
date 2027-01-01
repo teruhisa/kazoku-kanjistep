@@ -40,6 +40,7 @@ import {
   sanitizeSessionOrder,
 } from './sessionPlanner.js';
 import { sanitizeCoinBreakdown, sanitizeRewardsState } from './rewardEngine.js';
+import { sanitizeWardrobeState } from './mascotWardrobe.js';
 import { sanitizeStudyHistory, toLocalDateKey } from './streakCalendar.js';
 import {
   DEFAULT_DESIGN_CANDIDATE_SLUG,
@@ -594,6 +595,7 @@ export function hydrateLearnerState(
   const learningBank = sanitizeLearningBank(rawState.learningBank);
   const masteredIds = sanitizeMasteredIds(rawState.masteredIds, learningBank);
   const rewards = sanitizeRewardsState(rawState.rewards);
+  const wardrobe = sanitizeWardrobeState(rawState.wardrobe);
   const studyHistory = sanitizeStudyHistory(rawState.studyHistory);
   const lastSessionFlagged = sanitizeLastSessionFlagged(rawState.lastSessionFlagged);
   const savedSessions = sanitizeSavedSessions(rawState.savedSessions, { includeLowerGrades });
@@ -605,7 +607,9 @@ export function hydrateLearnerState(
   });
 
   const hasExplicitActiveView =
-    rawState.activeView === 'home' || rawState.activeView === 'study';
+    rawState.activeView === 'home' ||
+    rawState.activeView === 'study' ||
+    rawState.activeView === 'wardrobe';
   const rawSess = isPlainObject(rawState.session) ? rawState.session : null;
   const rawLooksInProgress = Boolean(
     rawSess &&
@@ -649,6 +653,7 @@ export function hydrateLearnerState(
     masteredIds,
     studiedSteps,
     rewards,
+    wardrobe,
     studyHistory,
     lastSessionFlagged,
     savedSessions,

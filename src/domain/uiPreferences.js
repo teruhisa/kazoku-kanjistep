@@ -78,8 +78,8 @@ export const WARDROBE_LAYOUT_OPTIONS = Object.freeze([
   Object.freeze({
     id: 'stage-shelf',
     labelCode: '案A',
-    nameJa: 'おめかしステージ × コレクション棚',
-    subtitleJa: '上段に大きく映るマスコット＆表情ボタン、下段に集めた衣装と季節の衣装が並ぶドレッサー型',
+    nameJa: 'きせかえステージ × コレクション棚',
+    subtitleJa: '上段に大きく映るマスコット＆表情ボタン、下段に集めた衣装と季節の衣装が並ぶステージ型',
     strengthJa: 'iPad縦画面・スマホでもマスコットが大きく映えて、お着替えのワクワク感が一番伝わる王道レイアウト',
     recommended: true,
   }),

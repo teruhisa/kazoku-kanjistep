@@ -427,8 +427,11 @@ function resolveStaticAssetPath(rawPathname) {
   if (decoded === '/wardrobe-review' || decoded === '/wardrobe-review.html') {
     return path.join(PUBLIC_DIR, 'wardrobe-review.html');
   }
+  if (decoded === '/wardrobe' || decoded === '/wardrobe/') {
+    return path.join(PUBLIC_DIR, 'index.html');
+  }
 
-  const familyMatch = decoded.match(/^\/f\/([a-z0-9]{10,32})\/(kid|parent|design-review)\/?$/);
+  const familyMatch = decoded.match(/^\/f\/([a-z0-9]{10,32})\/(kid|wardrobe|parent|design-review)\/?$/);
   if (familyMatch && isValidFamilyId(familyMatch[1])) {
     if (familyMatch[2] === 'parent') return path.join(PUBLIC_DIR, 'parent.html');
     if (familyMatch[2] === 'design-review') return path.join(PUBLIC_DIR, 'design-review.html');

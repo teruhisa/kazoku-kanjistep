@@ -158,6 +158,14 @@ const ICON_DEFS = Object.freeze({
     tone: 'pink',
     paths: '<rect x="4.5" y="9.5" width="15" height="10" rx="1.8"/><path d="M12 9.5v10M4.5 13h15"/><path d="M12 9.5c-1.5-3.2-5-3.2-5-1s2.5 1 5 1Zm0 0c1.5-3.2 5-3.2 5-1s-2.5 1-5 1Z"/>',
   },
+  wardrobe: {
+    tone: 'indigo',
+    paths: '<path d="M8.5 5.5L5 8.2l2.2 2.8 1.8-1.2V19h6V9.8l1.8 1.2L19 8.2l-3.5-2.7a3.6 3.6 0 0 1-7 0Z" fill="#FFFFFF" fill-opacity="0.22"/>',
+  },
+  ticket: {
+    tone: 'amber',
+    paths: '<path d="M4.5 8.5a1.5 1.5 0 0 1 1.5-1.5h12a1.5 1.5 0 0 1 1.5 1.5v2a1.8 1.8 0 0 0 0 3.6v2a1.5 1.5 0 0 1-1.5 1.5H6a1.5 1.5 0 0 1-1.5-1.5v-2a1.8 1.8 0 0 0 0-3.6v-2Z" fill="#FFFFFF" fill-opacity="0.22"/><path d="M12 7.5v9" stroke-dasharray="2 2"/>',
+  },
   calendar: {
     tone: 'blue',
     paths: '<rect x="4.5" y="6" width="15" height="13.5" rx="2"/><path d="M8.5 4v3.5M15.5 4v3.5M4.5 10.5h15"/><circle cx="9.5" cy="14.5" r="1" fill="#FFFFFF" stroke="none"/><circle cx="14.5" cy="14.5" r="1" fill="#FFFFFF" stroke="none"/>',
@@ -281,6 +289,7 @@ export const REWARD_EMOJI_TO_ICON = Object.freeze({
   '🎬': 'reward-movie',
   '🎵': 'reward-music',
   '⚽': 'reward-soccer',
+  '🎟️': 'ticket',
 });
 
 export const APP_ICON_NAMES = Object.freeze(Object.keys(ICON_DEFS));

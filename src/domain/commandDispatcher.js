@@ -36,10 +36,17 @@ import {
 } from './sessionPlanner.js';
 import {
   addParentReward,
+  isWardrobeTicketReward,
   redeemParentReward,
+  redeemStandaloneWardrobeTicket,
   removeParentReward,
   resetParentRewardsCatalog,
 } from './rewardEngine.js';
+import {
+  equipWardrobeCostume,
+  grantWardrobeTicket,
+  unlockWardrobeCostume,
+} from './mascotWardrobe.js';
 import {
   assertDailySessionAllowed,
   ensureDailyProgressForDate,
@@ -66,6 +73,37 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
         ...normalizedState,
         activeView: 'home',
       };
+    case 'open_wardrobe':
+      return {
+        ...normalizedState,
+        activeView: 'wardrobe',
+      };
+    case 'unlock_costume': {
+      const targetCompanion =
+        payload.companionMode === 'cat' || payload.companionMode === 'corgi'
+          ? payload.companionMode
+          : normalizedState.companionMode;
+      return {
+        ...normalizedState,
+        wardrobe: unlockWardrobeCostume(normalizedState.wardrobe, {
+          costumeId: payload.costumeId,
+          companionMode: targetCompanion,
+        }),
+      };
+    }
+    case 'equip_costume': {
+      const targetCompanion =
+        payload.companionMode === 'cat' || payload.companionMode === 'corgi'
+          ? payload.companionMode
+          : normalizedState.companionMode;
+      return {
+        ...normalizedState,
+        wardrobe: equipWardrobeCostume(normalizedState.wardrobe, {
+          costumeId: payload.costumeId,
+          companionMode: targetCompanion,
+        }),
+      };
+    }
     case 'resume_session': {
       assertDailySessionAllowed(dailyProgress, { todayDateKey });
       if (normalizedState.session && !normalizedState.session.finished) {
@@ -419,11 +457,32 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
     case 'next_item':
       assertDailySessionAllowed(dailyProgress, { todayDateKey });
       return advanceToNextItem(normalizedState, nowIso, todayDateKey);
-    case 'redeem_reward':
+    case 'redeem_reward': {
+      const nextRewards = redeemParentReward(normalizedState.rewards, {
+        rewardId: payload.rewardId,
+        nowIso,
+      });
+      const redeemedEntry = nextRewards.redemptions?.[0] || null;
+      const grantsTicket = Boolean(redeemedEntry && isWardrobeTicketReward(redeemedEntry));
       return {
         ...normalizedState,
-        rewards: redeemParentReward(normalizedState.rewards, { rewardId: payload.rewardId, nowIso }),
+        rewards: nextRewards,
+        wardrobe: grantsTicket
+          ? grantWardrobeTicket(normalizedState.wardrobe, 1)
+          : normalizedState.wardrobe,
       };
+    }
+    case 'redeem_wardrobe_ticket': {
+      const nextRewards = redeemStandaloneWardrobeTicket(normalizedState.rewards, {
+        cost: payload.cost,
+        nowIso,
+      });
+      return {
+        ...normalizedState,
+        rewards: nextRewards,
+        wardrobe: grantWardrobeTicket(normalizedState.wardrobe, 1),
+      };
+    }
     case 'add_parent_reward':
       return {
         ...normalizedState,

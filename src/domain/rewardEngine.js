@@ -11,6 +11,11 @@
  *    or custom rewards) and review the redemption history ledger.
  */
 
+import {
+  DEFAULT_WARDROBE_TICKET_COST,
+  WARDROBE_TICKET_REWARD_ID,
+} from './mascotWardrobe.js';
+
 export const COIN_RULES = Object.freeze({
   CLEAN_CORRECT: 10,
   EFFORT_CORRECT: 5,
@@ -56,12 +61,26 @@ export const DEFAULT_PARENT_REWARDS = Object.freeze([
     cost: 40,
     isDefault: true,
   }),
+  Object.freeze({
+    id: WARDROBE_TICKET_REWARD_ID,
+    titleJa: 'きせかえチケット 1まい',
+    titleEn: '1 Dress-Up Ticket',
+    icon: '🎟️',
+    cost: DEFAULT_WARDROBE_TICKET_COST,
+    kind: 'wardrobe_ticket',
+    isDefault: true,
+  }),
 ]);
 
 const MAX_CATALOG_ITEMS = 24;
 const MAX_REDEMPTIONS = 100;
 const MAX_SAFE_COINS = 999_999_999;
-const ALLOWED_ICONS = new Set(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬', '🎵', '⚽']);
+const ALLOWED_ICONS = new Set(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬', '🎵', '⚽', '🎟️']);
+
+export function isWardrobeTicketReward(reward) {
+  if (!reward || typeof reward !== 'object') return false;
+  return reward.kind === 'wardrobe_ticket' || reward.id === WARDROBE_TICKET_REWARD_ID;
+}
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -193,6 +212,7 @@ export function redeemParentReward(rewardsState, { rewardId, nowIso = new Date()
     titleEn: reward.titleEn,
     icon: reward.icon,
     cost: reward.cost,
+    kind: isWardrobeTicketReward(reward) ? 'wardrobe_ticket' : 'standard',
     redeemedAt: stamp,
   };
 
@@ -200,6 +220,49 @@ export function redeemParentReward(rewardsState, { rewardId, nowIso = new Date()
     ...safeState,
     coins: safeState.coins - reward.cost,
     spentCoins: safeState.spentCoins + reward.cost,
+    redemptions: [entry, ...safeState.redemptions].slice(0, MAX_REDEMPTIONS),
+  };
+}
+
+/**
+ * Exchanges earned coins for 1 Dress-Up Ticket even if an existing family's saved
+ * catalog predates the built-in `wardrobe-ticket` item.
+ */
+export function redeemStandaloneWardrobeTicket(
+  rewardsState,
+  { cost = DEFAULT_WARDROBE_TICKET_COST, nowIso = new Date().toISOString() } = {}
+) {
+  const safeState = sanitizeRewardsState(rewardsState);
+  const existingItem = safeState.catalog.find((r) => isWardrobeTicketReward(r));
+  if (existingItem) {
+    return redeemParentReward(safeState, { rewardId: existingItem.id, nowIso });
+  }
+  const parsedCost = toSafeNonNegInt(cost, DEFAULT_WARDROBE_TICKET_COST);
+  if (parsedCost < 1 || parsedCost > 9999) {
+    const err = new Error('Ticket coin cost must be an integer between 1 and 9999.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (safeState.coins < parsedCost) {
+    const err = new Error(`Not enough coins (need ${parsedCost}, have ${safeState.coins}).`);
+    err.statusCode = 400;
+    throw err;
+  }
+  const stamp = typeof nowIso === 'string' ? nowIso : new Date().toISOString();
+  const entry = {
+    id: `red-${safeState.redemptions.length + 1}-${Date.parse(stamp) || 0}`,
+    rewardId: WARDROBE_TICKET_REWARD_ID,
+    titleJa: 'きせかえチケット 1まい',
+    titleEn: '1 Dress-Up Ticket',
+    icon: '🎟️',
+    cost: parsedCost,
+    kind: 'wardrobe_ticket',
+    redeemedAt: stamp,
+  };
+  return {
+    ...safeState,
+    coins: safeState.coins - parsedCost,
+    spentCoins: safeState.spentCoins + parsedCost,
     redemptions: [entry, ...safeState.redemptions].slice(0, MAX_REDEMPTIONS),
   };
 }
@@ -316,6 +379,7 @@ export function sanitizeRewardsState(raw) {
         titleEn,
         icon: sanitizeIcon(item.icon),
         cost,
+        ...(isWardrobeTicketReward(item) ? { kind: 'wardrobe_ticket' } : {}),
         isDefault: Boolean(item.isDefault),
       });
     }
@@ -339,6 +403,9 @@ export function sanitizeRewardsState(raw) {
         titleEn,
         icon: sanitizeIcon(r.icon),
         cost,
+        ...(r.kind === 'wardrobe_ticket' || r.rewardId === WARDROBE_TICKET_REWARD_ID
+          ? { kind: 'wardrobe_ticket' }
+          : {}),
         redeemedAt: typeof r.redeemedAt === 'string' ? r.redeemedAt : '1970-01-01T00:00:00.000Z',
       });
     }

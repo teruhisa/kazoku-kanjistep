@@ -1801,7 +1801,7 @@ export default {
           });
         }
 
-        const familyPageMatch = pathname.match(/^\/f\/([a-z0-9]{10,32})\/(kid|parent|design-review)\/?$/);
+        const familyPageMatch = pathname.match(/^\/f\/([a-z0-9]{10,32})\/(kid|wardrobe|parent|design-review)\/?$/);
         if (familyPageMatch && isValidFamilyId(familyPageMatch[1])) {
           const role = familyPageMatch[2];
           const targetHtml =
@@ -1814,7 +1814,7 @@ export default {
             String(env.TURNSTILE_SITEKEY || '').trim() && String(env.TURNSTILE_SECRET || '').trim()
           );
           const pageHeaders =
-            role === 'kid'
+            role === 'kid' || role === 'wardrobe'
               ? {
                   'Referrer-Policy': 'no-referrer',
                   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',

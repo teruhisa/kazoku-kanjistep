@@ -51,6 +51,7 @@ import {
   getDailySessionStatus,
 } from './dailySessionTracker.js';
 import { COIN_RULES, sanitizeRewardsState } from './rewardEngine.js';
+import { buildWardrobePayload } from './mascotWardrobe.js';
 import {
   buildMonthCalendar,
   computeStreakStats,
@@ -423,7 +424,8 @@ export function buildSduiPayload(
   const completionTier = resolveCompletionTier(session);
   const completionStamp = buildCompletionStamp(session, completionTier, companion);
 
-  const activeView = state.activeView === 'study' ? 'study' : 'home';
+  const activeView =
+    state.activeView === 'study' || state.activeView === 'wardrobe' ? state.activeView : 'home';
   const sessionSetVariant =
     session?.source === 'curriculum'
       ? Number.isInteger(session.setVariant) && session.setVariant >= 0
@@ -718,6 +720,7 @@ export function buildSduiPayload(
       ...rewards,
       rules: COIN_RULES,
     },
+    wardrobe: buildWardrobePayload(state.wardrobe, { companionMode: companion.mode }),
     streakCalendar: {
       todayDateKey: streakStats.todayDateKey,
       stats: streakStats,

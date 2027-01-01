@@ -62,15 +62,25 @@ function resolveMascotMood(mood) {
   return { classMood: 'study', spriteKey: 'study' };
 }
 
-const CORGI_MINI_ICON_MARKUP =
-  '<img class="companion-mini-icon companion-mini-icon-corgi" src="/assets/mascots/komugi-mini.png" width="22" height="22" alt="" decoding="async" draggable="false" aria-hidden="true" />';
+const COSTUME_SPRITE_SUBDIRS = Object.freeze({
+  'new-year': 'new-year',
+});
 
-const CAT_MINI_ICON_MARKUP =
-  '<img class="companion-mini-icon companion-mini-icon-cat" src="/assets/mascots/moko-mini.png" width="22" height="22" alt="" decoding="async" draggable="false" aria-hidden="true" />';
+function resolveMascotAssetBase(costumeId) {
+  if (typeof costumeId === 'string' && Object.hasOwn(COSTUME_SPRITE_SUBDIRS, costumeId)) {
+    return `/assets/mascots/${COSTUME_SPRITE_SUBDIRS[costumeId]}`;
+  }
+  return '/assets/mascots';
+}
 
-export function renderCompanionMiniIconSvg(mode) {
-  if (mode === 'corgi') return CORGI_MINI_ICON_MARKUP;
-  if (mode === 'cat') return CAT_MINI_ICON_MARKUP;
+export function renderCompanionMiniIconSvg(mode, costumeId = 'default') {
+  const base = resolveMascotAssetBase(costumeId);
+  if (mode === 'corgi') {
+    return `<img class="companion-mini-icon companion-mini-icon-corgi" src="${base}/komugi-mini.png" width="22" height="22" alt="" decoding="async" draggable="false" aria-hidden="true" />`;
+  }
+  if (mode === 'cat') {
+    return `<img class="companion-mini-icon companion-mini-icon-cat" src="${base}/moko-mini.png" width="22" height="22" alt="" decoding="async" draggable="false" aria-hidden="true" />`;
+  }
   return '';
 }
 
@@ -83,21 +93,23 @@ export function renderCompanionStampSvg(stampKind = 'hanamaru') {
 /**
  * Chibi SD Anime Chubby Cute Cat (ぽっちゃりねこ「もこ」)
  */
-export function renderChubbyCatSvg(mood = 'study') {
+export function renderChubbyCatSvg(mood = 'study', costumeId = 'default') {
   const { classMood, spriteKey } = resolveMascotMood(mood);
-  return `<img class="companion-svg companion-svg-cat mood-${classMood}" src="/assets/mascots/moko-${spriteKey}.png" width="96" height="96" alt="ぽっちゃりねこ" aria-label="ぽっちゃりねこ" decoding="async" draggable="false" />`;
+  const base = resolveMascotAssetBase(costumeId);
+  return `<img class="companion-svg companion-svg-cat mood-${classMood}" src="${base}/moko-${spriteKey}.png" width="96" height="96" alt="ぽっちゃりねこ" aria-label="ぽっちゃりねこ" decoding="async" draggable="false" />`;
 }
 
 /**
  * Chibi SD Anime Red & White Corgi (あかしろコーギー「こむぎ」)
  */
-export function renderRedWhiteCorgiSvg(mood = 'study') {
+export function renderRedWhiteCorgiSvg(mood = 'study', costumeId = 'default') {
   const { classMood, spriteKey } = resolveMascotMood(mood);
-  return `<img class="companion-svg companion-svg-corgi mood-${classMood}" src="/assets/mascots/komugi-${spriteKey}.png" width="96" height="96" alt="あかしろコーギー" aria-label="あかしろコーギー" decoding="async" draggable="false" />`;
+  const base = resolveMascotAssetBase(costumeId);
+  return `<img class="companion-svg companion-svg-corgi mood-${classMood}" src="${base}/komugi-${spriteKey}.png" width="96" height="96" alt="あかしろコーギー" aria-label="あかしろコーギー" decoding="async" draggable="false" />`;
 }
 
-export function renderCompanionMascotSvg(mode, mood = 'study') {
-  if (mode === 'cat') return renderChubbyCatSvg(mood);
-  if (mode === 'corgi') return renderRedWhiteCorgiSvg(mood);
+export function renderCompanionMascotSvg(mode, mood = 'study', costumeId = 'default') {
+  if (mode === 'cat') return renderChubbyCatSvg(mood, costumeId);
+  if (mode === 'corgi') return renderRedWhiteCorgiSvg(mood, costumeId);
   return '';
 }

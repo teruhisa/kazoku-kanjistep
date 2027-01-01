@@ -9,7 +9,7 @@
 
 import { buildMonthCalendar } from '../../src/domain/streakCalendar.js';
 
-const REWARD_ICON_OPTIONS = Object.freeze(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬']);
+const REWARD_ICON_OPTIONS = Object.freeze(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬', '🎟️']);
 const WEEKDAY_HEADERS = Object.freeze(['日', '月', '火', '水', '木', '金', '土']);
 
 function escapeHtml(str) {

@@ -50,6 +50,7 @@ import {
   buildTalkToParentsCardContent,
   renderStudentRewardsDrawer,
 } from './studentRewardsView.js';
+import { renderKidWardrobePage } from './kidWardrobeView.js';
 import { localizeErrorMessageJa } from './uiErrorMessages.js';
 import { clampElementaryGrade } from '../../src/domain/curriculum.js';
 import { extractLeadingWritingParticle } from '../../src/domain/furiganaTokenizer.js';
@@ -70,6 +71,8 @@ import {
 const urlParams = new URLSearchParams(window.location.search);
 const FAMILY_ROUTE = parseFamilyRoute(window.location.pathname, window.location.search);
 const FAMILY_ID = FAMILY_ROUTE.familyId;
+const INITIAL_WARDROBE_ROUTE =
+  FAMILY_ROUTE.role === 'wardrobe' || /^\/wardrobe\/?$/.test(window.location.pathname);
 const FAMILY_API_BASE = buildFamilyApiBase(FAMILY_ID);
 const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 const EMBED_MODE = urlParams.get('embed') === '1';
@@ -110,6 +113,9 @@ let rewardsHubTab = 'rewards';
 let rewardsHubReturnFocus = 'rewards-hub-toggle';
 let studentRewardsOpen = false;
 let selectedStudentRewardId = null;
+let wardrobePreviewCostumeId = null;
+let wardrobePreviewMood = 'study';
+let wardrobeStatusMessage = '';
 let studentRewardsReturnFocus = 'open-rewards-from-complete';
 let drawerJustOpened = false;
 let parentUnlocked = false;
@@ -497,7 +503,12 @@ async function initStateStore() {
     const initialState = createInitialAppState({
       grade: INITIAL_GRADE_OVERRIDE ? clampElementaryGrade(INITIAL_GRADE_OVERRIDE) : 1,
       ...(explicitMode ? { mode: explicitMode } : {}),
-      activeView: viewParam === 'home' ? 'home' : 'study',
+      activeView:
+        INITIAL_WARDROBE_ROUTE || viewParam === 'wardrobe'
+          ? 'wardrobe'
+          : viewParam === 'home'
+            ? 'home'
+            : 'study',
       designCandidate: LOCKED_DESIGN
         ? getCandidateBySlug(LOCKED_DESIGN).slug
         : DEFAULT_DESIGN_CANDIDATE_SLUG,
@@ -1294,7 +1305,8 @@ function renderTopbar(payload, designSlug) {
   const totalBank = payload.learningBank.allGrades.activeCount;
   const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
   const isHomeView = !EMBED_MODE && payload.activeView === 'home';
-  const progressShort = isHomeView ? '' : formatSessionCardPosition(payload);
+  const isWardrobeView = !EMBED_MODE && payload.activeView === 'wardrobe';
+  const progressShort = isHomeView || isWardrobeView ? '' : formatSessionCardPosition(payload);
   const coinIconHtml = renderCoin(18, 'coin-wallet-icon');
   const logoHtml = renderAppLogoSvg(uiPrefs.appLogoStyle, { size: 36, className: 'topbar-app-logo' });
 
@@ -1556,7 +1568,8 @@ function renderCompanionSwitcher(payload) {
     <div class="companion-switcher" role="group" aria-label="いっしょに べんきょうする なかま（ねこ・コーギー）" data-testid="companion-switcher">
       ${modes
         .map((m) => {
-          const customIcon = renderCompanionMiniIconSvg(m.id);
+          const equippedId = payload.wardrobe?.equippedByCompanion?.[m.id] || 'default';
+          const customIcon = renderCompanionMiniIconSvg(m.id, equippedId);
           const iconMarkup = customIcon || `<span aria-hidden="true">${escapeHtml(m.icon)}</span>`;
           return `
         <button type="button"
@@ -1596,7 +1609,7 @@ function renderCompanionBuddy(companion, effectiveGrade = 1, { isHome = false } 
         data-testid="companion-pet-btn"
         aria-label="${escapeHtml(displayName)}を なでる"
         title="なでてみて♪">
-        <span class="companion-mover" data-testid="companion-mover">${renderCompanionMascotSvg(mode, mood)}</span>
+        <span class="companion-mover" data-testid="companion-mover">${renderCompanionMascotSvg(mode, mood, companion?.costumeId || 'default')}</span>
         <span class="companion-sparkle" aria-hidden="true">${sparkle}</span>
       </button>
       <div class="companion-bubble" data-testid="companion-speech">
@@ -2748,6 +2761,22 @@ function renderHomeScreen(payload) {
           <strong>${quick.bankActiveCount}</strong>
           <small>${renderUiJa('れんしゅう', grade)}</small>
         </button>
+        ${
+          !EMBED_MODE
+            ? `<button type="button"
+                 class="home-kpi-btn is-wardrobe ${(payload.wardrobe?.tickets || 0) > 0 ? 'has-tickets' : ''}"
+                 data-action="open-wardrobe"
+                 data-testid="home-open-wardrobe-btn">
+                 ${renderAppIcon('wardrobe', { size: 22 })}
+                 <strong>${
+                   (payload.wardrobe?.tickets || 0) > 0
+                     ? `${payload.wardrobe.tickets}まい`
+                     : `${(payload.wardrobe?.unlockedCostumes || []).length}ちゃく`
+                 }</strong>
+                 <small>きせかえ</small>
+               </button>`
+            : ''
+        }
       </div>
     </div>`;
 
@@ -3314,7 +3343,87 @@ function wireEvents(payload) {
         rewardsHubOpen = false;
         resetParentHubTransientState();
       }
+      wardrobeStatusMessage = '';
+      if (!EMBED_MODE && !ISOLATED_MODE) {
+        try {
+          const targetPath = FAMILY_ID ? `/f/${FAMILY_ID}/kid` : '/';
+          if (window.location.pathname !== targetPath) {
+            window.history.replaceState(null, '', `${targetPath}${window.location.search || ''}`);
+          }
+        } catch {
+          // ignore
+        }
+      }
       dispatchCommand('go_home', {}, { focusTarget: 'home-screen' });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="open-wardrobe"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      autoAdvanceController.pause('overlay');
+      audioPlayer.stop();
+      snapshotCurrentPadStrokes();
+      snapshotReadingDraft();
+      bankDrawerOpen = false;
+      clearStudentRewardsOpenState();
+      if (rewardsHubOpen) {
+        rewardsHubOpen = false;
+        resetParentHubTransientState();
+      }
+      wardrobePreviewCostumeId = currentPayload?.wardrobe?.activeCostumeId || 'default';
+      wardrobePreviewMood = 'study';
+      wardrobeStatusMessage = '';
+      if (!EMBED_MODE && !ISOLATED_MODE) {
+        try {
+          const targetPath = FAMILY_ID ? `/f/${FAMILY_ID}/wardrobe` : '/wardrobe';
+          if (window.location.pathname !== targetPath) {
+            window.history.replaceState(null, '', `${targetPath}${window.location.search || ''}`);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      dispatchCommand('open_wardrobe', {}, { focusTarget: 'kid-wardrobe-page' });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="preview-wardrobe-costume"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextId = btn.dataset.costumeId || 'default';
+      wardrobePreviewCostumeId = nextId;
+      wardrobeStatusMessage = '';
+      if (currentPayload) {
+        render(currentPayload);
+      }
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="set-wardrobe-mood"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      wardrobePreviewMood = btn.dataset.mood || 'study';
+      if (currentPayload) {
+        render(currentPayload);
+      }
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="equip-wardrobe-costume"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const costumeId = btn.dataset.costumeId || 'default';
+      wardrobePreviewCostumeId = costumeId;
+      wardrobeStatusMessage = 'きがえたよ！ホームや れんしゅうでも いっしょだよ！';
+      dispatchCommand('equip_costume', { costumeId }, { focusTarget: 'kid-wardrobe-page' });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="unlock-wardrobe-costume"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const costumeId = btn.dataset.costumeId || '';
+      if (!costumeId) return;
+      wardrobePreviewCostumeId = costumeId;
+      wardrobePreviewMood = 'celebrate';
+      wardrobeStatusMessage = 'やったー！あたらしい いしょうを ゲットして きがえたよ！';
+      dispatchCommand('unlock_costume', { costumeId }, { focusTarget: 'kid-wardrobe-page' });
     });
   });
 
@@ -4276,7 +4385,7 @@ function handleGlobalKeydown(e) {
   if (e.key !== 'Enter') return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
   if (bankDrawerOpen || rewardsHubOpen || studentRewardsOpen) return;
-  if (!EMBED_MODE && currentPayload?.activeView === 'home') return;
+  if (!EMBED_MODE && (currentPayload?.activeView === 'home' || currentPayload?.activeView === 'wardrobe')) return;
 
   const card = currentPayload?.card;
   if (!card || card.mode !== 'reading' || !card.attempt?.canAdvance) return;
@@ -4445,12 +4554,14 @@ function render(
   }
 
   const isHomeView = !EMBED_MODE && payload.activeView === 'home';
+  const isWardrobeView = !EMBED_MODE && payload.activeView === 'wardrobe';
+  const isNonStudyView = isHomeView || isWardrobeView;
   const nextCardKey = buildCardSessionKey(payload);
   const isWritingCard =
     Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'writing';
   let preserveWritingStrokes = false;
-  if (isHomeView) {
-    // Keep writing strokes & reading draft intact across Home <-> Resume transitions
+  if (isNonStudyView) {
+    // Keep writing strokes & reading draft intact across Home/Wardrobe <-> Resume transitions
   } else if (!isWritingCard) {
     resetWritingCardState();
   } else if (clearDrafts || !nextCardKey || padSessionKey !== nextCardKey) {
@@ -4472,8 +4583,8 @@ function render(
 
   const isReadingCard =
     Boolean(payload.card) && !payload.sessionProgress?.finished && payload.preferences.mode === 'reading';
-  if (isHomeView) {
-    // Keep reading draft intact across Home <-> Resume transitions
+  if (isNonStudyView) {
+    // Keep reading draft intact across Home/Wardrobe <-> Resume transitions
   } else if (!isReadingCard) {
     clearReadingDraft();
   } else if (clearDrafts || !nextCardKey || readingDraftKey !== nextCardKey) {
@@ -4487,16 +4598,16 @@ function render(
   const activeMode = payload.preferences.mode === 'writing' ? 'writing' : 'reading';
   document.body.dataset.design = designSlug;
   document.body.dataset.hand = payload.preferences.handPreference || 'right';
-  document.body.dataset.mode = isHomeView ? 'home' : activeMode;
-  document.body.dataset.view = isHomeView ? 'home' : 'study';
+  document.body.dataset.mode = isHomeView ? 'home' : isWardrobeView ? 'wardrobe' : activeMode;
+  document.body.dataset.view = isHomeView ? 'home' : isWardrobeView ? 'wardrobe' : 'study';
   document.body.dataset.companion = EMBED_MODE ? 'none' : payload.companion?.mode || 'none';
-  const activeHomeEvent = isHomeView ? getActiveHomeSeasonalEvent() : null;
-  if (activeHomeEvent) {
+  const activeHomeEvent = isHomeView || isWardrobeView ? getActiveHomeSeasonalEvent() : null;
+  if (activeHomeEvent && isHomeView) {
     document.body.dataset.homeSeasonalEvent = activeHomeEvent.id;
   } else {
     delete document.body.dataset.homeSeasonalEvent;
   }
-  if (!isHomeView && activeMode === 'writing') {
+  if (!isNonStudyView && activeMode === 'writing') {
     try {
       window.getSelection?.()?.removeAllRanges?.();
     } catch {
@@ -4504,13 +4615,26 @@ function render(
     }
   }
 
+  const companionDisplayName =
+    payload.companion?.mode === 'corgi'
+      ? uiPrefs.corgiName || payload.companion.nameJa
+      : uiPrefs.catName || payload.companion?.nameJa || 'もこ';
+
   const mainStageHtml = isHomeView
     ? renderHomeScreen(payload)
-    : !payload.card || payload.sessionProgress?.finished
-      ? renderSessionComplete(payload)
-      : payload.preferences.mode === 'writing'
-        ? renderWritingStage(payload, designSlug, autoAdvanceSnapshot)
-        : renderReadingStage(payload, autoAdvanceSnapshot);
+    : isWardrobeView
+      ? renderKidWardrobePage(payload, {
+          previewCostumeId: wardrobePreviewCostumeId,
+          previewMood: wardrobePreviewMood,
+          activeSeasonalEventId: activeHomeEvent?.id || null,
+          displayName: companionDisplayName,
+          statusMessage: wardrobeStatusMessage,
+        })
+      : !payload.card || payload.sessionProgress?.finished
+        ? renderSessionComplete(payload)
+        : payload.preferences.mode === 'writing'
+          ? renderWritingStage(payload, designSlug, autoAdvanceSnapshot)
+          : renderReadingStage(payload, autoAdvanceSnapshot);
 
   const enteringDrawer = drawerJustOpened;
   drawerJustOpened = false;
@@ -4520,7 +4644,7 @@ function render(
   rootEl.innerHTML = `
     ${renderInlineErrorBanner()}
     ${renderTopbar(payload, designSlug)}
-    ${!isHomeView && showBuilderStudyBars ? renderCurriculumBar(payload) : ''}
+    ${!isNonStudyView && showBuilderStudyBars ? renderCurriculumBar(payload) : ''}
     ${renderLearningBankDrawer(payload, { entering: enteringDrawer && bankDrawerOpen })}
     ${renderRewardsHubDrawer(payload, {
       open: rewardsHubOpen,
@@ -4542,9 +4666,9 @@ function render(
       parentPortalSeparated: !BUILDER_MODE,
       redemptionCelebration: redemptionSnapshot,
     })}
-    ${isHomeView ? '' : renderGardenRibbon(payload)}
-    ${isHomeView ? '' : renderSessionStrip(payload)}
-    ${!isHomeView && showBuilderStudyBars ? renderSessionOrderBar(payload) : ''}
+    ${isNonStudyView ? '' : renderGardenRibbon(payload)}
+    ${isNonStudyView ? '' : renderSessionStrip(payload)}
+    ${!isNonStudyView && showBuilderStudyBars ? renderSessionOrderBar(payload) : ''}
     ${mainStageHtml}
     ${
       EMBED_MODE
@@ -4622,6 +4746,9 @@ if (!EMBED_MODE && BUILDER_MODE && feedbackRootEl) {
 initStateStore()
   .then((store) => {
     stateStore = store;
+    if (INITIAL_WARDROBE_ROUTE && stateStore.getState()?.activeView !== 'wardrobe') {
+      stateStore.update((prev) => applyCommand(prev, 'open_wardrobe', {}));
+    }
     render(buildSduiPayload(stateStore.getState()));
     if (!ISOLATED_MODE) {
       void refreshUiPreferencesFromServer();

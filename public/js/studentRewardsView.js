@@ -235,6 +235,8 @@ export function renderStudentRewardsDrawer(
   const coinIconSmall = renderCoinIconMarkup(coinIconStyle, { size: 15 });
 
   const rewards = payload.rewards || {};
+  const wardrobe = payload.wardrobe || {};
+  const wardrobeTickets = Number.isInteger(wardrobe.tickets) ? wardrobe.tickets : 0;
   const coins = rewards.coins || 0;
   const catalog = Array.isArray(rewards.catalog) ? rewards.catalog : [];
   const selectedReward =
@@ -326,6 +328,22 @@ export function renderStudentRewardsDrawer(
             parentPortalSeparated,
             coinIconStyle,
           })}
+          <div class="student-wardrobe-shortcut" data-testid="student-wardrobe-shortcut">
+            <div class="student-wardrobe-shortcut-copy">
+              <strong>${renderAppIcon('wardrobe', { size: 20 })} マスコット きせかえルーム</strong>
+              <span>${
+                wardrobeTickets > 0
+                  ? `きせかえチケット ${escapeHtml(String(wardrobeTickets))}まい！いま すぐ いしょうと こうかんできるよ！`
+                  : 'あつめた いしょうは いつでも じゆうに きがえられるよ！'
+              }</span>
+            </div>
+            <button type="button"
+              class="btn ${wardrobeTickets > 0 ? 'btn-primary' : ''} student-wardrobe-open-btn"
+              data-action="open-wardrobe"
+              data-testid="student-open-wardrobe-btn">
+              ${renderAppIcon('wardrobe', { size: 17 })} きせかえルームへ${wardrobeTickets > 0 ? ` (${escapeHtml(String(wardrobeTickets))})` : ''}
+            </button>
+          </div>
           <div class="student-rewards-catalog"
             role="group"
             aria-label="ごほうびの いちらん"
