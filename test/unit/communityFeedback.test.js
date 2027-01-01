@@ -4,11 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  buildPreviewReviewUrl,
   formatGitHubIssuePayload,
   formatTelegramNotificationText,
   isValidGitHubIssueUrl,
   isValidGitHubPrUrl,
   isValidGitHubRepo,
+  parseReviewTargetFromSearch,
   scrubPotentialPii,
   validateCommunityFeedbackSubmission,
   validateStatusUpdate,
@@ -49,19 +51,69 @@ test('communityFeedback domain validates submissions, traps honeypot, scrubs PII
   );
   assert.equal(validateTriageDecision({ decision: 'reject', rejectReason: '対象外' }).ok, true);
 
-  // GitHub Issue payload formatting
+  // GitHub Issue payload formatting (including tab/kanji context & review path)
   const issue = formatGitHubIssuePayload({
     id: 'CFB-20261231-a1b2c3',
     category: 'feature',
     priority: 'P0',
     publicSummary: '書き取りの判定を少しやさしくしてほしい parent@example.com',
     implementationPlan: 'strokeMatcher.jsのしきい値を検証して微調整',
-    context: { sourcePage: 'parent', grade: 2, deviceHint: 'iPad' },
+    context: { sourcePage: 'parent', tab: 'kanji', grade: 2, kanji: '学', deviceHint: 'iPad' },
   });
   assert.match(issue.title, /^\[Feedback\]\[新機能のアイデア\]/);
   assert.ok(!issue.body.includes('parent@example.com'));
+  assert.ok(issue.body.includes('保護者専用ポータル (kanji)'));
+  assert.ok(issue.body.includes('漢字: 学'));
+  assert.ok(issue.body.includes('/?review=parent&tab=kanji&grade=2&kanji=%E5%AD%A6'));
   assert.ok(issue.body.includes('strokeMatcher.jsのしきい値を検証して微調整'));
   assert.ok(issue.labels.includes('triage:approved'));
+
+  // Preview deep-link URL builder & search parser (zero-PII public vs direct familyId)
+  assert.equal(
+    buildPreviewReviewUrl('https://pr-5-kazoku-kanjistep.kanjistep.workers.dev', {
+      sourcePage: 'parent',
+      tab: 'kanji',
+      grade: 3,
+      kanji: '学',
+    }),
+    'https://pr-5-kazoku-kanjistep.kanjistep.workers.dev/?review=parent&tab=kanji&grade=3&kanji=%E5%AD%A6'
+  );
+  assert.equal(
+    buildPreviewReviewUrl(
+      'https://pr-5-kazoku-kanjistep.kanjistep.workers.dev',
+      { sourcePage: 'parent', tab: 'kanji', grade: 3 },
+      { familyId: 'abcd1234efgh5678' }
+    ),
+    'https://pr-5-kazoku-kanjistep.kanjistep.workers.dev/f/abcd1234efgh5678/parent?tab=kanji&grade=3'
+  );
+  assert.deepEqual(parseReviewTargetFromSearch('?review=parent&tab=kanji&grade=3&kanji=学'), {
+    review: 'parent',
+    tab: 'kanji',
+    grade: 3,
+    kanji: '学',
+  });
+  assert.deepEqual(parseReviewTargetFromSearch('?review=evil&tab=bad&grade=99&kanji=secretname'), {
+    review: '',
+    tab: '',
+    grade: null,
+    kanji: '',
+  });
+  const validSub = validateCommunityFeedbackSubmission({
+    category: 'bug',
+    message: '検索欄の文字が見切れています',
+    context: { sourcePage: 'parent', tab: 'kanji', grade: 3, kanji: '校', deviceHint: 'Mac' },
+  });
+  assert.equal(validSub.ok, true);
+  assert.equal(validSub.value.context.tab, 'kanji');
+  assert.equal(validSub.value.context.kanji, '校');
+  const invalidKanjiSub = validateCommunityFeedbackSubmission({
+    category: 'bug',
+    message: '検索欄の文字が見切れています',
+    context: { sourcePage: 'parent', tab: 'invalid', grade: 3, kanji: 'John Doe' },
+  });
+  assert.equal(invalidKanjiSub.ok, true);
+  assert.equal(invalidKanjiSub.value.context.tab, '');
+  assert.equal(invalidKanjiSub.value.context.kanji, '');
 
   // Telegram formatting scrubs PII before sending to external Telegram API
   const tg = formatTelegramNotificationText(

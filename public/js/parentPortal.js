@@ -15,6 +15,7 @@ import {
   parseFamilyRoute,
 } from '../../src/domain/familySpace.js';
 import { renderQrCodeSvg } from '../../src/domain/qrCode.js';
+import { parseReviewTargetFromSearch } from '../../src/domain/communityFeedback.js';
 import { formatVersionFooterText } from '../../src/data/buildVersion.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 import { buildMonthCalendar, toLocalDateKey } from '../../src/domain/streakCalendar.js';
@@ -87,6 +88,9 @@ function applyDocumentTitle() {
     : '保護者専用ポータル — かぞく×かんじステップ';
 }
 
+const INITIAL_REVIEW_TARGET = parseReviewTargetFromSearch(window.location?.search || '');
+const HAS_DEEP_LINK_GRADE = Boolean(INITIAL_REVIEW_TARGET.grade);
+
 const qrScanner = createQrScannerController();
 const communityFeedbackModal = createCommunityFeedbackModal({
   getSubmitEndpoint: () => `${FAMILY_API_BASE}/community-feedback`,
@@ -94,7 +98,9 @@ const communityFeedbackModal = createCommunityFeedbackModal({
   getLang: () => uiLang,
   getContext: () => ({
     sourcePage: 'parent',
-    grade: stateStore?.getState()?.grade || null,
+    tab: activeTab,
+    grade: activeTab === 'kanji' ? kanjiGrade : stateStore?.getState()?.grade || null,
+    kanji: activeTab === 'kanji' && selectedKanjiChar ? selectedKanjiChar : '',
   }),
   onSubmitted: () => {
     setToast(isEn() ? 'Feedback sent! Thank you.' : 'ご意見を送信しました！ありがとうございます。');
@@ -130,15 +136,15 @@ function renderSafeQrCodeSvg(text, opts) {
 let stateStore = null;
 let uiPrefs = sanitizeUiPreferences(null);
 let syncClient = null;
-let activeTab = 'settings'; // 'settings' | 'progress' | 'kanji' | 'rewards' | 'calendar' | 'devices'
-let kanjiGrade = 1;
+let activeTab = INITIAL_REVIEW_TARGET.tab || (INITIAL_REVIEW_TARGET.kanji ? 'kanji' : 'settings'); // 'settings' | 'progress' | 'kanji' | 'rewards' | 'calendar' | 'devices'
+let kanjiGrade = INITIAL_REVIEW_TARGET.grade || 1;
 let kanjiViewTrack = null; // null = follow active payload.preferences.learningTrack ('mext-elem' | 'jlpt' | 'mext-sec')
 let kanjiViewLevel = 'N5';
 let kanjiViewSecLevel = 'JH1';
 let kanjiFilter = 'all';
 let kanjiSearchQuery = '';
-let selectedKanjiChar = null;
-let selectedKanjiSection = null;
+let selectedKanjiChar = INITIAL_REVIEW_TARGET.kanji || null;
+let selectedKanjiSection = INITIAL_REVIEW_TARGET.kanji ? 'all' : null;
 let lastInspectedKanjiTrigger = null; // { char, section }
 let statusMessage = '';
 let errorMessage = '';
@@ -2837,7 +2843,7 @@ async function initAuthorizedPortal() {
   });
   const syncKanjiCursorFromState = () => {
     const st = stateStore.getState();
-    if (!st?.learningTrack || st.learningTrack === 'mext-elem') {
+    if (!HAS_DEEP_LINK_GRADE && (!st?.learningTrack || st.learningTrack === 'mext-elem')) {
       kanjiGrade = st?.grade || 1;
     }
     if (st?.learningTrack === 'mext-sec' && st?.trackLevel) {
@@ -2926,7 +2932,10 @@ async function boot() {
     const urlKey = FAMILY_ROUTE.parentKey || pendingSessionKey || null;
     if (FAMILY_ROUTE.parentKey) {
       try {
-        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        const cleanParams = new URLSearchParams(window.location.search);
+        cleanParams.delete('k');
+        const remainingQs = cleanParams.toString();
+        const cleanUrl = `${window.location.pathname}${remainingQs ? `?${remainingQs}` : ''}${window.location.hash || ''}`;
         window.history.replaceState(null, '', cleanUrl);
       } catch {
         // ignore
