@@ -889,7 +889,7 @@ function renderRewardsTab(payload) {
           <select class="reward-icon-select" name="icon" aria-label="${en ? 'Icon' : 'アイコン'}">
             ${REWARD_ICON_OPTIONS.map((ic) => `<option value="${ic}">${ic}</option>`).join('')}
           </select>
-          <input type="text" name="titleJa" placeholder="${en ? 'e.g. Ice cream · 15 min game time' : '例：アイスクリーム・ゲーム15分'}" aria-label="${en ? 'Reward name' : 'ごほうびの名前'}" maxlength="40" required />
+          <input type="text" name="titleJa" placeholder="${en ? 'e.g. Ice cream' : '例：アイス・ゲーム'}" aria-label="${en ? 'Reward name (e.g. Ice cream, 15 min game time)' : 'ごほうびの名前（例：アイスクリーム・ゲーム15分）'}" maxlength="40" required />
           <label class="pp-cost-field">
             <input type="number" name="cost" min="1" max="9999" value="40" aria-label="${en ? 'Coin cost' : '必要なコイン枚数'}" required />
             <span>${en ? 'Coins' : 'コイン'}</span>
@@ -1659,7 +1659,7 @@ function renderDevicesTab() {
           type="text"
           name="scanInput"
           value="${escapeHtml(deviceScanInputDraft)}"
-          placeholder="${en ? 'Paste family URL (https://.../f/...) or 16-char code' : '家族URL（https://.../f/...）または16文字の家族コードを貼り付け'}"
+          placeholder="${en ? 'Family URL or 16-char code' : '家族URLまたは16文字の家族コード'}"
           aria-label="${en ? 'URL or family code to inspect' : 'スキャンまたは貼り付けするURL・家族コード'}"
           data-testid="pp-scan-url-input"
         />
@@ -1772,8 +1772,8 @@ function renderLockScreen() {
           type="text"
           name="unlockInput"
           value="${escapeHtml(lockInputDraft)}"
-          placeholder="${en ? 'Paste Parent Portal URL (?k=...) or parent key' : '保護者専用URL（?k=...）または保護者キーを入力'}"
-          aria-label="${en ? 'Parent Portal URL or key' : '保護者用URLまたはキー'}"
+          placeholder="${en ? 'Parent URL (?k=...) or key' : '保護者URLまたはカギを入力'}"
+          aria-label="${en ? 'Parent Portal URL or key' : '保護者用URLまたはカギ'}"
           data-testid="pp-unlock-input"
         />
         <button type="submit" class="btn btn-primary" data-testid="pp-unlock-submit">${en ? 'Unlock' : 'ロック解除'}</button>
@@ -2176,7 +2176,10 @@ function updateKanjiGridInPlace() {
     lang: uiLang,
   });
   const clearBtn = rootEl.querySelector('[data-testid="pk-search-clear"]');
-  if (clearBtn) clearBtn.hidden = !kanjiSearchQuery;
+  if (clearBtn) {
+    clearBtn.hidden = !kanjiSearchQuery;
+    clearBtn.closest('.pk-search-wrap')?.classList.toggle('has-query', Boolean(kanjiSearchQuery));
+  }
   gridEl.querySelectorAll('[data-action="pk-inspect-char"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const ch = btn.dataset.char || null;
