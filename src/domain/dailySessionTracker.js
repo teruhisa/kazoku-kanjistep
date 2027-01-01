@@ -9,7 +9,7 @@
  */
 
 import { getItemById } from './curriculum.js';
-import { isValidDateKey, toLocalDateKey } from './streakCalendar.js';
+import { isValidDateKey, shiftDateKey, toLocalDateKey } from './streakCalendar.js';
 
 export const DAILY_SESSION_LIMIT = 4;
 
@@ -53,6 +53,31 @@ function normalizeDateKey(dateKey) {
     return dateKey;
   }
   return toLocalDateKey();
+}
+
+/**
+ * Resolves the calendar date key to use when hydrating a synced learner state on a
+ * timezone-agnostic server (e.g., Cloudflare Workers running in UTC while families
+ * live in UTC-12..UTC+14). Preserves a valid `rawState.dailyProgress.dateKey` so
+ * server-side sanitization never wipes a client's local-day count across UTC midnight.
+ */
+export function resolvePreservedDailyDateKey(rawState, fallbackDateKey = toLocalDateKey()) {
+  const candidate = rawState?.dailyProgress?.dateKey;
+  if (typeof candidate === 'string' && isValidDateKey(candidate)) {
+    return candidate;
+  }
+  return normalizeDateKey(fallbackDateKey);
+}
+
+/**
+ * Returns `true` when `dateKey` falls within ±1 calendar day of `utcDate`
+ * (covering every real-world IANA timezone from UTC-12 to UTC+14).
+ */
+export function isDateKeyWithinUtcWindow(dateKey, utcDate) {
+  if (!isValidDateKey(dateKey) || !isValidDateKey(utcDate)) return false;
+  const minDate = shiftDateKey(utcDate, -1);
+  const maxDate = shiftDateKey(utcDate, 1);
+  return dateKey >= minDate && dateKey <= maxDate;
 }
 
 /**

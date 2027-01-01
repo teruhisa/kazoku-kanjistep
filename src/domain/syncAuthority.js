@@ -14,9 +14,15 @@
  */
 
 import { DEFAULT_COMPANION_MODE } from './companionPresenter.js';
+import {
+  createEmptyDailyProgress,
+  isDateKeyWithinUtcWindow,
+  resolvePreservedDailyDateKey,
+} from './dailySessionTracker.js';
 import { createDefaultCatalog } from './rewardEngine.js';
 import { createInitialAppState } from './sessionEngine.js';
 import { hydrateLearnerState } from './stateHydrator.js';
+import { isValidDateKey } from './streakCalendar.js';
 import { DEFAULT_DESIGN_CANDIDATE_SLUG } from '../data/designCandidates.js';
 
 export const MAX_KID_COIN_DELTA_PER_SYNC = 250;
@@ -32,6 +38,7 @@ export function enforceLearnerSyncAuthority({
   isParentAuthorized = false,
   dailyKidCoinsUsed = 0,
   defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG,
+  utcDate = null,
 } = {}) {
   if (isParentAuthorized || !incomingState || typeof incomingState !== 'object') {
     return { state: incomingState, coinGain: 0, adjusted: false };
@@ -69,9 +76,61 @@ export function enforceLearnerSyncAuthority({
   const gradeTampered = incomingState.grade !== lockedGrade || sessionGradeMismatch;
   const lowerGradesTampered = incomingState.includeLowerGrades !== lockedIncludeLowerGrades;
 
+  // Protect daily session count & dateKey on unprivileged kid syncs:
+  //  - Never allow lowering `sessionsCompleted` on the same local calendar date.
+  //  - Once ≥1 session is completed on a local date, only allow rolling forward to a
+  //    strictly newer date within ±1 day of server UTC (preventing clock-rewind or
+  //    far-future spoofing to bypass the 4/4 daily cap while supporting all timezones).
+  //  - When the existing record has 0 completed sessions (e.g., fresh family or a prior
+  //    UTC-dated 0/4 placeholder), allow adopting the kid's real local date within ±1 day.
+  const hasUtcGuard = typeof utcDate === 'string' && isValidDateKey(utcDate);
+  const existingDaily =
+    existingState?.dailyProgress && isValidDateKey(existingState.dailyProgress.dateKey)
+      ? existingState.dailyProgress
+      : null;
+  const incomingDaily =
+    incomingState.dailyProgress && isValidDateKey(incomingState.dailyProgress.dateKey)
+      ? incomingState.dailyProgress
+      : null;
+
+  let safeDailyProgress = incomingState.dailyProgress;
+  let dailyTampered = false;
+
+  if (existingDaily) {
+    const existingCount = Number(existingDaily.sessionsCompleted) || 0;
+    const incomingCount = Number(incomingDaily?.sessionsCompleted) || 0;
+    if (!incomingDaily) {
+      safeDailyProgress = existingDaily;
+      dailyTampered = true;
+    } else if (incomingDaily.dateKey === existingDaily.dateKey) {
+      if (incomingCount < existingCount) {
+        safeDailyProgress = existingDaily;
+        dailyTampered = true;
+      }
+    } else if (existingCount > 0) {
+      const validNextDay =
+        incomingDaily.dateKey > existingDaily.dateKey &&
+        (!hasUtcGuard || isDateKeyWithinUtcWindow(incomingDaily.dateKey, utcDate));
+      if (!validNextDay) {
+        safeDailyProgress = existingDaily;
+        dailyTampered = true;
+      }
+    } else if (hasUtcGuard && !isDateKeyWithinUtcWindow(incomingDaily.dateKey, utcDate)) {
+      safeDailyProgress = existingDaily;
+      dailyTampered = true;
+    }
+  } else if (
+    hasUtcGuard &&
+    (!incomingDaily || !isDateKeyWithinUtcWindow(incomingDaily.dateKey, utcDate))
+  ) {
+    safeDailyProgress = createEmptyDailyProgress(utcDate);
+    dailyTampered = true;
+  }
+
   let adjusted =
     gradeTampered ||
     lowerGradesTampered ||
+    dailyTampered ||
     incomingState.companionMode !== lockedCompanionMode ||
     incomingState.designCandidate !== lockedDesignCandidate ||
     incomingCoins !== nextCoins ||
@@ -123,6 +182,7 @@ export function enforceLearnerSyncAuthority({
     source: safeSource,
     sessionOrder: safeSessionOrder,
     splitFlipped: safeSplitFlipped,
+    dailyProgress: safeDailyProgress,
     session: safeSession,
     rewards: {
       ...incomingState.rewards,
@@ -135,11 +195,14 @@ export function enforceLearnerSyncAuthority({
     },
   };
 
-  // Re-hydrate whenever curriculum constraints were tampered so session.queueSteps & savedSessions
-  // are strictly re-filtered under the locked grade & includeLowerGrades policy.
+  // Re-hydrate whenever curriculum constraints or dailyProgress were tampered so session.queueSteps,
+  // savedSessions, and 4/4 daily cap lock are strictly enforced under the learner's preserved dateKey.
   const finalState =
-    gradeTampered || lowerGradesTampered
-      ? hydrateLearnerState(candidate, { defaultDesignCandidate: lockedDesignCandidate })
+    gradeTampered || lowerGradesTampered || dailyTampered
+      ? hydrateLearnerState(candidate, {
+          defaultDesignCandidate: lockedDesignCandidate,
+          todayDateKey: resolvePreservedDailyDateKey(candidate, utcDate || undefined),
+        })
       : candidate;
 
   return { state: finalState, coinGain, adjusted };

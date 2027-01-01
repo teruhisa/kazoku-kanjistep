@@ -4,12 +4,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createAppServer } from '../../src/server/createAppServer.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 const CHROME_PATH = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function launchChromeCdp() {
+async function launchChromeCdp({ timezoneId = null } = {}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-mf-chrome-'));
   const chrome = spawn(
     CHROME_PATH,
@@ -21,7 +25,10 @@ async function launchChromeCdp() {
       `--user-data-dir=${userDataDir}`,
       'about:blank',
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'] }
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: timezoneId ? { ...process.env, TZ: timezoneId } : process.env,
+    }
   );
 
   let wsEndpoint = null;
@@ -77,6 +84,9 @@ async function launchChromeCdp() {
 
   await send('Page.enable');
   await send('Runtime.enable');
+  if (timezoneId) {
+    await send('Emulation.setTimezoneOverride', { timezoneId });
+  }
 
   const evaluate = async (expression) => {
     const res = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
@@ -397,6 +407,144 @@ test(
     const toastText = await cdp.evaluate(`document.querySelector('[data-testid="af-toast"]')?.textContent || ''`);
     assert.ok(toastText.includes('受理'), `Expected approval toast, got: ${toastText}`);
 
+    assert.deepEqual(cdp.pageErrors, []);
+  }
+);
+
+test(
+  'Daily Count Timezone E2E: Kid & Parent Portal preserve 1..4/4 daily session count across UTC server vs non-UTC browser',
+  async (t) => {
+    if (!fs.existsSync(CHROME_PATH)) {
+      t.skip('Local Google Chrome binary not found');
+      return;
+    }
+
+    // Pick a real IANA timezone guaranteed to have a DIFFERENT local calendar date from UTC right now
+    const utcHour = new Date().getUTCHours();
+    const browserTz =
+      utcHour < 8 ? 'America/Los_Angeles' : utcHour < 11 ? 'Pacific/Pago_Pago' : 'Pacific/Kiritimati';
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-tz-e2e-'));
+    const serverScript = `
+      import { createAppServer } from ${JSON.stringify(path.join(REPO_ROOT, 'src/server/createAppServer.js'))};
+      const { server } = createAppServer({ dataDir: ${JSON.stringify(tmpDir)} });
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address();
+        process.stdout.write(JSON.stringify({ port: addr.port, utcDate: new Date().toISOString().slice(0, 10) }) + '\\n');
+      });
+    `;
+    const serverProc = spawn(process.execPath, ['--input-type=module', '-e', serverScript], {
+      env: { ...process.env, TZ: 'UTC' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const bootInfo = await new Promise((resolve, reject) => {
+      let buf = '';
+      let errBuf = '';
+      const timeout = setTimeout(() => reject(new Error(`UTC E2E server boot timeout: ${errBuf}`)), 8000);
+      serverProc.stdout.on('data', (chunk) => {
+        buf += chunk.toString();
+        const nl = buf.indexOf('\n');
+        if (nl !== -1) {
+          clearTimeout(timeout);
+          resolve(JSON.parse(buf.slice(0, nl)));
+        }
+      });
+      serverProc.stderr.on('data', (chunk) => {
+        errBuf += chunk.toString();
+      });
+      serverProc.on('exit', (code) => {
+        clearTimeout(timeout);
+        reject(new Error(`UTC E2E server exited early (${code}): ${errBuf}`));
+      });
+    });
+
+    const baseUrl = `http://127.0.0.1:${bootInfo.port}`;
+    const cdp = await launchChromeCdp({ timezoneId: browserTz });
+
+    t.after(async () => {
+      await cdp.close();
+      serverProc.kill('SIGTERM');
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // Verify browser local date truly differs from server UTC date
+    const browserLocalDate = await cdp.evaluate(`(() => {
+      const d = new Date();
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    })()`);
+    assert.notEqual(
+      browserLocalDate,
+      bootInfo.utcDate,
+      `Expected browser (${browserTz}=${browserLocalDate}) to differ from server UTC (${bootInfo.utcDate})`
+    );
+
+    const fam = await (
+      await fetch(`${baseUrl}/api/families`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+    ).json();
+    assert.equal(fam.ok, true);
+
+    // 1. Kid opens /f/:familyId/kid and completes Session 1
+    await cdp.navigate(`${baseUrl}/f/${fam.familyId}/kid`);
+    await cdp.waitForSelector('[data-testid="home-screen"]');
+    const initialCount = await cdp.evaluate(
+      `document.querySelector('[data-testid="home-daily-count"]')?.textContent?.trim()`
+    );
+    assert.equal(initialCount, '0 / 4 かい');
+
+    await cdp.evaluate(`(() => {
+      const app = window.__KANJI_APP__;
+      app.dispatchCommand('start_next_session', {});
+      app.dispatchCommand('give_up', {});
+      app.dispatchCommand('next_item', {});
+      while (!app.getState().sessionProgress?.finished) {
+        app.dispatchCommand('skip_item', {});
+      }
+    })()`);
+    await cdp.waitForSelector('[data-testid="session-complete-card"]');
+    const completeProgress = await cdp.evaluate(
+      `document.querySelector('[data-testid="complete-daily-progress"]')?.textContent?.trim()`
+    );
+    assert.match(completeProgress, /1\s*\/\s*4/);
+
+    // Allow coalescing learnerSyncClient POST to finish hitting the TZ=UTC server
+    await sleep(500);
+
+    // 2. Verify server stored 1/4 for browserLocalDate (NOT wiped to 0/4 on UTC date!)
+    const serverSync = await (await fetch(`${baseUrl}/api/f/${fam.familyId}/learner-sync`)).json();
+    assert.equal(serverSync.hasData, true);
+    assert.equal(serverSync.state.dailyProgress.dateKey, browserLocalDate);
+    assert.equal(serverSync.state.dailyProgress.sessionsCompleted, 1);
+
+    // 3. Parent opens Parent Portal -> MUST show 1 / 4 回 (and 今日 1/4回), NOT 0 / 4!
+    await cdp.navigate(`${baseUrl}/f/${fam.familyId}/parent?k=${encodeURIComponent(fam.parentKey)}`);
+    await cdp.waitForSelector('[data-testid="pp-tab-progress"]');
+    const tabProgressText = await cdp.evaluate(
+      `document.querySelector('[data-testid="pp-tab-progress"]')?.textContent?.trim()`
+    );
+    assert.match(tabProgressText, /今日\s*1\/4回/);
+
+    await cdp.evaluate(`document.querySelector('[data-testid="pp-tab-progress"]').click()`);
+    await cdp.waitForSelector('[data-testid="pp-progress-overview"]');
+    const kpiText = await cdp.evaluate(
+      `document.querySelector('[data-testid="pp-progress-overview"] .pp-kpi-val')?.textContent?.trim()`
+    );
+    assert.match(kpiText, /1\s*\/\s*4/);
+
+    // 4. Kid reloads /f/:familyId/kid (even after clearing localStorage to simulate fresh device pull!) -> MUST STILL show 1 / 4 かい!
+    await cdp.evaluate(`window.localStorage.removeItem('jyouyou_kanji_learner.state.v1:' + ${JSON.stringify(fam.familyId)}); window.localStorage.removeItem('jyouyou_kanji_learner.syncRevision.v1:' + ${JSON.stringify(fam.familyId)});`);
+    await cdp.navigate(`${baseUrl}/f/${fam.familyId}/kid`);
+    await cdp.waitForSelector('[data-testid="session-complete-card"], [data-testid="home-screen"]');
+    await sleep(400);
+    await cdp.evaluate(`window.__KANJI_APP__.dispatchCommand('go_home', {})`);
+    await cdp.waitForSelector('[data-testid="home-daily-count"]');
+    const reloadedKidCount = await cdp.evaluate(
+      `document.querySelector('[data-testid="home-daily-count"]')?.textContent?.trim()`
+    );
+    assert.equal(reloadedKidCount, '1 / 4 かい');
     assert.deepEqual(cdp.pageErrors, []);
   }
 );

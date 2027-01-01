@@ -42,6 +42,7 @@ import {
   validateTriageDecision,
 } from '../domain/communityFeedback.js';
 import { startSession } from '../domain/sessionEngine.js';
+import { resolvePreservedDailyDateKey } from '../domain/dailySessionTracker.js';
 import { hydrateLearnerState } from '../domain/stateHydrator.js';
 import { toLocalDateKey } from '../domain/streakCalendar.js';
 import { enforceLearnerSyncAuthority } from '../domain/syncAuthority.js';
@@ -520,13 +521,14 @@ export class FamilySpaceDO extends DurableObject {
           state: existing.state,
         };
       }
+      const utcDate = String(nowIso || new Date().toISOString()).slice(0, 10);
       const existingHydrated =
         existing.hasData && existing.state
           ? hydrateLearnerState(existing.state, {
               defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+              todayDateKey: resolvePreservedDailyDateKey(existing.state, utcDate),
             })
           : null;
-      const utcDate = String(nowIso || new Date().toISOString()).slice(0, 10);
       const dailyKidCoinsUsed = isParentAuthorized ? 0 : this._getKidCoinBudgetUsed(utcDate);
       const { state: authorizedState, coinGain, adjusted } = enforceLearnerSyncAuthority({
         incomingState: state,
@@ -534,6 +536,7 @@ export class FamilySpaceDO extends DurableObject {
         isParentAuthorized,
         dailyKidCoinsUsed,
         defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+        utcDate,
       });
       if (!isParentAuthorized && coinGain > 0) {
         this.ctx.storage.sql.exec(
@@ -1397,6 +1400,7 @@ export default {
           }
           const hydrated = hydrateLearnerState(synced.state, {
             defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+            todayDateKey: resolvePreservedDailyDateKey(synced.state),
           });
           return jsonResponse({
             ok: true,
@@ -1448,6 +1452,7 @@ export default {
           const baseRevision = hasValidBaseRev ? rawBaseRev : null;
           const hydrated = hydrateLearnerState(body.state, {
             defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+            todayDateKey: resolvePreservedDailyDateKey(body.state),
           });
           const saved = await stub.saveSync(hydrated, {
             baseRevision,

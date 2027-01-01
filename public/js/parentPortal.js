@@ -137,6 +137,7 @@ const nowKey = toLocalDateKey();
 const [initYear, initMonth] = nowKey.split('-').map(Number);
 let calendarYear = initYear;
 let calendarMonth = initMonth;
+let lastRenderedDateKey = nowKey;
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -1360,6 +1361,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
     deviceScannerOpen = false;
   }
   const prevScrollY = window.scrollY || 0;
+  lastRenderedDateKey = toLocalDateKey();
   const payload = buildSduiPayload(stateStore.getState(), { includeKanjiCoverage: true });
   const cov = payload.kanjiCoverage;
 
@@ -2003,13 +2005,34 @@ async function initAuthorizedPortal() {
         closeKanjiInspectorWithFocus();
       }
     });
-    window.addEventListener('focus', () => {
+    const refreshPortalFromServer = () => {
       if (FAMILY_ID && !parentAuthorized) return;
+      const nowDateKey = toLocalDateKey();
+      const dayRolledOver = nowDateKey !== lastRenderedDateKey;
+      if (dayRolledOver) {
+        const [y, m] = nowDateKey.split('-').map(Number);
+        calendarYear = y;
+        calendarMonth = m;
+        if (stateStore) {
+          stateStore.setState(stateStore.getState());
+        }
+      }
       void Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]).then(([syncRes, prefsChanged]) => {
-        if (syncRes?.changed || prefsChanged) {
+        if (syncRes?.changed || prefsChanged || dayRolledOver) {
           render();
         }
       });
+    };
+    window.addEventListener('focus', refreshPortalFromServer);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        refreshPortalFromServer();
+      }
+    });
+    window.addEventListener('pageshow', (e) => {
+      if (e?.persisted) {
+        refreshPortalFromServer();
+      }
     });
   }
 }

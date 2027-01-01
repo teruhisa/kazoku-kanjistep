@@ -22,6 +22,7 @@ import {
   getStrokeDataForChar,
 } from '../domain/curriculum.js';
 import { createInitialAppState, startSession } from '../domain/sessionEngine.js';
+import { resolvePreservedDailyDateKey } from '../domain/dailySessionTracker.js';
 import { hydrateLearnerState } from '../domain/stateHydrator.js';
 import { applyCommand } from '../domain/commandDispatcher.js';
 import { buildSduiPayload } from '../domain/sduiPresenter.js';
@@ -965,6 +966,7 @@ export function createAppServer({
           }
           const hydrated = hydrateLearnerState(found.sync.state, {
             defaultDesignCandidate: getDefaultDesignSlug(),
+            todayDateKey: resolvePreservedDailyDateKey(found.sync.state),
           });
           return sendJson(res, 200, {
             ok: true,
@@ -1004,8 +1006,11 @@ export function createAppServer({
             });
           }
           const baseRevision = hasValidBaseRev ? rawBaseRev : null;
+          const nowIso = new Date().toISOString();
+          const utcDate = nowIso.slice(0, 10);
           const hydrated = hydrateLearnerState(body.state, {
             defaultDesignCandidate: getDefaultDesignSlug(),
+            todayDateKey: resolvePreservedDailyDateKey(body.state, utcDate),
           });
           const foundExisting = store.getFamilySharedSync(familyId);
           if (!foundExisting.exists) {
@@ -1014,10 +1019,9 @@ export function createAppServer({
           const existingHydrated = foundExisting.sync?.state
             ? hydrateLearnerState(foundExisting.sync.state, {
                 defaultDesignCandidate: getDefaultDesignSlug(),
+                todayDateKey: resolvePreservedDailyDateKey(foundExisting.sync.state, utcDate),
               })
             : null;
-          const nowIso = new Date().toISOString();
-          const utcDate = nowIso.slice(0, 10);
           const dailyKidCoinsUsed = isParentAuthorized
             ? 0
             : store.getFamilyKidCoinBudgetUsed(familyId, utcDate);
@@ -1027,6 +1031,7 @@ export function createAppServer({
             isParentAuthorized,
             dailyKidCoinsUsed,
             defaultDesignCandidate: getDefaultDesignSlug(),
+            utcDate,
           });
           const saved = store.saveFamilySharedSync(familyId, authorizedState, {
             baseRevision,
@@ -1063,6 +1068,7 @@ export function createAppServer({
         }
         const hydrated = hydrateLearnerState(synced.state, {
           defaultDesignCandidate: getDefaultDesignSlug(),
+          todayDateKey: resolvePreservedDailyDateKey(synced.state),
         });
         return sendJson(res, 200, {
           ok: true,
@@ -1083,6 +1089,7 @@ export function createAppServer({
           Number.isInteger(body.baseRevision) && body.baseRevision >= 0 ? body.baseRevision : null;
         const hydrated = hydrateLearnerState(body.state, {
           defaultDesignCandidate: getDefaultDesignSlug(),
+          todayDateKey: resolvePreservedDailyDateKey(body.state),
         });
         const saved = store.saveSharedSync(hydrated, { baseRevision });
         if (saved.conflict) {

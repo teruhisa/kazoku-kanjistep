@@ -4300,9 +4300,10 @@ function handleVisibilityChange() {
     stopStudentRewardsSyncPolling();
   } else if (document.visibilityState === 'visible') {
     refreshIfCalendarDayRolledOver();
+    void refreshUiPreferencesFromServer();
+    void pullLearnerSyncFromServer({ allowInitialAdopt: false });
     if (studentRewardsOpen) {
       startStudentRewardsSyncPolling();
-      void pullLearnerSyncFromServer({ allowInitialAdopt: false });
     }
   }
 }
@@ -4323,9 +4324,10 @@ function handlePageShow(e) {
   if (e?.persisted) {
     autoAdvanceController.pause('overlay');
     syncAutoAdvanceUiInPlace();
+    void refreshUiPreferencesFromServer();
+    void pullLearnerSyncFromServer({ allowInitialAdopt: false });
     if (studentRewardsOpen) {
       startStudentRewardsSyncPolling();
-      void pullLearnerSyncFromServer({ allowInitialAdopt: false });
     }
   }
   refreshIfCalendarDayRolledOver();
