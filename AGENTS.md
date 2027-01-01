@@ -15,4 +15,11 @@ To prevent concurrent manual sessions, local feedback workers, and scheduled aut
 4. **Enforcement:**
    - Local git hooks in `.githooks/` (`pre-commit` and `pre-push`, activated via `npm run hooks:install`) block direct commits and pushes to `main`.
    - GitHub branch rules on `main` require Pull Requests before merging.
-5. **Verification before opening a PR:** Run `npm run lint:syntax && npm test` (plus targeted E2E tests for UI/API changes) inside the branch worktree.
+5. **Verification & Live Preview URL before opening a PR:**
+   - Run `npm run lint:syntax && npm test` (plus targeted E2E tests for UI/API changes) inside the branch worktree.
+   - Deploy an isolated Cloudflare Workers Preview from the branch worktree so the reviewer can test changes live before merging (never touching production Durable Objects or production deployment):
+     ```bash
+     npm run build:cf-assets
+     npx wrangler preview --name <branch-slug> --json
+     ```
+   - Include the resulting Preview URL prominently in the PR description (or PR comment). Note that Preview URLs are public by default unless Cloudflare Access is configured.

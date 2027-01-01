@@ -54,5 +54,19 @@
       "tag": "v2",
       "new_sqlite_classes": ["FeedbackInboxDO"]
     }
-  ]
+  ],
+  "previews": {
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "FAMILY_SPACE",
+          "class_name": "FamilySpaceDO"
+        },
+        {
+          "name": "FEEDBACK_INBOX",
+          "class_name": "FeedbackInboxDO"
+        }
+      ]
+    }
+  }
 }

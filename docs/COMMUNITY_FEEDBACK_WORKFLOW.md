@@ -26,8 +26,9 @@
      2. オーナーの `implementationPlan` に沿って実装
      3. `npm run lint:syntax && npm test && node --test test/e2e/multiFamilyE2E.test.js test/e2e/round7FeaturesE2E.test.js` 全合格
      4. `egm-codebase-details` 監査で `VERDICT: PASS` を確認
-     5. `gh pr create --base main --head feedback/<id>` で `Closes #<issueNumber>` 付き GitHub PR を作成（**マージ＆本番デプロイはオーナー確認後**）
-     6. ステータスを `pr_opened` に更新し、一時 worktree を削除：
+     5. 独立 Cloudflare Workers Preview をデプロイし、事前確認用 Preview URL を取得（`npm run build:cf-assets && npx wrangler preview --name <slug> --json` — 本番 Durable Objects・本番デプロイには一切影響なし）
+     6. `gh pr create --base main --head feedback/<id>` で `Closes #<issueNumber>` と **Preview URL** 付き GitHub PR を作成（**マージ＆本番デプロイはオーナー確認後**）
+     7. ステータスを `pr_opened` に更新し、一時 worktree を削除：
         ```bash
         ADMIN_TRIAGE_KEY="<your-key>" node scripts/sync-approved-feedback.mjs --mark-pr <CFB-ID> --pr-url <PR-URL>
         ```

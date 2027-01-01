@@ -206,6 +206,7 @@ test('FeedbackDispatcher enforces single-flight, isolates untrusted prompt data,
     assert.match(isolatedPrompt, /egm-codebase-details/);
     assert.match(isolatedPrompt, /git worktree add -b feedback\/fb-001 "\/tmp\/workspace-worktrees\/fb-001"/);
     assert.match(isolatedPrompt, /NEVER commit directly to `main`/);
+    assert.match(isolatedPrompt, /npx wrangler preview --name fb-001 --json/);
     assert.match(isolatedPrompt, /gh pr create --base main --head feedback\/fb-001/);
     assert.match(isolatedPrompt, /git -C "\/tmp\/workspace" worktree remove --force "\/tmp\/workspace-worktrees\/fb-001"/);
 
