@@ -6262,7 +6262,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-layout-pill,
 .pk-filter-pill {
-  min-height: 40px;
+  min-height: 44px;
   padding: 7px 13px;
   border-radius: 999px;
   border: 1px solid #CBD5E1;
@@ -6285,10 +6285,9 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-filter-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
   margin-bottom: 10px;
 }
 
@@ -6296,14 +6295,15 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1 1 220px;
-  max-width: 320px;
+  width: 100%;
+  max-width: 520px;
+  flex: 0 0 auto;
 }
 
 .pk-search-input {
   width: 100%;
-  min-height: 42px;
-  padding: 7px 42px 7px 14px;
+  min-height: 44px;
+  padding: 8px 16px;
   border-radius: 999px;
   border: 1.5px solid #CBD5E1;
   background: #FFFFFF;
@@ -6311,6 +6311,21 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   font-size: 14px;
   font-weight: 600;
   box-sizing: border-box;
+}
+
+.pk-search-wrap.has-query .pk-search-input {
+  padding-right: 50px;
+}
+
+.pk-search-input::-webkit-search-cancel-button,
+.pk-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pk-search-input::placeholder {
+  color: #64748B;
+  opacity: 1;
 }
 
 @media (max-width: 900px) {
@@ -6327,15 +6342,24 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-search-clear {
   position: absolute;
+  top: 50%;
   right: 2px;
-  min-width: 40px;
-  min-height: 40px;
+  transform: translateY(-50%);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: #64748B;
   font-weight: 800;
   cursor: pointer;
+}
+
+.pk-search-clear[hidden] {
+  display: none;
 }
 
 .pk-empty-filter {
@@ -6394,6 +6418,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-inspector-vocab {
   color: #334155;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .pk-inspector-modes {
@@ -6513,6 +6538,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   flex-direction: column;
   gap: 3px;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .pk-weak-meta small {
@@ -6672,7 +6698,8 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-ledger-wrap {
   border: 1px solid #CBD5E1;
   border-radius: 12px;
-  overflow: hidden;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   background: #FFFFFF;
 }
 
@@ -6684,6 +6711,8 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   gap: 8px;
   padding: 8px 12px;
   width: 100%;
+  min-width: 416px;
+  box-sizing: border-box;
   text-align: left;
 }
 
@@ -6705,8 +6734,13 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-ledger-row.is-weak { background: #FFF5F5; }
 .pk-ledger-row.is-selected { background: #EFF6FF; }
 .pk-ledger-char { font-size: 20px; font-weight: 900; }
-.pk-ledger-vocab { font-size: 13px; font-weight: 700; }
-.pk-ledger-vocab small { color: #64748B; font-weight: 600; }
+.pk-ledger-vocab {
+  font-size: 13px;
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pk-ledger-vocab small { color: #475569; font-weight: 600; }
 .pk-ledger-note { font-size: 11.5px; color: #475569; font-weight: 600; }
 
 .pk-unseen-details {
@@ -6777,6 +6811,8 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   margin-top: 6px;
   font-size: 12px;
   color: #334155;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .pk-mastered-spotlight-grid {
@@ -6820,6 +6856,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-ledger-head.is-onkun,
 .pk-ledger-row.is-onkun {
   grid-template-columns: 48px minmax(110px, 1.4fr) 62px 62px 62px;
+  min-width: 400px;
 }
 
 .lower-grade-review-pill {

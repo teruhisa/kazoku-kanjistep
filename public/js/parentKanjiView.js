@@ -550,12 +550,12 @@ function renderLayoutA(
         </div>
         <div class="pk-filter-toolbar">
           ${renderFilterPills(gradeData, filter, lang)}
-          <div class="pk-search-wrap">
+          <div class="pk-search-wrap${searchQuery ? ' has-query' : ''}">
             <input type="search"
               class="pk-search-input"
               value="${escapeHtml(searchQuery)}"
-              placeholder="${en ? 'Search kanji, reading, or English (e.g. spring, はる)' : '漢字・読み・英語でさがす（例：春、はる）'}"
-              aria-label="${en ? 'Search kanji, reading, or English meaning' : '漢字や読みで検索'}"
+              placeholder="${en ? 'Kanji, reading, or EN' : '漢字・読み・英語で検索'}"
+              aria-label="${en ? 'Search kanji, reading, or English meaning (e.g. spring)' : '漢字・読み・英語で検索（例：春・はる）'}"
               data-action="pk-search-input"
               data-testid="pk-search-input"
               autocomplete="off" />
