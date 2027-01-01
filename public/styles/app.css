@@ -7643,3 +7643,105 @@ body[data-home-seasonal-event="christmas"] .topbar { border-color: #16A34A; back
     animation: none;
   }
 }
+
+/* Shared JA / EN language switcher (Landing Page & Parent Portal) */
+.ui-lang-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #F1F5F9;
+  border: 1px solid #CBD5E1;
+  flex-shrink: 0;
+}
+
+.ui-lang-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 6px 11px;
+  min-height: 30px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  white-space: nowrap;
+}
+
+.ui-lang-btn:hover {
+  color: #0F172A;
+}
+
+.ui-lang-btn:focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 1px;
+}
+
+.ui-lang-btn.active {
+  background: #1E40AF;
+  color: #FFFFFF;
+  box-shadow: 0 1px 4px rgba(30, 64, 175, 0.28);
+}
+
+/* Subtle low-profile site version footer across Kid, Parent, and Landing pages */
+.site-version-footer {
+  margin: 18px auto 4px;
+  padding: 6px 12px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94A3B8;
+  letter-spacing: 0.03em;
+  opacity: 0.82;
+  user-select: text;
+}
+
+/* In-progress (習得途中) spotlight grid in Parent Kanji Coverage View */
+.pk-in-progress-spotlight-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 8px;
+}
+
+.pk-in-progress-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1.5px solid #BFDBFE;
+  background: #EFF6FF;
+  color: #0F172A;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.pk-in-progress-card:hover {
+  border-color: #3B82F6;
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.12);
+}
+
+.pk-in-progress-card.is-selected {
+  border-color: #1D4ED8;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+}
+
+.pk-in-progress-char {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #FFFFFF;
+  border: 1.5px solid #93C5FD;
+  font-size: 22px;
+  font-weight: 900;
+  color: #1E40AF;
+  flex-shrink: 0;
+}

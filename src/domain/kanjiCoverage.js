@@ -255,10 +255,31 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
     if (kunyomi.status === 'mastered') kunyomiSummary.mastered += 1;
     if (kunyomi.status === 'weak') kunyomiSummary.weak += 1;
 
-    const isWeak = reading.status === 'weak' || writing.status === 'weak';
-    const isMastered = !isWeak && (reading.status === 'mastered' || writing.status === 'mastered');
+    const isWeak =
+      onyomi.status === 'weak' ||
+      kunyomi.status === 'weak' ||
+      reading.status === 'weak' ||
+      writing.status === 'weak';
+
+    // A kanji is fully `mastered` (できた) ONLY when EVERY applicable dimension
+    // (On-yomi if available, Kun-yomi if available, and Writing if in curriculum) is mastered.
+    // Otherwise, if any dimension has been studied/mastered without being weak, it is `studied` (習得途中).
+    const requiredDimensions = [];
+    if (onyomi.hasItems) requiredDimensions.push(onyomi.status);
+    if (kunyomi.hasItems) requiredDimensions.push(kunyomi.status);
+    if (writing.hasItems) requiredDimensions.push(writing.status);
+
+    const isMastered =
+      !isWeak &&
+      requiredDimensions.length > 0 &&
+      requiredDimensions.every((st) => st === 'mastered');
     const isStudied =
-      isWeak || isMastered || reading.status === 'studied' || writing.status === 'studied';
+      isWeak ||
+      isMastered ||
+      onyomi.status !== 'unseen' ||
+      kunyomi.status !== 'unseen' ||
+      reading.status !== 'unseen' ||
+      writing.status !== 'unseen';
 
     const status = isWeak
       ? 'weak'
@@ -267,6 +288,9 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
         : isStudied
           ? 'studied'
           : 'unseen';
+
+    const masteredDimensionCount = requiredDimensions.filter((st) => st === 'mastered').length;
+    const totalDimensionCount = requiredDimensions.length;
 
     if (isStudied) studiedCount += 1;
     if (status === 'mastered') masteredCount += 1;
@@ -303,6 +327,8 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
       kunyomiStatus: kunyomi.status,
       kunyomiHasItems: kunyomi.hasItems,
       kunyomiWords: kunyomi.words,
+      masteredDimensionCount,
+      totalDimensionCount,
       wrongCount: reading.wrongCount + writing.wrongCount,
       hintCount: reading.hintCount + writing.hintCount,
       giveUpCount: reading.giveUpCount + writing.giveUpCount,
@@ -321,6 +347,14 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
     .filter((k) => k.status === 'weak')
     .sort((a, b) => b.weakScore - a.weakScore || a.char.localeCompare(b.char, 'ja'));
 
+  const inProgressKanji = kanji
+    .filter((k) => k.status === 'studied')
+    .sort(
+      (a, b) =>
+        b.masteredDimensionCount - a.masteredDimensionCount ||
+        a.char.localeCompare(b.char, 'ja')
+    );
+
   const masteredKanji = kanji.filter((k) => k.status === 'mastered');
 
   return {
@@ -330,12 +364,14 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
     mextTotal: mextChars.length,
     inCurriculumCount,
     studiedCount,
+    inProgressCount: inProgressKanji.length,
     masteredCount,
     weakCount,
     unseenCount,
     onyomiSummary,
     kunyomiSummary,
     weakKanji,
+    inProgressKanji,
     masteredKanji,
     kanji,
   };
@@ -352,6 +388,7 @@ export function buildKanjiCoverage(state) {
   const byGrade = {};
   let totalMext = 0;
   let totalStudied = 0;
+  let totalInProgress = 0;
   let totalMastered = 0;
   let totalWeak = 0;
   let totalInCurriculum = 0;
@@ -363,6 +400,7 @@ export function buildKanjiCoverage(state) {
     byGrade[g] = summary;
     totalMext += summary.mextTotal;
     totalStudied += summary.studiedCount;
+    totalInProgress += summary.inProgressCount;
     totalMastered += summary.masteredCount;
     totalWeak += summary.weakCount;
     totalInCurriculum += summary.inCurriculumCount;
@@ -379,6 +417,7 @@ export function buildKanjiCoverage(state) {
       mextTotal: totalMext,
       inCurriculumCount: totalInCurriculum,
       studiedCount: totalStudied,
+      inProgressCount: totalInProgress,
       masteredCount: totalMastered,
       weakCount: totalWeak,
       unseenCount: Math.max(0, totalMext - totalStudied),

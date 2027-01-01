@@ -42,6 +42,7 @@ import {
 } from './seasonalDecor.js';
 import { createLearnerSyncClient } from './learnerSyncClient.js';
 import { buildFamilyApiBase, parseFamilyRoute } from '../../src/domain/familySpace.js';
+import { formatVersionFooterText } from '../../src/data/buildVersion.js';
 import { isValidEventMode, resolveSeasonalEvent } from '../../src/domain/seasonalEvents.js';
 import { sanitizeUiPreferences } from '../../src/domain/uiPreferences.js';
 import { createParentGateChallenge, renderRewardsHubDrawer } from './rewardsHubDrawer.js';
@@ -4500,11 +4501,13 @@ function render(
     ${!isHomeView && showBuilderStudyBars ? renderSessionOrderBar(payload) : ''}
     ${mainStageHtml}
     ${
-      EMBED_MODE || !BUILDER_MODE
+      EMBED_MODE
         ? ''
-        : `<footer class="footer-attribution">
-             文部科学省 2020年度 学年別漢字配当表（小学1〜6年生・1,026字） · ${escapeHtml(payload.datasetMeta.strokeAttributionJa || payload.datasetMeta.strokeAttribution)}
-           </footer>`
+        : !BUILDER_MODE
+          ? `<footer class="site-version-footer" data-testid="site-version-footer">${escapeHtml(formatVersionFooterText({ lang: 'ja' }))}</footer>`
+          : `<footer class="footer-attribution">
+               文部科学省 2020年度 学年別漢字配当表（小学1〜6年生・1,026字） · ${escapeHtml(payload.datasetMeta.strokeAttributionJa || payload.datasetMeta.strokeAttribution)} · ${escapeHtml(formatVersionFooterText({ lang: 'ja' }))}
+             </footer>`
     }
   `;
 

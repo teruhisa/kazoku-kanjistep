@@ -265,15 +265,89 @@ export function renderSeasonalHeroCornerSvg(eventId) {
   }
 }
 
+const SEASONAL_BANNER_COPY_EN = Object.freeze({
+  'new-year': {
+    titleEn: 'First Sunrise · Mt. Fuji Mode',
+    subtitleEn: 'A crisp modern Japanese gold-leaf theme to start the year strong!',
+    badgeEn: 'New Year Goal: Daily Kanji!',
+  },
+  setsubun: {
+    titleEn: 'Setsubun · Good Fortune Mode',
+    subtitleEn: 'Chase away tricky kanji with lucky bean power!',
+    badgeEn: 'Good Luck In!',
+  },
+  'lunar-new-year': {
+    titleEn: 'Lunar New Year · Lantern Mode',
+    subtitleEn: 'Warm red & gold lanterns light up your new-year study!',
+    badgeEn: 'Happy Lunar New Year!',
+  },
+  valentine: {
+    titleEn: "Happy Valentine's Mode",
+    subtitleEn: 'Cozy strawberry-chocolate & ribbon accents for fun practice!',
+    badgeEn: 'Practice with Heart!',
+  },
+  hinamatsuri: {
+    titleEn: 'Hinamatsuri · Peach Blossom Mode',
+    subtitleEn: 'Pastel peach, white & fresh-green hues welcome spring!',
+    badgeEn: 'Spring Peach Festival',
+  },
+  sakura: {
+    titleEn: 'Sakura · New School Year Mode',
+    subtitleEn: 'Step up to new grade kanji alongside drifting cherry blossoms!',
+    badgeEn: 'Spring Step-Up!',
+  },
+  'kodomo-no-hi': {
+    titleEn: "Children's Day · Blue Sky Mode",
+    subtitleEn: 'Grow your kanji skills tall and strong like flying koinobori!',
+    badgeEn: 'Keep Growing Strong!',
+  },
+  tanabata: {
+    titleEn: 'Tanabata · Starry Sky Mode',
+    subtitleEn: 'Make a kanji wish beneath the sparkling Milky Way!',
+    badgeEn: 'Wish Upon a Star',
+  },
+  'summer-festival': {
+    titleEn: 'Summer Festival · Fireworks Mode',
+    subtitleEn: 'Pastel fireworks and fans make daily summer study fun!',
+    badgeEn: 'Summer Daily Challenge!',
+  },
+  otsukimi: {
+    titleEn: 'Otsukimi · Full Moon Mode',
+    subtitleEn: 'Calm autumn moonlight and sweet dango for focused study.',
+    badgeEn: 'Autumn Moon Study',
+  },
+  halloween: {
+    titleEn: 'Happy Halloween Mode',
+    subtitleEn: 'Smiling pumpkins and starry skies for Trick-or-Kanji!',
+    badgeEn: 'Trick or Kanji!',
+  },
+  christmas: {
+    titleEn: 'Merry Christmas Mode',
+    subtitleEn: 'Sparkling wreaths and holiday cheer for daily kanji goals!',
+    badgeEn: 'Holiday Kanji Cheer!',
+  },
+});
+
 /**
  * Slot 2: Renders the seasonal top strip placed directly above the Home Screen cards.
  */
-export function renderSeasonalTopBanner(event, { year = new Date().getFullYear(), previewLabel = '' } = {}) {
+export function renderSeasonalTopBanner(
+  event,
+  { year = new Date().getFullYear(), previewLabel = '', lang = 'ja' } = {}
+) {
   if (!event) return '';
-  const heading =
-    event.id === 'new-year' ? `${year}年 ${event.titleJa}` : event.titleJa;
+  const en = lang === 'en';
+  const enCopy = en ? SEASONAL_BANNER_COPY_EN[event.id] : null;
+  const heading = en && enCopy
+    ? event.id === 'new-year'
+      ? `${year} ${enCopy.titleEn}`
+      : enCopy.titleEn
+    : event.id === 'new-year'
+      ? `${year}年 ${event.titleJa}`
+      : event.titleJa;
+  const subtitle = en && enCopy ? enCopy.subtitleEn : event.subtitleJa;
   const iconSvg = renderSeasonalBannerIconSvg(event.id);
-  const badgeText = previewLabel || event.badgeJa;
+  const badgeText = previewLabel || (en && enCopy ? enCopy.badgeEn : event.badgeJa);
 
   return `
     <div class="se-top-banner se-theme-${escapeHtml(event.id)}" data-testid="seasonal-event-banner" data-seasonal-event="${escapeHtml(event.id)}">
@@ -281,7 +355,7 @@ export function renderSeasonalTopBanner(event, { year = new Date().getFullYear()
         ${iconSvg}
         <div class="se-top-banner-copy">
           <div class="se-top-banner-title">${escapeHtml(heading)}</div>
-          <div class="se-top-banner-sub">${escapeHtml(event.subtitleJa)}</div>
+          <div class="se-top-banner-sub">${escapeHtml(subtitle)}</div>
         </div>
       </div>
       <span class="se-top-banner-badge">${escapeHtml(badgeText)}</span>

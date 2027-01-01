@@ -72,7 +72,7 @@ test('Round 7: Kanji Coverage tracks all 1,026 MEXT kanji, studiedSteps persiste
   assert.equal(sdui0.kanjiCoverage.byGrade[5].mextTotal, 193);
   assert.equal(sdui0.kanjiCoverage.byGrade[6].mextTotal, 191);
 
-  // Answer card 1 cleanly -> mastered + studiedSteps recorded
+  // Answer card 1 cleanly -> partially mastered (reading done, writing/other readings still remaining => 習得途中)
   const exp1 = sdui0.card.readingExercise.expectedReading;
   state = applyCommand(state, 'submit_reading', { answer: exp1 });
   state = applyCommand(state, 'next_item', {});
@@ -82,9 +82,40 @@ test('Round 7: Kanji Coverage tracks all 1,026 MEXT kanji, studiedSteps persiste
 
   const hydrated = hydrateLearnerState(state);
   const cov = buildKanjiCoverage(hydrated);
-  assert.ok(cov.byGrade[1].masteredCount >= 1, 'Cleanly answered kanji must be mastered');
+  assert.ok(
+    cov.byGrade[1].inProgressCount >= 1 || cov.byGrade[1].masteredCount >= 1,
+    'Cleanly answered kanji must appear in 習得途中 (inProgress) or mastered'
+  );
   assert.ok(cov.byGrade[1].weakCount >= 1, 'Missed kanji must appear in weakKanji');
-  assert.ok(cov.byGrade[1].studiedCount >= 2, 'Studied count must include mastered and weak kanji');
+  assert.ok(cov.byGrade[1].studiedCount >= 2, 'Studied count must include in-progress, mastered, and weak kanji');
+
+  // Verify full mastery promotion: when ALL applicable dimensions (On + Kun + Writing) are mastered,
+  // a kanji moves from 習得途中 (studied) -> できた (mastered).
+  const fullState = {
+    ...hydrated,
+    masteredIds: {
+      'reading:g1-01': true, // 学校 (学 on)
+      'reading:g1-exp-088': true, // 学ぶ (学 kun)
+      'writing:g1-01': true, // 学 writing
+    },
+  };
+  const covFull = buildKanjiCoverage(fullState);
+  const gakuFull = covFull.byGrade[1].kanji.find((k) => k.char === '学');
+  assert.equal(gakuFull.status, 'mastered', '学 with On + Kun + Writing mastered must be fully mastered');
+  assert.equal(gakuFull.masteredDimensionCount, gakuFull.totalDimensionCount);
+
+  const partialState = {
+    ...hydrated,
+    masteredIds: {
+      'reading:g1-01': true, // 学校 (学 on only)
+      'writing:g1-01': true, // 学 writing
+    },
+  };
+  const covPartial = buildKanjiCoverage(partialState);
+  const gakuPartial = covPartial.byGrade[1].kanji.find((k) => k.char === '学');
+  assert.equal(gakuPartial.status, 'studied', '学 with On + Writing but unseen Kun must be 習得途中 (studied)');
+  assert.ok(covPartial.byGrade[1].inProgressKanji.some((k) => k.char === '学'));
+  assert.equal(covPartial.byGrade[1].masteredKanji.some((k) => k.char === '学'), false);
 
   for (const layoutOpt of PARENT_KANJI_LAYOUT_OPTIONS) {
     const html = renderParentKanjiCoverageView(cov, {

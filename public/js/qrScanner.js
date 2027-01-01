@@ -71,19 +71,23 @@ export function createQrScannerController() {
     return true;
   }
 
-  async function start({ videoEl, onDetected, onStatus, onError } = {}) {
+  async function start({ videoEl, onDetected, onStatus, onError, lang = 'ja' } = {}) {
     stop();
     const myToken = sessionToken;
+    const isEn = lang === 'en';
 
     if (!isCameraQrScanSupported()) {
-      const msg =
-        'このブラウザではアプリ内カメラQR読み取りに対応していません。iPhone/iPadの標準カメラでQRを読み取るか、URL・家族コードを入力欄に貼り付けてください。';
+      const msg = isEn
+        ? 'In-app camera QR scanning is not supported in this browser. Please scan with your iPhone/iPad Camera app, or paste the URL / family code below.'
+        : 'このブラウザではアプリ内カメラQR読み取りに対応していません。iPhone/iPadの標準カメラでQRを読み取るか、URL・家族コードを入力欄に貼り付けてください。';
       onError?.(msg);
       return { started: false, reason: 'unsupported', message: msg };
     }
 
     if (!videoEl) {
-      const msg = 'カメラ映像の表示先が見つかりませんでした。';
+      const msg = isEn
+        ? 'Could not find the camera video preview element.'
+        : 'カメラ映像の表示先が見つかりませんでした。';
       onError?.(msg);
       return { started: false, reason: 'no_video', message: msg };
     }
@@ -92,8 +96,9 @@ export function createQrScannerController() {
     try {
       detector = new globalThis.BarcodeDetector({ formats: ['qr_code'] });
     } catch {
-      const msg =
-        'QRコード検出機能が利用できません。標準カメラでQRを読み取るか、URLを入力欄に貼り付けてください。';
+      const msg = isEn
+        ? 'QR code detection is unavailable in this browser. Please use your device Camera app or paste the URL below.'
+        : 'QRコード検出機能が利用できません。標準カメラでQRを読み取るか、URLを入力欄に貼り付けてください。';
       onError?.(msg);
       return { started: false, reason: 'detector_unavailable', message: msg };
     }
@@ -102,7 +107,7 @@ export function createQrScannerController() {
     boundVideoEl = videoEl;
     let acquiredStream = null;
     try {
-      onStatus?.('カメラを起動しています…');
+      onStatus?.(isEn ? 'Starting camera…' : 'カメラを起動しています…');
       acquiredStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' } },
         audio: false,
@@ -113,8 +118,9 @@ export function createQrScannerController() {
       }
       starting = false;
       boundVideoEl = null;
-      const msg =
-        'カメラの許可が得られませんでした。カメラを許可するか、URL・家族コードを入力欄に貼り付けてください。';
+      const msg = isEn
+        ? 'Camera permission was denied. Please allow camera access or paste the URL / family code below.'
+        : 'カメラの許可が得られませんでした。カメラを許可するか、URL・家族コードを入力欄に貼り付けてください。';
       onError?.(msg);
       return { started: false, reason: 'permission_denied', message: msg };
     }
@@ -159,7 +165,11 @@ export function createQrScannerController() {
 
     starting = false;
     active = true;
-    onStatus?.('QRコードをカメラ枠の中央にかざしてください');
+    onStatus?.(
+      isEn
+        ? 'Point the camera at the QR code'
+        : 'QRコードをカメラ枠の中央にかざしてください'
+    );
 
     async function tick() {
       if (!active || myToken !== sessionToken || !boundVideoEl) return;

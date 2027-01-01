@@ -14,6 +14,7 @@ import {
   parseFamilyRoute,
 } from '../../src/domain/familySpace.js';
 import { renderQrCodeSvg } from '../../src/domain/qrCode.js';
+import { formatVersionFooterText } from '../../src/data/buildVersion.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
 import { buildMonthCalendar, toLocalDateKey } from '../../src/domain/streakCalendar.js';
 import {
@@ -47,10 +48,24 @@ import {
   renderSeasonalHeroCorner,
   renderSeasonalTopBanner,
 } from './seasonalDecor.js';
+import {
+  detectInitialUiLang,
+  EN_WEEKDAYS,
+  formatGradeLabel,
+  formatGradeShort,
+  formatMascotName,
+  formatMonthHeading,
+  formatRewardTitle,
+  formatSeasonalRange,
+  getSeasonalEventLabels,
+  JA_WEEKDAYS,
+  renderLanguageSwitcher,
+  saveUiLang,
+  subscribeUiLangCrossTab,
+} from './i18n.js';
 
 const rootEl = document.getElementById('parent-portal-root');
 const REWARD_ICON_OPTIONS = Object.freeze(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬']);
-const WEEKDAY_HEADERS = Object.freeze(['日', '月', '火', '水', '木', '金', '土']);
 
 const FAMILY_ROUTE = parseFamilyRoute(window.location.pathname, window.location.search);
 const FAMILY_ID = FAMILY_ROUTE.familyId;
@@ -61,16 +76,27 @@ const UI_PREFS_STORAGE_KEY = FAMILY_ID
 const PARENT_KEY_STORAGE_KEY = FAMILY_ID ? `jyouyou_kanji_learner.parentKey.v1:${FAMILY_ID}` : null;
 const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 
+let uiLang = detectInitialUiLang({ search: window.location?.search || '' });
+const isEn = () => uiLang === 'en';
+
+function applyDocumentTitle() {
+  if (typeof document === 'undefined') return;
+  document.title = isEn()
+    ? 'Parent Portal — Kazoku × KanjiStep'
+    : '保護者専用ポータル — かぞく×かんじステップ';
+}
+
 const qrScanner = createQrScannerController();
 const communityFeedbackModal = createCommunityFeedbackModal({
   getSubmitEndpoint: () => `${FAMILY_API_BASE}/community-feedback`,
   getParentKey: () => activeParentKey || '',
+  getLang: () => uiLang,
   getContext: () => ({
     sourcePage: 'parent',
     grade: stateStore?.getState()?.grade || null,
   }),
   onSubmitted: () => {
-    setToast('ご意見を送信しました！ありがとうございます。');
+    setToast(isEn() ? 'Feedback sent! Thank you.' : 'ご意見を送信しました！ありがとうございます。');
     updateFeedbackDock();
   },
 });
@@ -92,7 +118,11 @@ function renderSafeQrCodeSvg(text, opts) {
   try {
     return renderQrCodeSvg(text, opts);
   } catch {
-    return '<div style="padding:14px;font-size:12px;color:#991B1B;text-align:center;">URLが長すぎるためQRコードを生成できませんでした。下のURLをコピーしてご利用ください。</div>';
+    return `<div style="padding:14px;font-size:12px;color:#991B1B;text-align:center;">${
+      isEn()
+        ? 'The URL is too long to encode as a QR code. Please copy the URL below.'
+        : 'URLが長すぎるためQRコードを生成できませんでした。下のURLをコピーしてご利用ください。'
+    }</div>`;
   }
 }
 
@@ -113,7 +143,16 @@ let lastDeletedReward = null; // { icon, titleJa, cost }
 let isRefreshingSync = false;
 let copiedActionKey = '';
 let copiedResetTimer = null;
-let syncStatusLabel = FAMILY_ID ? 'クラウド同期OK' : '同期OK';
+let syncUpdatedAtIso = '';
+
+function getSyncStatusDisplay() {
+  const en = isEn();
+  if (syncUpdatedAtIso) {
+    const ts = formatIsoShort(syncUpdatedAtIso) || (en ? 'Latest' : '最新');
+    return `${FAMILY_ID ? (en ? 'Cloud Synced' : 'クラウド同期済み') : en ? 'Synced' : '同期済み'} (${ts})`;
+  }
+  return FAMILY_ID ? (en ? 'Cloud Sync OK' : 'クラウド同期OK') : en ? 'Sync OK' : '同期OK';
+}
 
 let familyNotFound = false;
 let familyName = '';
@@ -206,8 +245,10 @@ async function saveEventModePreference(nextMode, successMessage) {
     if (!res.ok || !data?.preferences) {
       errorMessage =
         res.status === 401 || res.status === 403
-          ? '保護者認証の有効期限が切れました。保護者URLから開き直してください。'
-          : data?.error || 'イベントモードの保存に失敗しました。';
+          ? isEn()
+            ? 'Parent authentication expired. Please reopen from your Parent Portal URL.'
+            : '保護者認証の有効期限が切れました。保護者URLから開き直してください。'
+          : data?.error || (isEn() ? 'Failed to save Event Mode.' : 'イベントモードの保存に失敗しました。');
       render();
       return false;
     }
@@ -222,7 +263,9 @@ async function saveEventModePreference(nextMode, successMessage) {
     return true;
   } catch {
     if (reqSeq !== eventModeSaveSeq) return false;
-    errorMessage = '通信エラーのためイベントモードを保存できませんでした。';
+    errorMessage = isEn()
+      ? 'Network error — could not save Event Mode.'
+      : '通信エラーのためイベントモードを保存できませんでした。';
     render();
     return false;
   }
@@ -265,14 +308,15 @@ function updateFeedbackDock() {
 }
 
 function renderFeedbackDockInner() {
+  const en = isEn();
   const parts = [];
   if (statusMessage) {
     parts.push(`
       <div class="pp-toast" role="status" aria-live="polite" data-testid="pp-toast">
         <span>${escapeHtml(statusMessage)}</span>
         <div class="pp-toast-actions">
-          ${lastDeletedReward ? '<button type="button" class="pp-toast-undo" data-action="pp-undo-delete-reward" data-testid="pp-undo-delete-reward">元に戻す</button>' : ''}
-          <button type="button" class="pp-toast-close" data-action="pp-dismiss-feedback" aria-label="通知を閉じる">✕</button>
+          ${lastDeletedReward ? `<button type="button" class="pp-toast-undo" data-action="pp-undo-delete-reward" data-testid="pp-undo-delete-reward">${en ? 'Undo' : '元に戻す'}</button>` : ''}
+          <button type="button" class="pp-toast-close" data-action="pp-dismiss-feedback" aria-label="${en ? 'Dismiss notification' : '通知を閉じる'}">✕</button>
         </div>
       </div>`);
   }
@@ -281,7 +325,7 @@ function renderFeedbackDockInner() {
       <div class="pp-error" role="alert" data-testid="pp-error">
         <span>${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</span>
         <div class="pp-toast-actions">
-          <button type="button" class="pp-toast-close" data-action="pp-dismiss-feedback" aria-label="エラーを閉じる">✕</button>
+          <button type="button" class="pp-toast-close" data-action="pp-dismiss-feedback" aria-label="${en ? 'Dismiss error' : 'エラーを閉じる'}">✕</button>
         </div>
       </div>`);
   }
@@ -298,15 +342,19 @@ function escapeCssAttr(val) {
 
 function updateCopyButtonsInPlace() {
   if (!rootEl) return;
+  const en = isEn();
   const labels = {
-    'kid-url': { sel: '[data-action="pp-copy-kid-url"]', idle: 'URLをコピー' },
-    'parent-url': { sel: '[data-action="pp-copy-parent-url"]', idle: '保護者URLをコピー' },
-    'family-id': { sel: '[data-action="pp-copy-family-id"]', idle: `家族コード (${FAMILY_ID || ''}) をコピー` },
-    'scanned-kid-url': { sel: '[data-action="pp-copy-scanned-kid-url"]', idle: 'このURLをコピー' },
+    'kid-url': { sel: '[data-action="pp-copy-kid-url"]', idle: en ? 'Copy URL' : 'URLをコピー' },
+    'parent-url': { sel: '[data-action="pp-copy-parent-url"]', idle: en ? 'Copy Parent URL' : '保護者URLをコピー' },
+    'family-id': {
+      sel: '[data-action="pp-copy-family-id"]',
+      idle: en ? `Copy Family Code (${FAMILY_ID || ''})` : `家族コード (${FAMILY_ID || ''}) をコピー`,
+    },
+    'scanned-kid-url': { sel: '[data-action="pp-copy-scanned-kid-url"]', idle: en ? 'Copy This URL' : 'このURLをコピー' },
   };
   for (const [key, cfg] of Object.entries(labels)) {
     const btn = rootEl.querySelector(cfg.sel);
-    if (btn) btn.textContent = copiedActionKey === key ? '✓ コピー済み' : cfg.idle;
+    if (btn) btn.textContent = copiedActionKey === key ? (en ? '✓ Copied' : '✓ コピー済み') : cfg.idle;
   }
 }
 
@@ -334,10 +382,12 @@ async function copyTextWithToast(text, label, actionKey = '') {
         updateCopyButtonsInPlace();
       }, 2200);
     }
-    setToast(`${label}をコピーしました！`);
+    setToast(isEn() ? `Copied ${label}!` : `${label}をコピーしました！`);
   } catch {
     clearFeedback();
-    errorMessage = `${label}のコピーに失敗しました。URL欄をタップしてコピーしてください。`;
+    errorMessage = isEn()
+      ? `Failed to copy ${label}. Please tap the URL box and copy manually.`
+      : `${label}のコピーに失敗しました。URL欄をタップしてコピーしてください。`;
   }
   updateFeedbackDock();
 }
@@ -357,9 +407,12 @@ function getParentAppFullUrl() {
 
 async function handleDeviceQrOrUrlInspect(rawInput) {
   const trimmed = String(rawInput ?? '').trim();
+  const en = isEn();
   clearFeedback();
   if (!trimmed) {
-    errorMessage = 'QRコードを読み取るか、こども用URLまたは家族コードを入力してください。';
+    errorMessage = en
+      ? 'Please scan a QR code or enter a kid URL / 16-character family code.'
+      : 'QRコードを読み取るか、こども用URLまたは家族コードを入力してください。';
     render();
     return;
   }
@@ -369,7 +422,9 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
     try {
       const res = await fetch(`/api/f/${parsed.familyId}/info`, { cache: 'no-store' });
       if (!res.ok) {
-        errorMessage = '読み取った家族スペースは見つかりませんでした。QRコードやURLをご確認ください。';
+        errorMessage = en
+          ? 'That family space was not found. Please check the QR code or URL.'
+          : '読み取った家族スペースは見つかりませんでした。QRコードやURLをご確認ください。';
         scannedDeviceTarget = null;
         render();
         return;
@@ -405,11 +460,17 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
         hasParentKey: Boolean(savedKey),
         role: parsed.role || 'kid',
       };
-      setToast(`家族スペース（${info?.familyName || parsed.familyId}）を読み取りました！`);
+      setToast(
+        en
+          ? `Loaded family space (${info?.familyName || parsed.familyId})!`
+          : `家族スペース（${info?.familyName || parsed.familyId}）を読み取りました！`
+      );
       render();
       return;
     } catch {
-      errorMessage = '家族情報の確認に失敗しました。通信状況をご確認ください。';
+      errorMessage = en
+        ? 'Could not verify family info. Please check your internet connection.'
+        : '家族情報の確認に失敗しました。通信状況をご確認ください。';
       render();
       return;
     }
@@ -428,21 +489,24 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
     if (safePath) {
       const normalizedUrl = asUrl.toString();
       if (new TextEncoder().encode(normalizedUrl).length > MAX_QR_UTF8_BYTES) {
-        errorMessage = 'URLが長すぎるためQRコードに変換できません（213バイト以内にしてください）。';
+        errorMessage = en
+          ? 'URL is too long for a QR code (must be <= 213 bytes).'
+          : 'URLが長すぎるためQRコードに変換できません（213バイト以内にしてください）。';
         scannedDeviceTarget = null;
         render();
         return;
       }
       scannedDeviceTarget = {
         familyId: null,
-        familyName: 'ローカル接続URL',
+        familyName: null,
+        isLocalUrl: true,
         kidUrl: normalizedUrl,
         kidPath: `${asUrl.pathname}${asUrl.search}`,
         parentPath: null,
         hasParentKey: false,
         role: 'kid',
       };
-      setToast('こども用URLを読み取りました！');
+      setToast(en ? 'Loaded Kid URL!' : 'こども用URLを読み取りました！');
       render();
       return;
     }
@@ -450,16 +514,21 @@ async function handleDeviceQrOrUrlInspect(rawInput) {
     // not a valid URL
   }
 
-  errorMessage = '有効な家族URL・QRコードまたは16文字の家族コードではありません。';
+  errorMessage = en
+    ? 'That is not a valid family URL, QR code, or 16-character family code.'
+    : '有効な家族URL・QRコードまたは16文字の家族コードではありません。';
   scannedDeviceTarget = null;
   render();
 }
 
 async function handleUnlockWithInput(rawInput) {
   errorMessage = '';
+  const en = isEn();
   const trimmed = String(rawInput ?? '').trim();
   if (!trimmed) {
-    errorMessage = '保護者用URLまたはQRコードを読み取ってください。';
+    errorMessage = en
+      ? 'Please enter your Parent Portal URL or scan its QR code.'
+      : '保護者用URLまたはQRコードを読み取ってください。';
     render();
     return;
   }
@@ -479,7 +548,9 @@ async function handleUnlockWithInput(rawInput) {
   }
 
   if (!candidateKey) {
-    errorMessage = '保護者用のカギ（?k=...）が含まれていません。保護者専用ポータルのQRまたはURLを使ってください。';
+    errorMessage = en
+      ? 'Missing parent key (?k=...). Please use the Parent Portal QR code or full URL.'
+      : '保護者用のカギ（?k=...）が含まれていません。保護者専用ポータルのQRまたはURLを使ってください。';
     render();
     return;
   }
@@ -492,7 +563,9 @@ async function handleUnlockWithInput(rawInput) {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.verified) {
-      errorMessage = '保護者用のカギが一致しませんでした。正しい保護者専用URLをご確認ください。';
+      errorMessage = en
+        ? 'Parent key did not match. Please double-check your Parent Portal URL.'
+        : '保護者用のカギが一致しませんでした。正しい保護者専用URLをご確認ください。';
       render();
       return;
     }
@@ -510,10 +583,12 @@ async function handleUnlockWithInput(rawInput) {
     parentAuthorized = true;
     lockScannerOpen = false;
     qrScanner.stop();
-    setToast('保護者専用ポータルのロックを解除しました。');
+    setToast(en ? 'Parent Portal unlocked.' : '保護者専用ポータルのロックを解除しました。');
     await initAuthorizedPortal();
   } catch {
-    errorMessage = '認証の確認に失敗しました。通信状況をご確認ください。';
+    errorMessage = en
+      ? 'Could not verify parent key. Please check your connection.'
+      : '認証の確認に失敗しました。通信状況をご確認ください。';
     render();
   }
 }
@@ -539,13 +614,14 @@ function dispatchParentCommand(command, args = {}, successMsg = '', { undoReward
     render();
     return true;
   } catch (err) {
-    errorMessage = err?.message || '操作に失敗しました。';
+    errorMessage = err?.message || (isEn() ? 'Action failed.' : '操作に失敗しました。');
     render();
     return false;
   }
 }
 
 function renderProgressTab(payload) {
+  const en = isEn();
   const daily = payload.dailySessions || { sessionsCompletedToday: 0, limit: 4 };
   const streak = payload.streakCalendar?.stats || { currentStreak: 0, longestStreak: 0, totalStudiedDays: 0 };
   const rewards = payload.rewards || { coins: 0, lifetimeCoins: 0, spentCoins: 0 };
@@ -559,46 +635,81 @@ function renderProgressTab(payload) {
 
   return `
     <div class="pp-card" data-testid="pp-progress-overview">
-      <h2>${renderAppIcon('chart', { size: 22 })} お子さまの学習進捗サマリー</h2>
+      <h2>${renderAppIcon('chart', { size: 22 })} ${en ? "Child's Learning Progress Summary" : 'お子さまの学習進捗サマリー'}</h2>
       <div class="pp-kpi-grid">
         <div class="pp-kpi">
-          <div class="pp-kpi-label">きょうの学習回数</div>
-          <div class="pp-kpi-val">${daily.sessionsCompletedToday} / ${daily.limit} <small style="font-size:13px;font-weight:700;">回</small></div>
-          <div class="pp-kpi-sub">${daily.dailyLimitReached ? '本日の上限まで完了！' : `あと ${daily.remainingSessionsToday} 回練習できます`}</div>
+          <div class="pp-kpi-label">${en ? "Today's Sessions" : 'きょうの学習回数'}</div>
+          <div class="pp-kpi-val">${daily.sessionsCompletedToday} / ${daily.limit} ${en ? '' : '<small style="font-size:13px;font-weight:700;">回</small>'}</div>
+          <div class="pp-kpi-sub">${
+            daily.dailyLimitReached
+              ? en
+                ? "Daily goal complete!"
+                : '本日の上限まで完了！'
+              : en
+                ? `${daily.remainingSessionsToday} left today`
+                : `あと ${daily.remainingSessionsToday} 回練習できます`
+          }</div>
         </div>
         <div class="pp-kpi">
-          <div class="pp-kpi-label">連続学習日数</div>
-          <div class="pp-kpi-val">${renderAppIcon('flame', { size: 22 })} ${streak.currentStreak}日</div>
-          <div class="pp-kpi-sub">最長 ${streak.longestStreak}日・合計 ${streak.totalStudiedDays}日</div>
+          <div class="pp-kpi-label">${en ? 'Study Streak' : '連続学習日数'}</div>
+          <div class="pp-kpi-val">${renderAppIcon('flame', { size: 22 })} ${streak.currentStreak}${en ? 'd' : '日'}</div>
+          <div class="pp-kpi-sub">${
+            en
+              ? `Best ${streak.longestStreak}d · Total ${streak.totalStudiedDays}d`
+              : `最長 ${streak.longestStreak}日・合計 ${streak.totalStudiedDays}日`
+          }</div>
         </div>
         <div class="pp-kpi">
-          <div class="pp-kpi-label">保有コイン</div>
+          <div class="pp-kpi-label">${en ? 'Reward Coins' : '保有コイン'}</div>
           <div class="pp-kpi-val">${coinIcon} ${rewards.coins}</div>
-          <div class="pp-kpi-sub">累計 ${rewards.lifetimeCoins}・交換済 ${rewards.spentCoins}</div>
+          <div class="pp-kpi-sub">${
+            en
+              ? `Earned ${rewards.lifetimeCoins} · Redeemed ${rewards.spentCoins}`
+              : `累計 ${rewards.lifetimeCoins}・交換済 ${rewards.spentCoins}`
+          }</div>
         </div>
         <div class="pp-kpi">
-          <div class="pp-kpi-label">要復習（にがて）</div>
-          <div class="pp-kpi-val" style="color:${cov.totals.weakCount > 0 ? '#B91C1C' : '#15803D'};">${cov.totals.weakCount}字</div>
-          <div class="pp-kpi-sub">れんしゅうリスト ${bankAll.activeCount}問（読${bankAll.readingCount}・書${bankAll.writingCount}）</div>
+          <div class="pp-kpi-label">${en ? 'Needs Review' : '要復習（にがて）'}</div>
+          <div class="pp-kpi-val" style="color:${cov.totals.weakCount > 0 ? '#B91C1C' : '#15803D'};">${cov.totals.weakCount}${en ? '' : '字'}</div>
+          <div class="pp-kpi-sub">${
+            en
+              ? `Practice Bank: ${bankAll.activeCount} (R ${bankAll.readingCount} · W ${bankAll.writingCount})`
+              : `れんしゅうリスト ${bankAll.activeCount}問（読${bankAll.readingCount}・書${bankAll.writingCount}）`
+          }</div>
         </div>
       </div>
 
-      <h3 style="margin:14px 0 8px;font-size:14.5px;color:#0F172A;">${renderAppIcon('grad-cap', { size: 19 })} 学年別の必修漢字 進捗（文科省 全1,026字）</h3>
+      <h3 style="margin:14px 0 8px;font-size:14.5px;color:#0F172A;">${renderAppIcon('grad-cap', { size: 19 })} ${
+        en ? 'MEXT Elementary Kanji Progress by Grade (1,026 Kanji)' : '学年別の必修漢字 進捗（文科省 全1,026字）'
+      }</h3>
       <div class="pp-grade-progress-list">
         ${[1, 2, 3, 4, 5, 6]
           .map((g) => {
             const gd = cov.byGrade[g];
             const pct = gd.mextTotal > 0 ? Math.round((gd.studiedCount / gd.mextTotal) * 100) : 0;
+            const inProg = gd.inProgressCount ?? (gd.inProgressKanji || []).length;
             return `
               <div class="pp-grade-prog-card ${g === activeGrade ? 'is-active' : ''}">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                  <strong>${escapeHtml(gd.labelJa)} ${g === activeGrade ? '<span style="font-size:11px;color:#1D4ED8;">（学習中）</span>' : ''}</strong>
-                  <span style="font-size:12px;font-weight:700;color:#475569;">出題 ${gd.studiedCount} / ${gd.mextTotal}字 (${pct}%)</span>
+                  <strong>${escapeHtml(formatGradeLabel(g, uiLang))} ${
+                    g === activeGrade
+                      ? `<span style="font-size:11px;color:#1D4ED8;">${en ? '(Active)' : '（学習中）'}</span>`
+                      : ''
+                  }</strong>
+                  <span style="font-size:12px;font-weight:700;color:#475569;">${
+                    en
+                      ? `Studied ${gd.studiedCount} / ${gd.mextTotal} (${pct}%)`
+                      : `出題 ${gd.studiedCount} / ${gd.mextTotal}字 (${pct}%)`
+                  }</span>
                 </div>
                 <div class="pp-prog-bar"><div class="pp-prog-fill" style="width:${pct}%"></div></div>
                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;">
-                  <span>できた ${gd.masteredCount}字・にがて <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}字</strong></span>
-                  <button type="button" class="mini-btn" data-action="jump-kanji-grade" data-grade="${g}">漢字一覧を見る →</button>
+                  <span>${
+                    en
+                      ? `Mastered ${gd.masteredCount} · In Progress ${inProg} · Weak <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}</strong>`
+                      : `できた ${gd.masteredCount}字・途中 ${inProg}字・にがて <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}字</strong>`
+                  }</span>
+                  <button type="button" class="mini-btn" data-action="jump-kanji-grade" data-grade="${g}">${en ? 'View Kanji →' : '漢字一覧を見る →'}</button>
                 </div>
               </div>`;
           })
@@ -608,12 +719,20 @@ function renderProgressTab(payload) {
 
     <div class="pp-card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-        <h2 style="margin:0;">${renderAppIcon('warning', { size: 22 })} いまの学年（小${activeGrade}）のにがて漢字ピックアップ</h2>
-        <button type="button" class="btn btn-primary" data-action="switch-pp-tab" data-tab="kanji">詳しい漢字リストを開く →</button>
+        <h2 style="margin:0;">${renderAppIcon('warning', { size: 22 })} ${
+          en
+            ? `Needs Review Spotlight (${formatGradeLabel(activeGrade, 'en')})`
+            : `いまの学年（小${activeGrade}）のにがて漢字ピックアップ`
+        }</h2>
+        <button type="button" class="btn btn-primary" data-action="switch-pp-tab" data-tab="kanji">${en ? 'Open Full Kanji List →' : '詳しい漢字リストを開く →'}</button>
       </div>
       ${
         topWeak.length === 0
-          ? `<p style="margin:0;color:#166534;font-weight:700;">${renderAppIcon('sparkle', { size: 18 })} 小${activeGrade}のにがて漢字はありません！</p>`
+          ? `<p style="margin:0;color:#166534;font-weight:700;">${renderAppIcon('sparkle', { size: 18 })} ${
+              en
+                ? `No tricky kanji in ${formatGradeLabel(activeGrade, 'en')}!`
+                : `小${activeGrade}のにがて漢字はありません！`
+            }</p>`
           : `<div style="display:flex;flex-wrap:wrap;gap:8px;">
                ${topWeak
                  .map(
@@ -622,7 +741,7 @@ function renderProgressTab(payload) {
                    <span class="pk-weak-char">${escapeHtml(k.char)}</span>
                    <div class="pk-weak-meta">
                      <strong>${escapeHtml(k.vocab || k.char)}</strong>
-                     <small>${escapeHtml(k.readingJa || '')}</small>
+                     <small>${escapeHtml(k.readingJa || '')}${en && k.meaningEn ? ` · ${escapeHtml(k.meaningEn)}` : ''}</small>
                    </div>
                  </button>`
                  )
@@ -633,6 +752,7 @@ function renderProgressTab(payload) {
 }
 
 function renderRewardsTab(payload) {
+  const en = isEn();
   const rewards = payload.rewards;
   const coins = rewards.coins || 0;
   const coinIcon = renderCoinIconMarkup(uiPrefs.coinIconStyle || DEFAULT_COIN_ICON_STYLE, { size: 18 });
@@ -641,11 +761,15 @@ function renderRewardsTab(payload) {
     <div class="pp-card" data-testid="pp-rewards-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
         <div>
-          <h2 style="margin:0;">${renderAppIcon('gift', { size: 22 })} ごほうび交換・ショップ管理</h2>
-          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">保護者専用ポータルのため、確認なしでそのまま承認・編集できます。</p>
+          <h2 style="margin:0;">${renderAppIcon('gift', { size: 22 })} ${en ? 'Reward Exchange & Shop' : 'ごほうび交換・ショップ管理'}</h2>
+          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${
+            en
+              ? 'Approve rewards directly here — your child’s screen will play a coin celebration animation automatically.'
+              : '保護者専用ポータルのため、確認なしでそのまま承認・編集できます。'
+          }</p>
         </div>
         <div style="font-size:20px;font-weight:900;display:flex;align-items:center;gap:6px;background:#FEF9C3;border:1.5px solid #F59E0B;border-radius:12px;padding:8px 14px;">
-          ${coinIcon} <span>${coins} コイン</span>
+          ${coinIcon} <span>${coins} ${en ? 'Coins' : 'コイン'}</span>
         </div>
       </div>
 
@@ -654,13 +778,14 @@ function renderRewardsTab(payload) {
           .map((item) => {
             const canAfford = coins >= item.cost;
             const missing = Math.max(0, item.cost - coins);
+            const displayTitle = formatRewardTitle(item, uiLang);
             return `
               <div class="reward-card ${canAfford ? 'affordable' : ''}" data-testid="pp-reward-card-${escapeHtml(item.id)}">
                 <div class="reward-card-left">
                   <span class="reward-icon" aria-hidden="true">${renderRewardIcon(item.icon, { size: 32 })}</span>
                   <div>
-                    <div class="reward-title-ja">${escapeHtml(item.titleJa)}</div>
-                    <div class="reward-cost-pill">${coinIcon} ${item.cost} コイン</div>
+                    <div class="reward-title-ja">${escapeHtml(displayTitle)}</div>
+                    <div class="reward-cost-pill">${coinIcon} ${item.cost} ${en ? 'Coins' : 'コイン'}</div>
                   </div>
                 </div>
                 <div class="reward-card-actions">
@@ -669,13 +794,13 @@ function renderRewardsTab(payload) {
                     data-action="pp-redeem-reward"
                     data-reward-id="${escapeHtml(item.id)}"
                     ${canAfford ? '' : 'disabled'}>
-                    ${canAfford ? `${renderAppIcon('gift', { size: 17 })} 交換する` : `あと ${missing}`}
+                    ${canAfford ? `${renderAppIcon('gift', { size: 17 })} ${en ? 'Redeem' : '交換する'}` : en ? `Need ${missing}` : `あと ${missing}`}
                   </button>
                   <button type="button"
                     class="mini-btn reward-delete-btn"
                     data-action="pp-delete-reward"
                     data-reward-id="${escapeHtml(item.id)}"
-                    aria-label="${escapeHtml(item.titleJa)}を削除">✕</button>
+                    aria-label="${escapeHtml(en ? `Delete ${displayTitle}` : `${displayTitle}を削除`)}">✕</button>
                 </div>
               </div>`;
           })
@@ -683,32 +808,32 @@ function renderRewardsTab(payload) {
       </div>
 
       <form class="add-reward-form" data-action="pp-add-reward" style="margin-top:16px;" autocomplete="off">
-        <div class="add-reward-title">${renderAppIcon('plus', { size: 18 })} オリジナルのごほうびを追加</div>
+        <div class="add-reward-title">${renderAppIcon('plus', { size: 18 })} ${en ? 'Add a Custom Reward' : 'オリジナルのごほうびを追加'}</div>
         <div class="add-reward-fields">
-          <select class="reward-icon-select" name="icon" aria-label="アイコン">
+          <select class="reward-icon-select" name="icon" aria-label="${en ? 'Icon' : 'アイコン'}">
             ${REWARD_ICON_OPTIONS.map((ic) => `<option value="${ic}">${ic}</option>`).join('')}
           </select>
-          <input type="text" name="titleJa" placeholder="例：アイスクリーム・ゲーム15分" aria-label="ごほうびの名前" maxlength="40" required />
+          <input type="text" name="titleJa" placeholder="${en ? 'e.g. Ice cream · 15 min game time' : '例：アイスクリーム・ゲーム15分'}" aria-label="${en ? 'Reward name' : 'ごほうびの名前'}" maxlength="40" required />
           <label class="pp-cost-field">
-            <input type="number" name="cost" min="1" max="9999" value="40" aria-label="必要なコイン枚数" required />
-            <span>コイン</span>
+            <input type="number" name="cost" min="1" max="9999" value="40" aria-label="${en ? 'Coin cost' : '必要なコイン枚数'}" required />
+            <span>${en ? 'Coins' : 'コイン'}</span>
           </label>
-          <button type="submit" class="btn btn-primary">追加する</button>
+          <button type="submit" class="btn btn-primary">${en ? 'Add' : '追加する'}</button>
         </div>
       </form>
 
       ${
         rewards.redemptions?.length
           ? `<div style="margin-top:16px;">
-               <h3 style="margin:0 0 8px;font-size:14px;">${renderAppIcon('history', { size: 18 })} さいきんの交換履歴</h3>
+               <h3 style="margin:0 0 8px;font-size:14px;">${renderAppIcon('history', { size: 18 })} ${en ? 'Recent Redemptions' : 'さいきんの交換履歴'}</h3>
                <ul class="redemption-list">
                  ${rewards.redemptions
                    .slice(0, 10)
                    .map(
                      (r) => `
                    <li>
-                     <span>${renderRewardIcon(r.icon, { size: 20 })} <strong>${escapeHtml(r.titleJa)}</strong></span>
-                     <span class="redemption-cost">-${r.cost} コイン</span>
+                     <span>${renderRewardIcon(r.icon, { size: 20 })} <strong>${escapeHtml(formatRewardTitle(r, uiLang))}</strong></span>
+                     <span class="redemption-cost">-${r.cost} ${en ? 'Coins' : 'コイン'}</span>
                      <span class="redemption-date">${escapeHtml(formatIsoShort(r.redeemedAt))}</span>
                    </li>`
                    )
@@ -721,6 +846,7 @@ function renderRewardsTab(payload) {
 }
 
 function renderCalendarTab(payload) {
+  const en = isEn();
   const streak = payload.streakCalendar;
   const stats = streak.stats;
   const monthGrid = buildMonthCalendar(streak.studyHistory, {
@@ -728,6 +854,7 @@ function renderCalendarTab(payload) {
     month: calendarMonth,
     todayDateKey: streak.todayDateKey,
   });
+  const weekdays = en ? EN_WEEKDAYS : JA_WEEKDAYS;
 
   const [todayYear, todayMonth] = String(streak.todayDateKey || toLocalDateKey())
     .split('-')
@@ -736,50 +863,61 @@ function renderCalendarTab(payload) {
 
   return `
     <div class="pp-card" data-testid="pp-calendar-panel">
-      <h2>${renderAppIcon('calendar', { size: 22 })} 学習カレンダー＆連続学習記録</h2>
+      <h2>${renderAppIcon('calendar', { size: 22 })} ${en ? 'Study Calendar & Streaks' : '学習カレンダー＆連続学習記録'}</h2>
       <div class="pp-cal-kpi-grid">
         <div class="pp-kpi">
-          <div class="pp-kpi-label">連続学習</div>
-          <div class="pp-kpi-val">${renderAppIcon('flame', { size: 20 })} ${stats.currentStreak}日</div>
+          <div class="pp-kpi-label">${en ? 'Current Streak' : '連続学習'}</div>
+          <div class="pp-kpi-val">${renderAppIcon('flame', { size: 20 })} ${stats.currentStreak}${en ? 'd' : '日'}</div>
         </div>
         <div class="pp-kpi">
-          <div class="pp-kpi-label">最長記録</div>
-          <div class="pp-kpi-val">${renderAppIcon('trophy', { size: 20 })} ${stats.longestStreak}日</div>
+          <div class="pp-kpi-label">${en ? 'Best Streak' : '最長記録'}</div>
+          <div class="pp-kpi-val">${renderAppIcon('trophy', { size: 20 })} ${stats.longestStreak}${en ? 'd' : '日'}</div>
         </div>
         <div class="pp-kpi">
-          <div class="pp-kpi-label">合計学習日</div>
-          <div class="pp-kpi-val">${renderAppIcon('calendar', { size: 20 })} ${stats.totalStudiedDays}日</div>
+          <div class="pp-kpi-label">${en ? 'Total Study Days' : '合計学習日'}</div>
+          <div class="pp-kpi-val">${renderAppIcon('calendar', { size: 20 })} ${stats.totalStudiedDays}${en ? 'd' : '日'}</div>
         </div>
       </div>
 
       <div class="cal-header-row">
-        <button type="button" class="mini-btn" data-action="pp-cal-prev" data-testid="pp-cal-prev-btn">← まえの月</button>
+        <button type="button" class="mini-btn" data-action="pp-cal-prev" data-testid="pp-cal-prev-btn">${en ? '← Prev Month' : '← まえの月'}</button>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;">
-          <strong>${monthGrid.year}年 ${monthGrid.month}月</strong>
-          ${isCurrentMonth ? '' : '<button type="button" class="mini-btn" data-action="pp-cal-today" data-testid="pp-cal-today-btn">今月へ戻る</button>'}
+          <strong>${escapeHtml(formatMonthHeading(monthGrid.year, monthGrid.month, uiLang))}</strong>
+          ${isCurrentMonth ? '' : `<button type="button" class="mini-btn" data-action="pp-cal-today" data-testid="pp-cal-today-btn">${en ? 'This Month' : '今月へ戻る'}</button>`}
         </div>
-        <button type="button" class="mini-btn" data-action="pp-cal-next" data-testid="pp-cal-next-btn">つぎの月 →</button>
+        <button type="button" class="mini-btn" data-action="pp-cal-next" data-testid="pp-cal-next-btn">${en ? 'Next Month →' : 'つぎの月 →'}</button>
       </div>
       <div class="cal-legend" style="margin-bottom:8px;">
-        <span class="cal-legend-item"><span class="legend-dot studied"></span>学習した日 (${monthGrid.summary?.studiedDays || 0})</span>
-        <span class="cal-legend-item"><span class="legend-dot skipped"></span>おやすみの日 (${monthGrid.summary?.skippedDays || 0})</span>
+        <span class="cal-legend-item"><span class="legend-dot studied"></span>${en ? 'Studied' : '学習した日'} (${monthGrid.summary?.studiedDays || 0})</span>
+        <span class="cal-legend-item"><span class="legend-dot skipped"></span>${en ? 'Skipped' : 'おやすみの日'} (${monthGrid.summary?.skippedDays || 0})</span>
       </div>
       <div class="cal-grid" data-testid="pp-calendar-grid">
-        ${WEEKDAY_HEADERS.map((w) => `<div class="cal-weekday">${w}</div>`).join('')}
+        ${weekdays.map((w) => `<div class="cal-weekday">${w}</div>`).join('')}
         ${(monthGrid.weeks || [])
           .flat()
           .map((cell) => {
             if (!cell || !cell.inMonth) return '<div class="cal-cell empty"></div>';
             const badge =
               cell.status === 'studied'
-                ? renderAppIcon('hanamaru', { size: 20, label: '学習した日' })
+                ? renderAppIcon('hanamaru', { size: 20, label: en ? 'Studied day' : '学習した日' })
                 : cell.status === 'skipped'
                   ? '—'
                   : cell.isToday
-                    ? '今日'
+                    ? en
+                      ? 'Today'
+                      : '今日'
                     : '';
-            const statusText =
-              cell.status === 'studied'
+            const statusText = en
+              ? cell.status === 'studied'
+                ? `Studied${cell.sessionsCompleted ? ` (${cell.sessionsCompleted} sessions)` : ''}`
+                : cell.status === 'skipped'
+                  ? 'Skipped'
+                  : cell.isToday
+                    ? 'Today'
+                    : cell.status === 'future'
+                      ? 'Upcoming'
+                      : 'No record'
+              : cell.status === 'studied'
                 ? `学習ずみ${cell.sessionsCompleted ? `（${cell.sessionsCompleted}回）` : ''}`
                 : cell.status === 'skipped'
                   ? 'おやすみ'
@@ -788,7 +926,9 @@ function renderCalendarTab(payload) {
                     : cell.status === 'future'
                       ? '未到来'
                       : '記録なし';
-            const cellLabel = `${monthGrid.year}年${monthGrid.month}月${cell.day}日：${statusText}`;
+            const cellLabel = en
+              ? `${monthGrid.year}-${String(monthGrid.month).padStart(2, '0')}-${String(cell.day).padStart(2, '0')}: ${statusText}`
+              : `${monthGrid.year}年${monthGrid.month}月${cell.day}日：${statusText}`;
             return `
               <div class="cal-cell status-${escapeHtml(cell.status)} ${cell.isToday ? 'is-today' : ''}" title="${escapeHtml(cellLabel)}" aria-label="${escapeHtml(cellLabel)}">
                 <span class="cal-day-num">${cell.day}</span>
@@ -801,18 +941,23 @@ function renderCalendarTab(payload) {
 }
 
 function renderSettingsTab(payload) {
+  const en = isEn();
   const activeGrade = payload.preferences?.grade || 1;
   const hand = payload.preferences?.handPreference || 'right';
   const pencilOnly = Boolean(payload.preferences?.pencilOnly);
   const includeLowerGrades = payload.preferences?.includeLowerGrades !== false;
   const companionMode = payload.preferences?.companionMode || 'cat';
-  const catName = uiPrefs.catName || 'もこ';
-  const corgiName = uiPrefs.corgiName || 'こむぎ';
+  const catName = formatMascotName('cat', uiPrefs, uiLang);
+  const corgiName = formatMascotName('corgi', uiPrefs, uiLang);
 
   return `
     <div class="pp-card" data-testid="pp-settings-panel">
-      <h2>${renderAppIcon('grad-cap', { size: 22 })} 学年の変更（小学1〜6年生）</h2>
-      <p style="margin:0 0 12px;font-size:13px;color:#475569;">ここで選んだ学年がお子さまの学習アプリに反映されます。</p>
+      <h2>${renderAppIcon('grad-cap', { size: 22 })} ${en ? 'Select Grade (Elementary Grades 1–6)' : '学年の変更（小学1〜6年生）'}</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:#475569;">${
+        en
+          ? "Changes sync directly to your child's study app."
+          : 'ここで選んだ学年がお子さまの学習アプリに反映されます。'
+      }</p>
       <div class="parent-grade-grid">
         ${payload.grades
           .map(
@@ -824,12 +969,12 @@ function renderSettingsTab(payload) {
             data-testid="pp-grade-btn-${g.grade}"
             aria-pressed="${g.grade === activeGrade ? 'true' : 'false'}">
             <div class="parent-grade-top">
-              <span class="parent-grade-short">${escapeHtml(g.shortJa)}</span>
-              <span class="parent-grade-count">${g.mextKanjiCount}字</span>
+              <span class="parent-grade-short">${escapeHtml(formatGradeShort(g.grade, uiLang))}</span>
+              <span class="parent-grade-count">${g.mextKanjiCount}${en ? ' kanji' : '字'}</span>
             </div>
-            <div class="parent-grade-label">${escapeHtml(g.labelJa)}</div>
+            <div class="parent-grade-label">${escapeHtml(formatGradeLabel(g.grade, uiLang))}</div>
             <div class="parent-grade-meta">
-              <span>${g.grade === activeGrade ? `${renderAppIcon('check', { size: 15 })} 選択中` : 'えらぶ'}</span>
+              <span>${g.grade === activeGrade ? `${renderAppIcon('check', { size: 15 })} ${en ? 'Active' : '選択中'}` : en ? 'Select' : 'えらぶ'}</span>
               ${g.bankActiveCount > 0 ? `<span class="parent-grade-bank">${renderAppIcon('star', { size: 14 })} ${g.bankActiveCount}</span>` : ''}
             </div>
           </button>`
@@ -839,11 +984,15 @@ function renderSettingsTab(payload) {
     </div>
 
     <div class="pp-card" data-testid="pp-companion-settings">
-      <h2>${renderAppIcon('paw', { size: 22 })} なかまマスコット設定</h2>
+      <h2>${renderAppIcon('paw', { size: 22 })} ${en ? 'Study Mascot Companion' : 'なかまマスコット設定'}</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#475569;">
-        お子さまの学習画面を応援するマスコットをタップして選びます（お子さま画面では切り替え不可）。
+        ${
+          en
+            ? "Choose the companion that cheers your child on while studying (locked on the child's screen)."
+            : 'お子さまの学習画面を応援するマスコットをタップして選びます（お子さま画面では切り替え不可）。'
+        }
       </p>
-      <div class="pp-mascot-grid" role="group" aria-label="マスコット設定">
+      <div class="pp-mascot-grid" role="group" aria-label="${en ? 'Mascot companion' : 'マスコット設定'}">
         <button type="button"
           class="pp-mascot-cta is-cat ${companionMode === 'cat' ? 'active' : ''}"
           data-action="pp-set-companion"
@@ -852,7 +1001,7 @@ function renderSettingsTab(payload) {
           aria-pressed="${companionMode === 'cat' ? 'true' : 'false'}">
           <span class="pp-mascot-avatar-stage" aria-hidden="true">${renderChubbyCatSvg('study')}</span>
           <span class="pp-mascot-cta-name">${escapeHtml(catName)}</span>
-          <span class="pp-mascot-cta-pill">${companionMode === 'cat' ? `${renderAppIcon('check', { size: 14 })} 選択中` : 'えらぶ'}</span>
+          <span class="pp-mascot-cta-pill">${companionMode === 'cat' ? `${renderAppIcon('check', { size: 14 })} ${en ? 'Active' : '選択中'}` : en ? 'Choose' : 'えらぶ'}</span>
         </button>
         <button type="button"
           class="pp-mascot-cta is-corgi ${companionMode === 'corgi' ? 'active' : ''}"
@@ -862,7 +1011,7 @@ function renderSettingsTab(payload) {
           aria-pressed="${companionMode === 'corgi' ? 'true' : 'false'}">
           <span class="pp-mascot-avatar-stage" aria-hidden="true">${renderRedWhiteCorgiSvg('study')}</span>
           <span class="pp-mascot-cta-name">${escapeHtml(corgiName)}</span>
-          <span class="pp-mascot-cta-pill">${companionMode === 'corgi' ? `${renderAppIcon('check', { size: 14 })} 選択中` : 'えらぶ'}</span>
+          <span class="pp-mascot-cta-pill">${companionMode === 'corgi' ? `${renderAppIcon('check', { size: 14 })} ${en ? 'Active' : '選択中'}` : en ? 'Choose' : 'えらぶ'}</span>
         </button>
         <button type="button"
           class="pp-mascot-cta is-none ${companionMode === 'none' ? 'active' : ''}"
@@ -871,8 +1020,8 @@ function renderSettingsTab(payload) {
           data-testid="pp-companion-none"
           aria-pressed="${companionMode === 'none' ? 'true' : 'false'}">
           <span class="pp-mascot-avatar-stage" aria-hidden="true">${renderAppIcon('book', { size: 46 })}</span>
-          <span class="pp-mascot-cta-name">なし</span>
-          <span class="pp-mascot-cta-pill">${companionMode === 'none' ? `${renderAppIcon('check', { size: 14 })} 選択中` : 'えらぶ'}</span>
+          <span class="pp-mascot-cta-name">${en ? 'None' : 'なし'}</span>
+          <span class="pp-mascot-cta-pill">${companionMode === 'none' ? `${renderAppIcon('check', { size: 14 })} ${en ? 'Active' : '選択中'}` : en ? 'Choose' : 'えらぶ'}</span>
         </button>
       </div>
     </div>
@@ -880,39 +1029,59 @@ function renderSettingsTab(payload) {
     ${renderSeasonalEventsCard(payload)}
 
     <div class="pp-card">
-      <h2>${renderAppIcon('book', { size: 22 })} 出題ルール・書きとり設定</h2>
+      <h2>${renderAppIcon('book', { size: 22 })} ${en ? 'Study & Handwriting Settings' : '出題ルール・書きとり設定'}</h2>
       <div class="pp-setting-rows">
         <div class="pp-setting-row">
           <div class="pp-setting-info">
-            <strong>下の学年の復習ミックス</strong>
-            <small>小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題します。</small>
+            <strong>${en ? 'Lower-Grade Review Mix' : '下の学年の復習ミックス'}</strong>
+            <small>${
+              en
+                ? 'For Grade 2 and above, mixes in kanji from earlier grades (e.g. G1–G2 in Grade 3) for steady retention.'
+                : '小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題します。'
+            }</small>
           </div>
           <div class="pp-setting-controls">
             <button type="button" class="btn ${includeLowerGrades ? 'btn-primary' : ''}" data-action="pp-toggle-lower-grades" data-testid="pp-toggle-lower-grades" aria-pressed="${includeLowerGrades ? 'true' : 'false'}">
-              ${includeLowerGrades ? `${renderAppIcon('repeat', { size: 18 })} 復習ミックス：オン` : `${renderAppIcon('book', { size: 18 })} 選択学年のみ（オンにする）`}
+              ${
+                includeLowerGrades
+                  ? `${renderAppIcon('repeat', { size: 18 })} ${en ? 'Review Mix: ON' : '復習ミックス：オン'}`
+                  : `${renderAppIcon('book', { size: 18 })} ${en ? 'Selected Grade Only (Turn ON)' : '選択学年のみ（オンにする）'}`
+              }
             </button>
           </div>
         </div>
 
         <div class="pp-setting-row">
           <div class="pp-setting-info">
-            <strong>利き手（手書き画面の配置）</strong>
-            <small>問題文と書き取り枠の左右バランスを、お子さまの利き手に合わせて調整します。</small>
+            <strong>${en ? 'Dominant Hand (Writing Layout)' : '利き手（手書き画面の配置）'}</strong>
+            <small>${
+              en
+                ? "Adjusts left/right layout of the prompt and writing pad to match your child's writing hand."
+                : '問題文と書き取り枠の左右バランスを、お子さまの利き手に合わせて調整します。'
+            }</small>
           </div>
-          <div class="pp-setting-controls" role="group" aria-label="利き手設定">
-            <button type="button" class="btn ${hand === 'right' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="right" aria-pressed="${hand === 'right' ? 'true' : 'false'}">${renderAppIcon('hand-right', { size: 18 })} 右きき</button>
-            <button type="button" class="btn ${hand === 'left' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="left" aria-pressed="${hand === 'left' ? 'true' : 'false'}">${renderAppIcon('hand-left', { size: 18 })} 左きき</button>
+          <div class="pp-setting-controls" role="group" aria-label="${en ? 'Dominant hand' : '利き手設定'}">
+            <button type="button" class="btn ${hand === 'right' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="right" aria-pressed="${hand === 'right' ? 'true' : 'false'}">${renderAppIcon('hand-right', { size: 18 })} ${en ? 'Right-Handed' : '右きき'}</button>
+            <button type="button" class="btn ${hand === 'left' ? 'btn-primary' : ''}" data-action="pp-set-hand" data-hand="left" aria-pressed="${hand === 'left' ? 'true' : 'false'}">${renderAppIcon('hand-left', { size: 18 })} ${en ? 'Left-Handed' : '左きき'}</button>
           </div>
         </div>
 
         <div class="pp-setting-row">
           <div class="pp-setting-info">
-            <strong>手書き入力の方法</strong>
-            <small>iPadで手が画面に触れて誤反応する場合は「Apple Pencil専用」をオンにしてください。</small>
+            <strong>${en ? 'Handwriting Input Mode' : '手書き入力の方法'}</strong>
+            <small>${
+              en
+                ? 'Turn ON “Apple Pencil Only” to prevent accidental palm touches on iPad.'
+                : 'iPadで手が画面に触れて誤反応する場合は「Apple Pencil専用」をオンにしてください。'
+            }</small>
           </div>
           <div class="pp-setting-controls">
             <button type="button" class="btn ${pencilOnly ? 'btn-primary' : ''}" data-action="pp-toggle-pencil" aria-pressed="${pencilOnly ? 'true' : 'false'}">
-              ${pencilOnly ? `${renderAppIcon('pencil', { size: 18 })} Apple Pencil専用：オン` : `${renderAppIcon('stylus', { size: 18 })} 指＋Pencil許可（オンで専用）`}
+              ${
+                pencilOnly
+                  ? `${renderAppIcon('pencil', { size: 18 })} ${en ? 'Apple Pencil Only: ON' : 'Apple Pencil専用：オン'}`
+                  : `${renderAppIcon('stylus', { size: 18 })} ${en ? 'Finger + Pencil (Turn ON Pencil Only)' : '指＋Pencil許可（オンで専用）'}`
+              }
             </button>
           </div>
         </div>
@@ -921,6 +1090,7 @@ function renderSettingsTab(payload) {
 }
 
 function renderSeasonalEventsCard(payload) {
+  const en = isEn();
   const todayKey = toLocalDateKey();
   const todayYear = Number(todayKey.slice(0, 4)) || new Date().getFullYear();
   const todayMonth = Number(todayKey.slice(5, 7)) || 1;
@@ -944,7 +1114,7 @@ function renderSeasonalEventsCard(payload) {
     selectedPreviewEvent?.id === 'new-year' && todayMonth === 12 ? todayYear + 1 : scheduleYear;
   const companionMode = payload.companion?.mode === 'corgi' ? 'corgi' : 'cat';
   const buddySvg = companionMode === 'corgi' ? renderRedWhiteCorgiSvg('study') : renderChubbyCatSvg('study');
-  const buddyName = companionMode === 'corgi' ? uiPrefs.corgiName || 'こむぎ' : uiPrefs.catName || 'もこ';
+  const buddyName = formatMascotName(companionMode, uiPrefs, uiLang);
   const previewGreeting = selectedPreviewEvent
     ? getSeasonalCompanionGreeting(selectedPreviewEvent, companionMode)
     : '';
@@ -952,27 +1122,47 @@ function renderSeasonalEventsCard(payload) {
     ? `${getKidAppHref()}?event=${encodeURIComponent(selectedPreviewEvent.id)}`
     : getKidAppHref();
 
-  let modeStatusLabel = '通常デザイン';
+  const activeAutoLabels = getSeasonalEventLabels(activeAutoEvent, uiLang);
+  const activeResolvedLabels = getSeasonalEventLabels(activeResolvedEvent, uiLang);
+  const nextUpcomingLabels = getSeasonalEventLabels(nextUpcoming?.event, uiLang);
+  const dayBeforeLabels = getSeasonalEventLabels(dayBefore?.event, uiLang);
+  const selectedPreviewLabels = getSeasonalEventLabels(selectedPreviewEvent, uiLang);
+
+  let modeStatusLabel = en ? 'Default Theme' : '通常デザイン';
   if (currentMode === 'off') {
-    modeStatusLabel = 'オフ（通常デザイン）';
+    modeStatusLabel = en ? 'OFF (Default Theme)' : 'オフ（通常デザイン）';
   } else if (currentMode === 'auto') {
     modeStatusLabel = activeAutoEvent
-      ? `自動：${activeAutoEvent.labelJa} を表示中`
+      ? en
+        ? `Auto: Showing ${activeAutoLabels.label}`
+        : `自動：${activeAutoEvent.labelJa} を表示中`
       : nextUpcoming
-        ? `自動：通常（次は ${nextUpcoming.event.labelJa}・${nextUpcoming.displayRangeJa}）`
-        : '自動（時期に合わせる）';
+        ? en
+          ? `Auto: Default (Next: ${nextUpcomingLabels.label} · ${formatSeasonalRange(nextUpcoming.displayRangeJa, uiLang)})`
+          : `自動：通常（次は ${nextUpcoming.event.labelJa}・${nextUpcoming.displayRangeJa}）`
+        : en
+          ? 'Auto (Match Calendar)'
+          : '自動（時期に合わせる）';
   } else if (activeResolvedEvent) {
-    modeStatusLabel = `固定表示中：${activeResolvedEvent.labelJa}`;
+    modeStatusLabel = en
+      ? `Pinned: ${activeResolvedLabels.label}`
+      : `固定表示中：${activeResolvedEvent.labelJa}`;
   }
 
   return `
     <div class="pp-card" data-testid="pp-seasonal-events">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-        <h2 style="margin:0;">${renderAppIcon('sparkle', { size: 22 })} 季節イベントモード（ホーム画面デコレーション）</h2>
+        <h2 style="margin:0;">${renderAppIcon('sparkle', { size: 22 })} ${
+          en ? 'Seasonal Event Mode (Home Screen Decor)' : '季節イベントモード（ホーム画面デコレーション）'
+        }</h2>
         <span class="pp-sync-pill" data-testid="pp-event-status-pill">${escapeHtml(modeStatusLabel)}</span>
       </div>
       <p style="margin:0 0 12px;font-size:13px;color:#475569;">
-        時期に合わせて<strong>ホーム画面のみ</strong>を季節デザインに変更します（問題画面は集中しやすい通常表示のままです）。
+        ${
+          en
+            ? 'Decorates <strong>only the Home Screen</strong> for seasonal holidays (active study screens stay clean and distraction-free).'
+            : '時期に合わせて<strong>ホーム画面のみ</strong>を季節デザインに変更します（問題画面は集中しやすい通常表示のままです）。'
+        }
       </p>
 
       ${
@@ -980,38 +1170,48 @@ function renderSeasonalEventsCard(payload) {
           ? `<div class="pp-event-tomorrow-banner" data-testid="pp-event-day-before-banner">
                <div>
                  <strong style="font-size:14px;color:#9A3412;display:block;">
-                   あした開始（前日プレビュー）：${escapeHtml(dayBefore.event.labelJa)}（${escapeHtml(dayBefore.displayRangeJa)}）
+                   ${
+                     en
+                       ? `Starts Tomorrow (Day-Before Preview): ${escapeHtml(dayBeforeLabels.label)} (${escapeHtml(formatSeasonalRange(dayBefore.displayRangeJa, uiLang))})`
+                       : `あした開始（前日プレビュー）：${escapeHtml(dayBefore.event.labelJa)}（${escapeHtml(dayBefore.displayRangeJa)}）`
+                   }
                  </strong>
                  <small style="font-size:12px;color:#7C2D12;">
                    ${
-                     currentMode === 'off'
-                       ? `「${escapeHtml(dayBefore.event.designNameJa)}」が予定されています（現在オフ設定のため自動表示されません）。`
-                       : currentMode === dayBefore.event.id
-                         ? `「${escapeHtml(dayBefore.event.designNameJa)}」を現在ホーム画面に先行表示中です。`
-                         : `「${escapeHtml(dayBefore.event.designNameJa)}」があしたから自動表示されます。事前にデザインを確認できます。`
+                     en
+                       ? currentMode === 'off'
+                         ? `“${escapeHtml(dayBeforeLabels.designName)}” is scheduled (currently OFF so it will not auto-activate).`
+                         : currentMode === dayBefore.event.id
+                           ? `“${escapeHtml(dayBeforeLabels.designName)}” is currently pinned early on the Home Screen.`
+                           : `“${escapeHtml(dayBeforeLabels.designName)}” activates automatically tomorrow. Preview it below.`
+                       : currentMode === 'off'
+                         ? `「${escapeHtml(dayBefore.event.designNameJa)}」が予定されています（現在オフ設定のため自動表示されません）。`
+                         : currentMode === dayBefore.event.id
+                           ? `「${escapeHtml(dayBefore.event.designNameJa)}」を現在ホーム画面に先行表示中です。`
+                           : `「${escapeHtml(dayBefore.event.designNameJa)}」があしたから自動表示されます。事前にデザインを確認できます。`
                    }
                  </small>
                </div>
                <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                 <button type="button" class="mini-btn" data-action="pp-preview-event" data-event-id="${escapeHtml(dayBefore.event.id)}" data-testid="pp-event-day-before-preview-btn">前日プレビュー</button>
+                 <button type="button" class="mini-btn" data-action="pp-preview-event" data-event-id="${escapeHtml(dayBefore.event.id)}" data-testid="pp-event-day-before-preview-btn">${en ? 'Preview' : '前日プレビュー'}</button>
                  ${
                    currentMode === dayBefore.event.id
-                     ? '<button type="button" class="btn" data-action="pp-set-event-mode" data-event-mode="auto" data-testid="pp-event-day-before-auto-btn">自動に戻す</button>'
-                     : `<button type="button" class="btn btn-primary" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(dayBefore.event.id)}" data-testid="pp-event-day-before-apply-btn">今から表示する</button>`
+                     ? `<button type="button" class="btn" data-action="pp-set-event-mode" data-event-mode="auto" data-testid="pp-event-day-before-auto-btn">${en ? 'Back to Auto' : '自動に戻す'}</button>`
+                     : `<button type="button" class="btn btn-primary" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(dayBefore.event.id)}" data-testid="pp-event-day-before-apply-btn">${en ? 'Show Now' : '今から表示する'}</button>`
                  }
                </div>
              </div>`
           : ''
       }
 
-      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;" role="group" aria-label="イベントモード設定">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;" role="group" aria-label="${en ? 'Event mode' : 'イベントモード設定'}">
         <button type="button"
           class="btn ${currentMode === 'auto' ? 'btn-primary' : ''}"
           data-action="pp-set-event-mode"
           data-event-mode="auto"
           data-testid="pp-event-mode-auto"
           aria-pressed="${currentMode === 'auto' ? 'true' : 'false'}">
-          自動（時期に合わせる）
+          ${en ? 'Auto (Follow Calendar)' : '自動（時期に合わせる）'}
         </button>
         <button type="button"
           class="btn ${currentMode === 'off' ? 'btn-primary' : ''}"
@@ -1019,14 +1219,22 @@ function renderSeasonalEventsCard(payload) {
           data-event-mode="off"
           data-testid="pp-event-mode-off"
           aria-pressed="${currentMode === 'off' ? 'true' : 'false'}">
-          オフ（通常デザイン）
+          ${en ? 'OFF (Default Theme)' : 'オフ（通常デザイン）'}
         </button>
         <button type="button"
           class="btn"
           data-action="pp-toggle-event-catalog"
           data-testid="pp-toggle-event-catalog"
           aria-expanded="${showAnnualEventCatalog ? 'true' : 'false'}">
-          ${showAnnualEventCatalog ? '1年間イベント一覧を閉じる ▲' : `1年間の全12イベントを見る（${scheduleYear}年） ▼`}
+          ${
+            showAnnualEventCatalog
+              ? en
+                ? 'Hide All 12 Annual Events ▲'
+                : '1年間イベント一覧を閉じる ▲'
+              : en
+                ? `View All 12 Annual Events (${scheduleYear}) ▼`
+                : `1年間の全12イベントを見る（${scheduleYear}年） ▼`
+          }
         </button>
       </div>
 
@@ -1035,31 +1243,31 @@ function renderSeasonalEventsCard(payload) {
           ? `<div class="pp-event-preview-stage" data-testid="pp-event-preview-stage" data-preview-event="${escapeHtml(selectedPreviewEvent.id)}">
                <div class="pp-event-preview-head">
                  <span>
-                   プレビュー：<strong>${escapeHtml(selectedPreviewEvent.labelJa)}</strong>
-                   （${escapeHtml(previewScheduleItem?.displayRangeJa || selectedPreviewEvent.shortPeriodJa)}）
-                   ・${escapeHtml(selectedPreviewEvent.designNameJa)}
+                   ${en ? 'Preview: ' : 'プレビュー：'}<strong>${escapeHtml(selectedPreviewLabels.label)}</strong>
+                   (${escapeHtml(formatSeasonalRange(previewScheduleItem?.displayRangeJa || selectedPreviewLabels.shortPeriod, uiLang))})
+                   · ${escapeHtml(selectedPreviewLabels.designName)}
                  </span>
                  <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                   <a class="mini-btn" href="${escapeHtml(kidPreviewHref)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;" data-testid="pp-event-live-preview-link">実画面でプレビュー →</a>
+                   <a class="mini-btn" href="${escapeHtml(kidPreviewHref)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;" data-testid="pp-event-live-preview-link">${en ? 'Live Preview →' : '実画面でプレビュー →'}</a>
                    ${
                      currentMode === selectedPreviewEvent.id
-                       ? '<button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="auto">自動に戻す</button>'
-                       : `<button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(selectedPreviewEvent.id)}" data-testid="pp-event-pin-preview">このイベントを表示</button>`
+                       ? `<button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="auto">${en ? 'Back to Auto' : '自動に戻す'}</button>`
+                       : `<button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(selectedPreviewEvent.id)}" data-testid="pp-event-pin-preview">${en ? 'Pin This Theme' : 'このイベントを表示'}</button>`
                    }
                  </div>
                </div>
-               ${renderSeasonalTopBanner(selectedPreviewEvent, { year: previewYear })}
+               ${renderSeasonalTopBanner(selectedPreviewEvent, { year: previewYear, lang: uiLang })}
                <div class="pp-event-preview-mini-grid">
                  <div class="pp-event-mini-hero" style="border-color:${escapeHtml(selectedPreviewEvent.palette.cardBorder)};background:${escapeHtml(selectedPreviewEvent.palette.bgTint)};">
                    ${renderSeasonalHeroCorner(selectedPreviewEvent)}
-                   <div style="font-size:12px;font-weight:800;color:${escapeHtml(selectedPreviewEvent.palette.accent)};">${escapeHtml(selectedPreviewEvent.badgeJa)}</div>
-                   <div style="font-size:14px;font-weight:900;color:#0F172A;margin-top:2px;">つぎの れんしゅう</div>
-                   <div class="pp-event-mini-cta" style="background:linear-gradient(135deg, ${escapeHtml(selectedPreviewEvent.palette.ctaFrom)} 0%, ${escapeHtml(selectedPreviewEvent.palette.ctaTo)} 100%);">れんしゅうを はじめる →</div>
+                   <div style="font-size:12px;font-weight:800;color:${escapeHtml(selectedPreviewEvent.palette.accent)};">${escapeHtml(en ? selectedPreviewLabels.label : selectedPreviewEvent.badgeJa)}</div>
+                   <div style="font-size:14px;font-weight:900;color:#0F172A;margin-top:2px;">${en ? 'Next Practice (Kid Screen)' : 'つぎの れんしゅう'}</div>
+                   <div class="pp-event-mini-cta" style="background:linear-gradient(135deg, ${escapeHtml(selectedPreviewEvent.palette.ctaFrom)} 0%, ${escapeHtml(selectedPreviewEvent.palette.ctaTo)} 100%);">${en ? 'Start Practice →' : 'れんしゅうを はじめる →'}</div>
                  </div>
                  <div class="pp-event-mini-buddy">
                    ${buddySvg}
                    <div>
-                     <div style="font-size:11.5px;font-weight:800;color:#475569;">${escapeHtml(buddyName)} のイベントセリフ</div>
+                     <div style="font-size:11.5px;font-weight:800;color:#475569;">${en ? `${escapeHtml(buddyName)}'s Japanese Greeting` : `${escapeHtml(buddyName)} のイベントセリフ`}</div>
                      <div style="font-size:12.5px;font-weight:700;color:#0F172A;line-height:1.45;margin-top:2px;">「${escapeHtml(previewGreeting)}」</div>
                    </div>
                  </div>
@@ -1072,26 +1280,31 @@ function renderSeasonalEventsCard(payload) {
         showAnnualEventCatalog
           ? `<div data-testid="pp-event-annual-catalog">
                <div style="font-size:13px;font-weight:800;color:#334155;margin-top:8px;">
-                 ${scheduleYear}年 年間イベント一覧（全${annualSchedule.length}種類・旧正月＆十五夜は毎年自動計算）
+                 ${
+                   en
+                     ? `${scheduleYear} Annual Event Schedule (${annualSchedule.length} themes · Lunar New Year & Otsukimi auto-computed)`
+                     : `${scheduleYear}年 年間イベント一覧（全${annualSchedule.length}種類・旧正月＆十五夜は毎年自動計算）`
+                 }
                </div>
                <div class="pp-event-catalog-grid">
                  ${annualSchedule
                    .map(({ event, displayRangeJa }) => {
                      const isPreviewing = selectedPreviewEvent?.id === event.id;
                      const isPinned = currentMode === event.id;
+                     const evLabels = getSeasonalEventLabels(event, uiLang);
                      return `
                        <div class="pp-event-tile ${isPreviewing ? 'is-previewing' : ''} ${isPinned ? 'is-pinned' : ''}" data-testid="pp-event-tile-${escapeHtml(event.id)}">
                          <div>
                            <div class="pp-event-tile-top">
                              <span class="pp-event-tile-svg">${renderSeasonalBannerIconSvg(event.id)}</span>
-                             <span class="pp-event-tile-period">${escapeHtml(displayRangeJa)}</span>
+                             <span class="pp-event-tile-period">${escapeHtml(formatSeasonalRange(displayRangeJa, uiLang))}</span>
                            </div>
-                           <div style="font-size:14px;font-weight:900;color:#0F172A;margin-top:4px;">${escapeHtml(event.labelJa)}</div>
-                           <div style="font-size:12px;color:#475569;margin-top:2px;">${escapeHtml(event.designNameJa)}</div>
+                           <div style="font-size:14px;font-weight:900;color:#0F172A;margin-top:4px;">${escapeHtml(evLabels.label)}</div>
+                           <div style="font-size:12px;color:#475569;margin-top:2px;">${escapeHtml(evLabels.designName)}</div>
                          </div>
                          <div class="pp-event-tile-actions">
-                           <button type="button" class="mini-btn" data-action="pp-preview-event" data-event-id="${escapeHtml(event.id)}">${isPreviewing ? 'プレビュー中' : 'プレビュー'}</button>
-                           <button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(event.id)}" data-testid="pp-event-apply-${escapeHtml(event.id)}">${isPinned ? '✓ 表示中' : '表示する'}</button>
+                           <button type="button" class="mini-btn" data-action="pp-preview-event" data-event-id="${escapeHtml(event.id)}">${isPreviewing ? (en ? 'Previewing' : 'プレビュー中') : en ? 'Preview' : 'プレビュー'}</button>
+                           <button type="button" class="mini-btn" data-action="pp-set-event-mode" data-event-mode="${escapeHtml(event.id)}" data-testid="pp-event-apply-${escapeHtml(event.id)}">${isPinned ? (en ? '✓ Active' : '✓ 表示中') : en ? 'Apply' : '表示する'}</button>
                          </div>
                        </div>`;
                    })
@@ -1104,45 +1317,54 @@ function renderSeasonalEventsCard(payload) {
 }
 
 function renderDevicesTab() {
+  const en = isEn();
   const kidUrl = getKidAppFullUrl();
   const parentUrl = getParentAppFullUrl();
   const kidQrSvg = renderSafeQrCodeSvg(kidUrl, {
     size: 204,
-    label: 'こども用iPad学習画面のQRコード',
+    label: en ? "Kid's iPad study app QR code" : 'こども用iPad学習画面のQRコード',
   });
   const parentQrSvg = FAMILY_ID
     ? renderSafeQrCodeSvg(parentUrl, {
         size: 184,
-        label: '保護者専用ポータルのQRコード',
+        label: en ? 'Parent Portal QR code' : '保護者専用ポータルのQRコード',
       })
     : '';
 
   return `
     <div class="pp-card" data-testid="pp-devices-panel">
-      <h2>${renderAppIcon('qr', { size: 22 })} こども用iPadをつなぐ（QRコード・URL）</h2>
+      <h2>${renderAppIcon('qr', { size: 22 })} ${en ? "Connect Child's iPad (QR Code & URL)" : 'こども用iPadをつなぐ（QRコード・URL）'}</h2>
       <p style="margin:0 0 14px;font-size:13px;color:#475569;">
-        お子さまのiPadから保護者の管理画面を触らずに学習できるよう、専用QRコードを表示しています。
+        ${
+          en
+            ? "Scan this dedicated QR code on your child's iPad so they can study without ever seeing parent settings."
+            : 'お子さまのiPadから保護者の管理画面を触らずに学習できるよう、専用QRコードを表示しています。'
+        }
       </p>
 
       <div class="pp-pairing-grid">
         <div class="pp-qr-panel is-kid" data-testid="pp-kid-pairing-card">
           <div>
             <strong style="font-size:15.5px;color:#1E3A8A;display:flex;align-items:center;gap:6px;">
-              ${renderAppIcon('kid', { size: 20 })} こども用iPad 学習URL・QRコード
+              ${renderAppIcon('kid', { size: 20 })} ${en ? "Kid's iPad Study URL & QR Code" : 'こども用iPad 学習URL・QRコード'}
             </strong>
             <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
-              お子さまのiPadカメラで読み取るだけで学習スタート。自動同期されます。
+              ${
+                en
+                  ? "Scan with your child's iPad camera to begin studying immediately. Progress syncs automatically."
+                  : 'お子さまのiPadカメラで読み取るだけで学習スタート。自動同期されます。'
+              }
             </p>
           </div>
           <div class="pp-qr-stage" data-testid="pp-kid-qr-svg">${kidQrSvg}</div>
-          <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(kidUrl)}" aria-label="こども用iPadのURL" data-testid="pp-kid-url-input" />
+          <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(kidUrl)}" aria-label="${en ? "Kid's iPad URL" : 'こども用iPadのURL'}" data-testid="pp-kid-url-input" />
           <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            <button type="button" class="btn" data-action="pp-copy-kid-url">${copiedActionKey === 'kid-url' ? '✓ コピー済み' : 'URLをコピー'}</button>
-            <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;">こども画面を開く →</a>
+            <button type="button" class="btn" data-action="pp-copy-kid-url">${copiedActionKey === 'kid-url' ? (en ? '✓ Copied' : '✓ コピー済み') : en ? 'Copy URL' : 'URLをコピー'}</button>
+            <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;">${en ? "Open Kid's App →" : 'こども画面を開く →'}</a>
           </div>
           <ol style="margin:4px 0 0;padding-left:18px;font-size:12px;color:#475569;line-height:1.55;">
-            <li>お子さまのiPadでカメラアプリを開き、このQRを読み取ります。</li>
-            <li>Safariで開いたら「共有」→「ホーム画面に追加」するとアプリのように使えます。</li>
+            <li>${en ? "Open the Camera app on your child's iPad and scan this QR code." : 'お子さまのiPadでカメラアプリを開き、このQRを読み取ります。'}</li>
+            <li>${en ? 'In Safari, tap Share → “Add to Home Screen” for a full-screen app experience.' : 'Safariで開いたら「共有」→「ホーム画面に追加」するとアプリのように使えます。'}</li>
           </ol>
         </div>
 
@@ -1151,23 +1373,31 @@ function renderDevicesTab() {
             ? `<div class="pp-qr-panel is-parent" data-testid="pp-parent-pairing-card">
                  <div>
                    <strong style="font-size:15.5px;color:#92400E;display:flex;align-items:center;gap:6px;">
-                     ${renderAppIcon('settings', { size: 20 })} 保護者用（もう1台のスマホ・PC）
+                     ${renderAppIcon('settings', { size: 20 })} ${en ? 'Parent Portal (Another Phone / PC)' : '保護者用（もう1台のスマホ・PC）'}
                    </strong>
                    <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
-                     保護者専用のカギ付きURLです。ご家族のもう1台のスマホで読み取ると同じ画面を管理できます。
+                     ${
+                       en
+                         ? 'Private key-protected URL. Scan on another parent phone or computer to manage the same family space.'
+                         : '保護者専用のカギ付きURLです。ご家族のもう1台のスマホで読み取ると同じ画面を管理できます。'
+                     }
                    </p>
                  </div>
                  <div class="pp-qr-stage" data-testid="pp-parent-qr-svg">${parentQrSvg}</div>
-                 <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(parentUrl)}" aria-label="保護者専用ポータルURL" data-testid="pp-parent-url-input" />
+                 <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(parentUrl)}" aria-label="${en ? 'Parent Portal URL' : '保護者専用ポータルURL'}" data-testid="pp-parent-url-input" />
                  <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                   <button type="button" class="btn" data-action="pp-copy-parent-url">${copiedActionKey === 'parent-url' ? '✓ コピー済み' : '保護者URLをコピー'}</button>
-                   <button type="button" class="mini-btn" data-action="pp-copy-family-id">${copiedActionKey === 'family-id' ? '✓ コピー済み' : `家族コード (${escapeHtml(FAMILY_ID)}) をコピー`}</button>
+                   <button type="button" class="btn" data-action="pp-copy-parent-url">${copiedActionKey === 'parent-url' ? (en ? '✓ Copied' : '✓ コピー済み') : en ? 'Copy Parent URL' : '保護者URLをコピー'}</button>
+                   <button type="button" class="mini-btn" data-action="pp-copy-family-id">${copiedActionKey === 'family-id' ? (en ? '✓ Copied' : '✓ コピー済み') : en ? `Copy Family Code (${escapeHtml(FAMILY_ID)})` : `家族コード (${escapeHtml(FAMILY_ID)}) をコピー`}</button>
                  </div>
                </div>`
             : `<div class="pp-qr-panel is-parent">
-                 <strong style="font-size:15px;color:#92400E;">${renderAppIcon('sparkle', { size: 20 })} 複数家庭・クラウド版について</strong>
+                 <strong style="font-size:15px;color:#92400E;">${renderAppIcon('sparkle', { size: 20 })} ${en ? 'Multi-Family Cloud Mode' : '複数家庭・クラウド版について'}</strong>
                  <p style="margin:0;font-size:13px;color:#334155;line-height:1.6;">
-                   ローカルモードで動作中です。複数家庭で使えるランディングページ（<a href="/landing">/landing</a>）から、家族専用のURLとQRコードを発行できます。
+                   ${
+                     en
+                       ? 'Running in local mode. Visit the multi-family landing page (<a href="/landing">/landing</a>) to generate private family URLs and QR codes.'
+                       : 'ローカルモードで動作中です。複数家庭で使えるランディングページ（<a href="/landing">/landing</a>）から、家族専用のURLとQRコードを発行できます。'
+                   }
                  </p>
                </div>`
         }
@@ -1175,9 +1405,13 @@ function renderDevicesTab() {
     </div>
 
     <div class="pp-card" data-testid="pp-qr-scanner-card">
-      <h2>${renderAppIcon('search', { size: 22 })} こども用iPadで開けるQR／URLをスキャン・確認</h2>
+      <h2>${renderAppIcon('search', { size: 22 })} ${en ? 'Scan or Inspect Kid QR / URL' : 'こども用iPadで開けるQR／URLをスキャン・確認'}</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#475569;">
-        別の端末に表示されている家族QRコードをカメラでスキャンするか、URL・家族コードを貼り付けると、そのご家族のこども用iPad QRコード表示・画面切替ができます。
+        ${
+          en
+            ? "Scan a family QR code shown on another device, or paste a URL / 16-character family code to display its Kid iPad QR code or switch family spaces."
+            : '別の端末に表示されている家族QRコードをカメラでスキャンするか、URL・家族コードを貼り付けると、そのご家族のこども用iPad QRコード表示・画面切替ができます。'
+        }
       </p>
 
       <form class="pp-scan-form" data-action="pp-scan-url-form" autocomplete="off">
@@ -1185,17 +1419,17 @@ function renderDevicesTab() {
           type="text"
           name="scanInput"
           value="${escapeHtml(deviceScanInputDraft)}"
-          placeholder="家族URL（https://.../f/...）または16文字の家族コードを貼り付け"
-          aria-label="スキャンまたは貼り付けするURL・家族コード"
+          placeholder="${en ? 'Paste family URL (https://.../f/...) or 16-char code' : '家族URL（https://.../f/...）または16文字の家族コードを貼り付け'}"
+          aria-label="${en ? 'URL or family code to inspect' : 'スキャンまたは貼り付けするURL・家族コード'}"
           data-testid="pp-scan-url-input"
         />
-        <button type="submit" class="btn btn-primary" data-testid="pp-scan-url-submit">読み込む</button>
+        <button type="submit" class="btn btn-primary" data-testid="pp-scan-url-submit">${en ? 'Load' : '読み込む'}</button>
         <button type="button" class="btn" data-action="pp-toggle-device-scanner" data-testid="pp-scan-qr-btn">
-          ${deviceScannerOpen ? 'カメラを閉じる' : `${renderAppIcon('camera', { size: 18 })} QRをスキャン`}
+          ${deviceScannerOpen ? (en ? 'Close Camera' : 'カメラを閉じる') : `${renderAppIcon('camera', { size: 18 })} ${en ? 'Scan QR' : 'QRをスキャン'}`}
         </button>
         ${
           deviceScanInputDraft || scannedDeviceTarget
-            ? '<button type="button" class="mini-btn" data-action="pp-clear-scan" data-testid="pp-clear-scan-btn">クリア</button>'
+            ? `<button type="button" class="mini-btn" data-action="pp-clear-scan" data-testid="pp-clear-scan-btn">${en ? 'Clear' : 'クリア'}</button>`
             : ''
         }
       </form>
@@ -1204,7 +1438,7 @@ function renderDevicesTab() {
         deviceScannerOpen
           ? `<div class="pp-scanner-box" data-testid="pp-scanner-box">
                <div style="font-size:13px;font-weight:700;color:#1E293B;" data-testid="pp-scanner-status">
-                 ${escapeHtml(deviceScannerError || deviceScannerStatus || 'QRコードをカメラ枠にかざしてください')}
+                 ${escapeHtml(deviceScannerError || deviceScannerStatus || (en ? 'Hold the QR code inside the camera frame' : 'QRコードをカメラ枠にかざしてください'))}
                </div>
                ${deviceScannerError ? '' : '<video class="pp-scanner-video" data-testid="pp-scanner-video" playsinline muted></video>'}
              </div>`
@@ -1215,17 +1449,17 @@ function renderDevicesTab() {
         scannedDeviceTarget
           ? `<div class="pp-qr-panel is-kid" style="margin-top:14px;" data-testid="pp-scan-result">
                <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;">
-                 <strong>${renderAppIcon('check', { size: 18 })} 読み取り完了：${escapeHtml(scannedDeviceTarget.familyName || scannedDeviceTarget.familyId || 'こども用URL')}</strong>
+                 <strong>${renderAppIcon('check', { size: 18 })} ${en ? 'Scanned: ' : '読み取り完了：'}${escapeHtml(scannedDeviceTarget.familyName || (scannedDeviceTarget.isLocalUrl ? (en ? 'Local Connection URL' : 'ローカル接続URL') : null) || scannedDeviceTarget.familyId || (en ? 'Kid URL' : 'こども用URL'))}</strong>
                  ${scannedDeviceTarget.familyId ? `<code style="font-size:12px;color:#1E40AF;">${escapeHtml(scannedDeviceTarget.familyId)}</code>` : ''}
                </div>
-               <div class="pp-qr-stage">${renderSafeQrCodeSvg(scannedDeviceTarget.kidUrl, { size: 176, label: '読み取ったこども用iPadのQRコード' })}</div>
-               <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(scannedDeviceTarget.kidUrl)}" aria-label="読み取ったこども用URL" />
+               <div class="pp-qr-stage">${renderSafeQrCodeSvg(scannedDeviceTarget.kidUrl, { size: 176, label: en ? "Scanned Kid's iPad QR code" : '読み取ったこども用iPadのQRコード' })}</div>
+               <input class="pp-url-readonly" type="text" readonly value="${escapeHtml(scannedDeviceTarget.kidUrl)}" aria-label="${en ? 'Scanned Kid URL' : '読み取ったこども用URL'}" />
                <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                 <button type="button" class="btn" data-action="pp-copy-scanned-kid-url">${copiedActionKey === 'scanned-kid-url' ? '✓ コピー済み' : 'このURLをコピー'}</button>
-                 <a class="btn btn-primary" href="${escapeHtml(scannedDeviceTarget.kidPath)}" style="text-decoration:none;">こども用画面を開く →</a>
+                 <button type="button" class="btn" data-action="pp-copy-scanned-kid-url">${copiedActionKey === 'scanned-kid-url' ? (en ? '✓ Copied' : '✓ コピー済み') : en ? 'Copy This URL' : 'このURLをコピー'}</button>
+                 <a class="btn btn-primary" href="${escapeHtml(scannedDeviceTarget.kidPath)}" style="text-decoration:none;">${en ? "Open Kid's App →" : 'こども用画面を開く →'}</a>
                  ${
                    scannedDeviceTarget.parentPath && scannedDeviceTarget.familyId !== FAMILY_ID
-                     ? `<a class="btn" href="${escapeHtml(scannedDeviceTarget.parentPath)}" style="text-decoration:none;">この家族の保護者専用ポータルへ切替</a>`
+                     ? `<a class="btn" href="${escapeHtml(scannedDeviceTarget.parentPath)}" style="text-decoration:none;">${en ? 'Switch to This Parent Portal' : 'この家族の保護者専用ポータルへ切替'}</a>`
                      : ''
                  }
                </div>
@@ -1237,35 +1471,60 @@ function renderDevicesTab() {
 
 function renderLockScreen() {
   if (!rootEl) return;
+  applyDocumentTitle();
+  const en = isEn();
   if (familyNotFound) {
     rootEl.innerHTML = `
       <div class="pp-lock-card" data-testid="pp-family-not-found">
-        <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
-          ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 44 })}
-          <h1 style="margin:0;font-size:19px;">家族スペースが見つかりませんでした</h1>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:12px;">
+            ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 44 })}
+            <h1 style="margin:0;font-size:19px;">${en ? 'Family Space Not Found' : '家族スペースが見つかりませんでした'}</h1>
+          </div>
+          ${renderLanguageSwitcher({ lang: uiLang })}
         </div>
         <p style="font-size:13.5px;color:#475569;line-height:1.6;">
-          URLまたは家族コード（<code>${escapeHtml(FAMILY_ID)}</code>）が正しいか確認するか、トップページから新しく作成してください。
+          ${
+            en
+              ? `Please check that the URL or family code (<code>${escapeHtml(FAMILY_ID)}</code>) is correct, or create a new family space from the top page.`
+              : `URLまたは家族コード（<code>${escapeHtml(FAMILY_ID)}</code>）が正しいか確認するか、トップページから新しく作成してください。`
+          }
         </p>
-        <a class="btn btn-primary" href="/" style="text-decoration:none;">トップページへ戻る</a>
-      </div>`;
+        <a class="btn btn-primary" href="/" style="text-decoration:none;">${en ? 'Back to Top Page' : 'トップページへ戻る'}</a>
+      </div>
+      <footer class="site-version-footer" data-testid="site-version-footer">${escapeHtml(formatVersionFooterText({ lang: uiLang }))}</footer>`;
+    rootEl.querySelectorAll('[data-action="set-ui-lang"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.lang;
+        if (!next || next === uiLang) return;
+        uiLang = saveUiLang(next);
+        renderLockScreen();
+      });
+    });
     return;
   }
 
   rootEl.innerHTML = `
     <div class="pp-lock-card" data-testid="pp-parent-lock">
-      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
-        ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 44 })}
-        <div>
-          <h1 style="margin:0;font-size:19px;">保護者専用ポータル（ロック中）</h1>
-          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${familyName ? `「${escapeHtml(familyName)}」 · ` : ''}家族コード: <code>${escapeHtml(FAMILY_ID)}</code></p>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 44 })}
+          <div>
+            <h1 style="margin:0;font-size:19px;">${en ? 'Parent Portal (Locked)' : '保護者専用ポータル（ロック中）'}</h1>
+            <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${familyName ? `“${escapeHtml(familyName)}” · ` : ''}${en ? 'Family Code' : '家族コード'}: <code>${escapeHtml(FAMILY_ID)}</code></p>
+          </div>
         </div>
+        ${renderLanguageSwitcher({ lang: uiLang })}
       </div>
 
       ${errorMessage ? `<div class="pp-error" role="alert" data-testid="pp-lock-error">${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</div>` : ''}
 
       <p style="font-size:13.5px;color:#334155;line-height:1.6;margin-top:0;">
-        お子さまが誤って設定を変えないよう保護されています。ご家族作成時に発行された<strong>保護者用URL（?k=...付き）</strong>を貼り付けるか、QRコードをスキャンしてロックを解除してください。
+        ${
+          en
+            ? 'Protected so kids cannot accidentally change settings. Paste the <strong>Parent Portal URL (?k=...)</strong> generated when you created your family space, or scan its QR code to unlock.'
+            : 'お子さまが誤って設定を変えないよう保護されています。ご家族作成時に発行された<strong>保護者用URL（?k=...付き）</strong>を貼り付けるか、QRコードをスキャンしてロックを解除してください。'
+        }
       </p>
 
       <form class="pp-scan-form" data-action="pp-unlock-form" autocomplete="off">
@@ -1273,13 +1532,13 @@ function renderLockScreen() {
           type="text"
           name="unlockInput"
           value="${escapeHtml(lockInputDraft)}"
-          placeholder="保護者専用URL（?k=...）または保護者キーを入力"
-          aria-label="保護者用URLまたはキー"
+          placeholder="${en ? 'Paste Parent Portal URL (?k=...) or parent key' : '保護者専用URL（?k=...）または保護者キーを入力'}"
+          aria-label="${en ? 'Parent Portal URL or key' : '保護者用URLまたはキー'}"
           data-testid="pp-unlock-input"
         />
-        <button type="submit" class="btn btn-primary" data-testid="pp-unlock-submit">ロック解除</button>
+        <button type="submit" class="btn btn-primary" data-testid="pp-unlock-submit">${en ? 'Unlock' : 'ロック解除'}</button>
         <button type="button" class="btn" data-action="pp-toggle-lock-scanner" data-testid="pp-unlock-scan-btn">
-          ${lockScannerOpen ? 'カメラを閉じる' : `${renderAppIcon('camera', { size: 18 })} QRをスキャン`}
+          ${lockScannerOpen ? (en ? 'Close Camera' : 'カメラを閉じる') : `${renderAppIcon('camera', { size: 18 })} ${en ? 'Scan QR' : 'QRをスキャン'}`}
         </button>
       </form>
 
@@ -1287,7 +1546,7 @@ function renderLockScreen() {
         lockScannerOpen
           ? `<div class="pp-scanner-box" data-testid="pp-lock-scanner-box">
                <div style="font-size:13px;font-weight:700;color:#1E293B;" data-testid="pp-lock-scanner-status">
-                 ${escapeHtml(lockScannerError || lockScannerStatus || '保護者用QRコードをカメラに向けてください')}
+                 ${escapeHtml(lockScannerError || lockScannerStatus || (en ? 'Point your camera at the Parent QR code' : '保護者用QRコードをカメラに向けてください'))}
                </div>
                ${lockScannerError ? '' : '<video class="pp-scanner-video" data-testid="pp-lock-scanner-video" playsinline muted></video>'}
              </div>`
@@ -1295,10 +1554,21 @@ function renderLockScreen() {
       }
 
       <div style="margin-top:16px;padding-top:12px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-        <a class="mini-btn" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;">← こども学習画面へ戻る</a>
-        <a class="mini-btn" href="/" style="text-decoration:none;">トップページへ</a>
+        <a class="mini-btn" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;">${en ? "← Back to Kid's Study App" : '← こども学習画面へ戻る'}</a>
+        <a class="mini-btn" href="/" style="text-decoration:none;">${en ? 'Top Page' : 'トップページへ'}</a>
       </div>
-    </div>`;
+    </div>
+    <footer class="site-version-footer" data-testid="site-version-footer">${escapeHtml(formatVersionFooterText({ lang: uiLang }))}</footer>`;
+
+  rootEl.querySelectorAll('[data-action="set-ui-lang"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.lang;
+      if (!next || next === uiLang) return;
+      uiLang = saveUiLang(next);
+      errorMessage = '';
+      renderLockScreen();
+    });
+  });
 
   rootEl.querySelector('[data-testid="pp-unlock-input"]')?.addEventListener('input', (e) => {
     lockInputDraft = e.currentTarget.value;
@@ -1316,7 +1586,7 @@ function renderLockScreen() {
     } else {
       lockScannerOpen = true;
       lockScannerError = '';
-      lockScannerStatus = 'カメラを準備中…';
+      lockScannerStatus = isEn() ? 'Preparing camera…' : 'カメラを準備中…';
     }
     renderLockScreen();
   });
@@ -1329,6 +1599,7 @@ function renderLockScreen() {
       } else {
         void qrScanner.start({
           videoEl,
+          lang: uiLang,
           onStatus: (msg) => {
             lockScannerStatus = msg;
             const st = rootEl.querySelector('[data-testid="pp-lock-scanner-status"]');
@@ -1356,6 +1627,8 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
     return;
   }
   if (!stateStore) return;
+  applyDocumentTitle();
+  const en = isEn();
   if (activeTab !== 'devices' && deviceScannerOpen) {
     qrScanner.stop();
     deviceScannerOpen = false;
@@ -1370,8 +1643,16 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
     bodyHtml = `
       <div class="pp-card">
         <div style="margin-bottom:10px;">
-          <h2 style="margin:0;">${renderAppIcon('book', { size: 22 })} 学年別 必修漢字リスト・音訓習得＆にがてカルテ</h2>
-          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">文部科学省2020年度版 全1,026字の出題進捗・音読み／訓読み／書き別の習得とにがて状況を確認できます。</p>
+          <h2 style="margin:0;">${renderAppIcon('book', { size: 22 })} ${
+            en
+              ? 'MEXT Kanji List · On/Kun Mastery & Needs-Review Map'
+              : '学年別 必修漢字リスト・音訓習得＆にがてカルテ'
+          }</h2>
+          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${
+            en
+              ? 'Track all 1,026 official MEXT elementary kanji across On-yomi, Kun-yomi, and Writing — with Needs Review, In Progress, and Fully Mastered categories plus English meanings.'
+              : '文部科学省2020年度版 全1,026字の出題進捗・音読み／訓読み／書き別の習得途中・完全習得・にがて状況を確認できます。'
+          }</p>
         </div>
         ${renderParentKanjiCoverageView(cov, {
           activeGrade: kanjiGrade,
@@ -1382,6 +1663,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
           selectedChar: selectedKanjiChar,
           selectedSection: selectedKanjiSection,
           showLayoutSwitcher: false,
+          lang: uiLang,
         })}
       </div>`;
   } else if (activeTab === 'rewards') {
@@ -1396,6 +1678,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
     bodyHtml = renderProgressTab(payload);
   }
 
+  const syncLabel = getSyncStatusDisplay();
   const headerHtml = FAMILY_ID
     ? `
     <header class="pp-header">
@@ -1403,25 +1686,26 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
         <div class="pp-brand">
           ${renderAppLogoSvg(uiPrefs.appLogoStyle || DEFAULT_APP_LOGO_STYLE, { size: 42 })}
           <div>
-            <h1>保護者専用ポータル</h1>
-            <p>かぞく×かんじステップ</p>
+            <h1>${en ? 'Parent Portal' : '保護者専用ポータル'}</h1>
+            <p>${en ? 'Kazoku × KanjiStep' : 'かぞく×かんじステップ'}</p>
           </div>
         </div>
-        <div class="pp-family-identity" data-testid="pp-family-identity" aria-label="接続中の家族スペース">
+        <div class="pp-family-identity" data-testid="pp-family-identity" aria-label="${en ? 'Connected family space' : '接続中の家族スペース'}">
           <div class="pp-family-name-badge" data-testid="pp-header-family-name">
             <span class="pp-family-dot" aria-hidden="true"></span>
-            <span>${escapeHtml(familyName || '家族スペース')}</span>
+            <span>${escapeHtml(familyName || (en ? 'Family Space' : '家族スペース'))}</span>
           </div>
-          <div class="pp-family-code-muted" data-testid="pp-header-family-code">コード: ${escapeHtml(FAMILY_ID)}</div>
+          <div class="pp-family-code-muted" data-testid="pp-header-family-code">${en ? 'Code' : 'コード'}: ${escapeHtml(FAMILY_ID)}</div>
         </div>
       </div>
       <div class="pp-header-bar">
         <div class="pp-header-sync-group">
-          <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
-          <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? '同期中…' : '最新を取得'}</button>
-          <button type="button" class="mini-btn" data-action="pp-open-community-feedback" data-testid="pp-community-feedback-btn">ご意見・ご要望</button>
+          <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncLabel)}</span>
+          <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? (en ? 'Syncing…' : '同期中…') : en ? 'Refresh' : '最新を取得'}</button>
+          <button type="button" class="mini-btn" data-action="pp-open-community-feedback" data-testid="pp-community-feedback-btn">${en ? 'Feedback' : 'ご意見・ご要望'}</button>
+          ${renderLanguageSwitcher({ lang: uiLang })}
         </div>
-        <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
+        <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} ${en ? "Kid's Study App" : 'こども学習画面へ'}</a>
       </div>
     </header>`
     : `
@@ -1429,49 +1713,55 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
       <div class="pp-brand">
         ${renderAppLogoSvg(uiPrefs.appLogoStyle || DEFAULT_APP_LOGO_STYLE, { size: 42 })}
         <div>
-          <h1>保護者専用ポータル</h1>
-          <p>お子さまの学習画面（/）とは分離された設定・進捗確認ページです</p>
+          <h1>${en ? 'Parent Portal' : '保護者専用ポータル'}</h1>
+          <p>${
+            en
+              ? "Settings, kanji progress, and rewards separated from your child's study app (/)"
+              : 'お子さまの学習画面（/）とは分離された設定・進捗確認ページです'
+          }</p>
         </div>
       </div>
       <div class="pp-header-actions">
-        <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
-        <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? '同期中…' : '最新を取得'}</button>
-        <button type="button" class="mini-btn" data-action="pp-open-community-feedback" data-testid="pp-community-feedback-btn">ご意見・ご要望</button>
-        <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
+        <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncLabel)}</span>
+        <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? (en ? 'Syncing…' : '同期中…') : en ? 'Refresh' : '最新を取得'}</button>
+        <button type="button" class="mini-btn" data-action="pp-open-community-feedback" data-testid="pp-community-feedback-btn">${en ? 'Feedback' : 'ご意見・ご要望'}</button>
+        ${renderLanguageSwitcher({ lang: uiLang })}
+        <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} ${en ? "Kid's Study App" : 'こども学習画面へ'}</a>
       </div>
     </header>`;
 
   rootEl.innerHTML = `
     ${headerHtml}
 
-    <nav class="pp-nav-tabs" role="tablist" aria-label="保護者専用ポータルメニュー">
+    <nav class="pp-nav-tabs" role="tablist" aria-label="${en ? 'Parent Portal Menu' : '保護者専用ポータルメニュー'}">
       <button type="button" role="tab" tabindex="${activeTab === 'settings' ? '0' : '-1'}" aria-selected="${activeTab === 'settings' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="settings" data-testid="pp-tab-settings">
-        <span>${renderAppIcon('settings', { size: 18 })} 学年・設定</span>
-        <small>小${payload.preferences?.grade || 1}・環境設定</small>
+        <span>${renderAppIcon('settings', { size: 18 })} ${en ? 'Grade & Settings' : '学年・設定'}</span>
+        <small>${en ? `${formatGradeShort(payload.preferences?.grade || 1, 'en')} · Preferences` : `小${payload.preferences?.grade || 1}・環境設定`}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'progress' ? '0' : '-1'}" aria-selected="${activeTab === 'progress' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="progress" data-testid="pp-tab-progress">
-        <span>${renderAppIcon('chart', { size: 18 })} 学習進捗</span>
-        <small>今日 ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}回</small>
+        <span>${renderAppIcon('chart', { size: 18 })} ${en ? 'Progress' : '学習進捗'}</span>
+        <small>${en ? `Today ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}` : `今日 ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}回`}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'kanji' ? '0' : '-1'}" aria-selected="${activeTab === 'kanji' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'kanji' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="kanji" data-testid="pp-tab-kanji">
-        <span>${renderAppIcon('book', { size: 18 })} 漢字リスト</span>
-        <small>にがて ${cov.totals.weakCount}字 / 全1,026字</small>
+        <span>${renderAppIcon('book', { size: 18 })} ${en ? 'Kanji List' : '漢字リスト'}</span>
+        <small>${en ? `Weak ${cov.totals.weakCount} / 1,026` : `にがて ${cov.totals.weakCount}字 / 全1,026字`}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'rewards' ? '0' : '-1'}" aria-selected="${activeTab === 'rewards' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'rewards' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="rewards" data-testid="pp-tab-rewards">
-        <span>${renderAppIcon('gift', { size: 18 })} ごほうび交換</span>
-        <small>${payload.rewards?.coins || 0} コイン</small>
+        <span>${renderAppIcon('gift', { size: 18 })} ${en ? 'Rewards' : 'ごほうび交換'}</span>
+        <small>${payload.rewards?.coins || 0} ${en ? 'Coins' : 'コイン'}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'calendar' ? '0' : '-1'}" aria-selected="${activeTab === 'calendar' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'calendar' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="calendar" data-testid="pp-tab-calendar">
-        <span>${renderAppIcon('calendar', { size: 18 })} カレンダー</span>
-        <small>連続 ${payload.streakCalendar?.stats?.currentStreak || 0}日</small>
+        <span>${renderAppIcon('calendar', { size: 18 })} ${en ? 'Calendar' : 'カレンダー'}</span>
+        <small>${en ? `Streak ${payload.streakCalendar?.stats?.currentStreak || 0}d` : `連続 ${payload.streakCalendar?.stats?.currentStreak || 0}日`}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'devices' ? '0' : '-1'}" aria-selected="${activeTab === 'devices' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'devices' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="devices" data-testid="pp-tab-devices">
-        <span>${renderAppIcon('qr', { size: 18 })} iPad連携・QR</span>
-        <small>QR表示・スキャン</small>
+        <span>${renderAppIcon('qr', { size: 18 })} ${en ? 'iPad & QR' : 'iPad連携・QR'}</span>
+        <small>${en ? 'Show / Scan QR' : 'QR表示・スキャン'}</small>
       </button>
     </nav>
 
     <main>${bodyHtml}</main>
+    <footer class="site-version-footer" data-testid="site-version-footer">${escapeHtml(formatVersionFooterText({ lang: uiLang }))}</footer>
     <div class="pp-feedback-dock" data-testid="pp-feedback-dock">${renderFeedbackDockInner()}</div>
   `;
 
@@ -1496,6 +1786,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
       } else {
         void qrScanner.start({
           videoEl,
+          lang: uiLang,
           onStatus: (msg) => {
             deviceScannerStatus = msg;
             const st = rootEl.querySelector('[data-testid="pp-scanner-status"]');
@@ -1528,10 +1819,11 @@ function wireFeedbackDockEvents() {
     const item = lastDeletedReward;
     if (!item) return;
     lastDeletedReward = null;
+    const label = formatRewardTitle(item, uiLang);
     dispatchParentCommand(
       'add_parent_reward',
       { icon: item.icon, titleJa: item.titleJa, titleEn: item.titleEn, cost: item.cost },
-      `「${item.titleJa}」を元に戻しました！`
+      isEn() ? `Restored “${label}”!` : `「${label}」を元に戻しました！`
     );
   });
 }
@@ -1557,6 +1849,7 @@ function updateKanjiGridInPlace() {
     filter: kanjiFilter,
     searchQuery: kanjiSearchQuery,
     selectedChar: selectedKanjiChar,
+    lang: uiLang,
   });
   const clearBtn = rootEl.querySelector('[data-testid="pk-search-clear"]');
   if (clearBtn) clearBtn.hidden = !kanjiSearchQuery;
@@ -1595,6 +1888,16 @@ function switchTab(nextTab, { focusTab = false } = {}) {
 function wireEvents() {
   wireFeedbackDockEvents();
 
+  rootEl.querySelectorAll('[data-action="set-ui-lang"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.lang;
+      if (!next || next === uiLang) return;
+      uiLang = saveUiLang(next);
+      clearFeedback();
+      render({ preserveScroll: true });
+    });
+  });
+
   const tabBtns = Array.from(rootEl.querySelectorAll('.pp-nav-tabs [data-action="switch-pp-tab"]'));
   tabBtns.forEach((btn, idx) => {
     btn.addEventListener('keydown', (e) => {
@@ -1624,15 +1927,19 @@ function wireEvents() {
       const [syncRes] = await Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]);
       isRefreshingSync = false;
       if (syncRes?.ok) {
-        setToast('お子さまの最新学習データを読み込みました。');
+        setToast(isEn() ? "Loaded your child's latest study progress." : 'お子さまの最新学習データを読み込みました。');
       } else {
         clearFeedback();
-        errorMessage = '最新データの取得に失敗しました。通信状況をご確認ください。';
+        errorMessage = isEn()
+          ? 'Could not fetch latest data. Please check your internet connection.'
+          : '最新データの取得に失敗しました。通信状況をご確認ください。';
       }
     } catch {
       isRefreshingSync = false;
       clearFeedback();
-      errorMessage = '最新データの取得に失敗しました。通信状況をご確認ください。';
+      errorMessage = isEn()
+        ? 'Could not fetch latest data. Please check your internet connection.'
+        : '最新データの取得に失敗しました。通信状況をご確認ください。';
     }
     render();
   });
@@ -1734,7 +2041,11 @@ function wireEvents() {
 
   rootEl.querySelectorAll('[data-action="pp-redeem-reward"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      dispatchParentCommand('redeem_reward', { rewardId: btn.dataset.rewardId }, 'ごほうびと交換しました！');
+      dispatchParentCommand(
+        'redeem_reward',
+        { rewardId: btn.dataset.rewardId },
+        isEn() ? 'Reward redeemed!' : 'ごほうびと交換しました！'
+      );
     });
   });
 
@@ -1746,7 +2057,14 @@ function wireEvents() {
       const undoReward = target
         ? { icon: target.icon || '🎁', titleJa: target.titleJa, titleEn: target.titleEn || '', cost: target.cost }
         : null;
-      const msg = target ? `「${target.titleJa}」を削除しました。` : 'ごほうびを削除しました。';
+      const targetTitle = target ? formatRewardTitle(target, uiLang) : '';
+      const msg = target
+        ? isEn()
+          ? `Deleted “${targetTitle}”.`
+          : `「${targetTitle}」を削除しました。`
+        : isEn()
+          ? 'Reward deleted.'
+          : 'ごほうびを削除しました。';
       dispatchParentCommand('remove_parent_reward', { rewardId }, msg, { undoReward });
     });
   });
@@ -1755,15 +2073,21 @@ function wireEvents() {
     e.preventDefault();
     const form = e.currentTarget;
     const icon = form.elements.icon?.value || '🎁';
-    const titleJa = form.elements.titleJa?.value?.trim() || '';
+    const titleInput = form.elements.titleJa?.value?.trim() || '';
     const cost = Number(form.elements.cost?.value);
-    if (!titleJa || !Number.isFinite(cost) || cost <= 0) {
+    if (!titleInput || !Number.isFinite(cost) || cost <= 0) {
       clearFeedback();
-      errorMessage = 'ごほうびの名前と1以上のコイン枚数を入力してください。';
+      errorMessage = isEn()
+        ? 'Please enter a reward name and a coin cost of at least 1.'
+        : 'ごほうびの名前と1以上のコイン枚数を入力してください。';
       render();
       return;
     }
-    dispatchParentCommand('add_parent_reward', { icon, titleJa, cost }, `「${titleJa}」を追加しました！`);
+    dispatchParentCommand(
+      'add_parent_reward',
+      { icon, titleJa: titleInput, titleEn: isEn() ? titleInput : '', cost },
+      isEn() ? `Added “${titleInput}”!` : `「${titleInput}」を追加しました！`
+    );
   });
 
   rootEl.querySelector('[data-action="pp-cal-prev"]')?.addEventListener('click', () => {
@@ -1800,30 +2124,43 @@ function wireEvents() {
       kanjiSearchQuery = '';
       selectedKanjiChar = null;
       selectedKanjiSection = null;
-      dispatchParentCommand('select_grade', { grade: g }, `小学${g}年生に変更しました（学習画面に反映済み）。`);
+      dispatchParentCommand(
+        'select_grade',
+        { grade: g },
+        isEn()
+          ? `Switched to Grade ${g} (synced to Kid's Study App).`
+          : `小学${g}年生に変更しました（学習画面に反映済み）。`
+      );
     });
   });
 
   rootEl.querySelectorAll('[data-action="pp-set-hand"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const hand = btn.dataset.hand === 'left' ? 'left' : 'right';
-      dispatchParentCommand('set_hand_preference', { handPreference: hand }, hand === 'left' ? '左ききモードに変更しました。' : '右ききモードに変更しました。');
+      dispatchParentCommand(
+        'set_hand_preference',
+        { handPreference: hand },
+        isEn()
+          ? hand === 'left'
+            ? 'Switched to Left-Handed layout.'
+            : 'Switched to Right-Handed layout.'
+          : hand === 'left'
+            ? '左ききモードに変更しました。'
+            : '右ききモードに変更しました。'
+      );
     });
   });
 
   rootEl.querySelectorAll('[data-action="pp-set-companion"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.companion || 'none';
-      const label =
-        mode === 'corgi'
-          ? uiPrefs.corgiName || 'こむぎ'
-          : mode === 'cat'
-            ? uiPrefs.catName || 'もこ'
-            : 'なし';
+      const label = formatMascotName(mode, uiPrefs, uiLang);
       dispatchParentCommand(
         'set_companion_mode',
         { companionMode: mode },
-        `マスコットを「${label}」に設定しました（お子さま画面に反映済み）。`
+        isEn()
+          ? `Mascot set to “${label}” (synced to Kid's Study App).`
+          : `マスコットを「${label}」に設定しました（お子さま画面に反映済み）。`
       );
     });
   });
@@ -1833,13 +2170,29 @@ function wireEvents() {
     dispatchParentCommand(
       'set_include_lower_grades',
       { includeLowerGrades: !cur },
-      !cur ? '下の学年の復習ミックスをオンにしました。' : '選択学年のみの出題に切り替えました。'
+      isEn()
+        ? !cur
+          ? 'Lower-Grade Review Mix turned ON.'
+          : 'Switched to Selected Grade Only.'
+        : !cur
+          ? '下の学年の復習ミックスをオンにしました。'
+          : '選択学年のみの出題に切り替えました。'
     );
   });
 
   rootEl.querySelector('[data-action="pp-toggle-pencil"]')?.addEventListener('click', () => {
     const cur = Boolean(stateStore.getState()?.pencilOnly);
-    dispatchParentCommand('set_pencil_only', { pencilOnly: !cur }, !cur ? 'Apple Pencil専用モードをオンにしました。' : '指＋Pencil許可に変更しました。');
+    dispatchParentCommand(
+      'set_pencil_only',
+      { pencilOnly: !cur },
+      isEn()
+        ? !cur
+          ? 'Apple Pencil Only mode turned ON.'
+          : 'Switched to Finger + Apple Pencil mode.'
+        : !cur
+          ? 'Apple Pencil専用モードをオンにしました。'
+          : '指＋Pencil許可に変更しました。'
+    );
   });
 
   rootEl.querySelectorAll('[data-action="pp-preview-event"]').forEach((btn) => {
@@ -1862,8 +2215,14 @@ function wireEvents() {
       const mode = sanitizeEventMode(btn.dataset.eventMode, DEFAULT_EVENT_MODE);
       const ev = mode !== 'auto' && mode !== 'off' ? getSeasonalEventById(mode) : null;
       if (ev) previewSeasonalEventId = ev.id;
-      const msg =
-        mode === 'auto'
+      const evLabels = getSeasonalEventLabels(ev, uiLang);
+      const msg = isEn()
+        ? mode === 'auto'
+          ? 'Event Mode set to Auto (Follow Calendar).'
+          : mode === 'off'
+            ? 'Event Mode turned OFF (Default Theme).'
+            : `Home Screen pinned to “${evLabels.label || mode}” theme!`
+        : mode === 'auto'
           ? 'イベントモードを「自動（時期に合わせる）」に設定しました。'
           : mode === 'off'
             ? 'イベントモードをオフ（通常デザイン）にしました。'
@@ -1887,20 +2246,24 @@ function wireEvents() {
   });
 
   rootEl.querySelector('[data-action="pp-copy-kid-url"]')?.addEventListener('click', () => {
-    void copyTextWithToast(getKidAppFullUrl(), 'こども用iPadのURL', 'kid-url');
+    void copyTextWithToast(getKidAppFullUrl(), isEn() ? "Kid's iPad URL" : 'こども用iPadのURL', 'kid-url');
   });
 
   rootEl.querySelector('[data-action="pp-copy-parent-url"]')?.addEventListener('click', () => {
-    void copyTextWithToast(getParentAppFullUrl(), '保護者専用ポータルのURL', 'parent-url');
+    void copyTextWithToast(getParentAppFullUrl(), isEn() ? 'Parent Portal URL' : '保護者専用ポータルのURL', 'parent-url');
   });
 
   rootEl.querySelector('[data-action="pp-copy-family-id"]')?.addEventListener('click', () => {
-    if (FAMILY_ID) void copyTextWithToast(FAMILY_ID, '家族コード', 'family-id');
+    if (FAMILY_ID) void copyTextWithToast(FAMILY_ID, isEn() ? 'Family Code' : '家族コード', 'family-id');
   });
 
   rootEl.querySelector('[data-action="pp-copy-scanned-kid-url"]')?.addEventListener('click', () => {
     if (scannedDeviceTarget?.kidUrl) {
-      void copyTextWithToast(scannedDeviceTarget.kidUrl, '読み取ったこども用URL', 'scanned-kid-url');
+      void copyTextWithToast(
+        scannedDeviceTarget.kidUrl,
+        isEn() ? 'Scanned Kid URL' : '読み取ったこども用URL',
+        'scanned-kid-url'
+      );
     }
   });
 
@@ -1929,7 +2292,7 @@ function wireEvents() {
     } else {
       deviceScannerOpen = true;
       deviceScannerError = '';
-      deviceScannerStatus = 'カメラを準備中…';
+      deviceScannerStatus = isEn() ? 'Preparing camera…' : 'カメラを準備中…';
     }
     render();
   });
@@ -1972,12 +2335,13 @@ async function initAuthorizedPortal() {
     onConflictState: (remoteState) => {
       stateStore.setState(remoteState);
       clearFeedback();
-      errorMessage =
-        'お子さま側で新しい学習記録が更新されました。最新データを読み込みましたので、必要に応じて再度操作してください。';
+      errorMessage = isEn()
+        ? "New study progress was synced from your child's device. Latest data loaded — please retry your action if needed."
+        : 'お子さま側で新しい学習記録が更新されました。最新データを読み込みましたので、必要に応じて再度操作してください。';
       render();
     },
     onSynced: ({ updatedAt }) => {
-      syncStatusLabel = `${FAMILY_ID ? 'クラウド同期済み' : '同期済み'} (${formatIsoShort(updatedAt) || '最新'})`;
+      syncUpdatedAtIso = updatedAt || new Date().toISOString();
     },
   });
   kanjiGrade = stateStore.getState()?.grade || 1;
@@ -2111,5 +2475,12 @@ async function boot() {
 
   await initAuthorizedPortal();
 }
+
+subscribeUiLangCrossTab((nextLang) => {
+  if (nextLang !== uiLang) {
+    uiLang = nextLang;
+    render({ preserveScroll: true });
+  }
+});
 
 void boot();

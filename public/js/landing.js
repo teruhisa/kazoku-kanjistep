@@ -5,9 +5,11 @@
  *  1. Generate a private, isolated family space (1-click, no registration) with Kid iPad + Parent URLs & QR codes.
  *  2. Re-open their previously used family space stored in `localStorage`.
  *  3. Join an existing family space by scanning a QR code (camera `BarcodeDetector`) or pasting a URL / family code.
+ *  4. Switch display language between Japanese (`日本語`) and English (`EN`) for English-speaking parents.
  */
 
 import { buildFamilyUrls, isValidFamilyId, parseFamilyInput } from '../../src/domain/familySpace.js';
+import { formatVersionFooterText } from '../../src/data/buildVersion.js';
 import { renderQrCodeSvg } from '../../src/domain/qrCode.js';
 import { DEFAULT_APP_LOGO_STYLE } from '../../src/domain/uiPreferences.js';
 import { renderAppIcon } from './appIcons.js';
@@ -17,6 +19,12 @@ import {
   renderChubbyCatSvg,
   renderRedWhiteCorgiSvg,
 } from './companionMascot.js';
+import {
+  detectInitialUiLang,
+  renderLanguageSwitcher,
+  saveUiLang,
+  subscribeUiLangCrossTab,
+} from './i18n.js';
 import { createQrScannerController } from './qrScanner.js';
 
 const rootEl = document.getElementById('landing-root');
@@ -24,6 +32,7 @@ const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 
 const scanner = createQrScannerController();
 
+let uiLang = detectInitialUiLang({ search: window.location?.search || '' });
 let createdFamily = null; // { familyId, familyName, parentKey, kidUrl, parentUrl, kidPath, parentPath }
 let creating = false;
 let joinInputDraft = '';
@@ -32,6 +41,15 @@ let scannerStatus = '';
 let scannerError = '';
 let toastMessage = '';
 let errorMessage = '';
+
+const isEn = () => uiLang === 'en';
+
+function applyDocumentTitle() {
+  if (typeof document === 'undefined') return;
+  document.title = isEn()
+    ? 'Kazoku × KanjiStep — Free iPad Handwriting & Reading Kanji App for Families'
+    : 'かぞく×かんじステップ｜小・中・高の常用漢字をiPad手書き＆読み上げで学ぶ無料アプリ';
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -45,7 +63,11 @@ function renderSafeQrCodeSvg(text, opts) {
   try {
     return renderQrCodeSvg(text, opts);
   } catch {
-    return '<div style="padding:14px;font-size:12px;color:#991B1B;text-align:center;">URLが長すぎるためQRコードを生成できませんでした。下のURLをコピーしてご利用ください。</div>';
+    return `<div style="padding:14px;font-size:12px;color:#991B1B;text-align:center;">${
+      isEn()
+        ? 'The URL is too long for a QR code. Please copy the URL below instead.'
+        : 'URLが長すぎるためQRコードを生成できませんでした。下のURLをコピーしてご利用ください。'
+    }</div>`;
   }
 }
 
@@ -100,11 +122,13 @@ async function copyText(text, label) {
       document.execCommand('copy');
       ta.remove();
     }
-    toastMessage = `${label}をコピーしました！`;
+    toastMessage = isEn() ? `Copied ${label}!` : `${label}をコピーしました！`;
     errorMessage = '';
     render();
   } catch {
-    errorMessage = `${label}のコピーに失敗しました。URL欄を選択してコピーしてください。`;
+    errorMessage = isEn()
+      ? `Failed to copy ${label}. Please select and copy the URL box manually.`
+      : `${label}のコピーに失敗しました。URL欄を選択してコピーしてください。`;
     render();
   }
 }
@@ -125,7 +149,9 @@ async function handleCreateFamily(e) {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ok || !data.familyId || !data.parentKey) {
-      throw new Error(data?.error || '家族スペースの作成に失敗しました。');
+      throw new Error(
+        data?.error || (isEn() ? 'Failed to create a family space.' : '家族スペースの作成に失敗しました。')
+      );
     }
     const urls = buildFamilyUrls(window.location.origin, data.familyId, data.parentKey);
     createdFamily = {
@@ -140,9 +166,15 @@ async function handleCreateFamily(e) {
       parentKey: data.parentKey,
       role: 'parent',
     });
-    toastMessage = 'ご家族専用のURLとQRコードを作成しました！';
+    toastMessage = isEn()
+      ? 'Your private family URLs and QR codes are ready!'
+      : 'ご家族専用のURLとQRコードを作成しました！';
   } catch (err) {
-    errorMessage = err?.message || '家族スペースを作成できませんでした。もう一度お試しください。';
+    errorMessage =
+      err?.message ||
+      (isEn()
+        ? 'Could not create a family space. Please try again.'
+        : '家族スペースを作成できませんでした。もう一度お試しください。');
   } finally {
     creating = false;
     render();
@@ -152,7 +184,9 @@ async function handleCreateFamily(e) {
 async function navigateFromParsedInput(rawValue) {
   const parsed = parseFamilyInput(rawValue);
   if (!parsed.valid || !parsed.familyId) {
-    errorMessage = '有効な家族URLまたは家族コードが見つかりませんでした。もう一度確認してください。';
+    errorMessage = isEn()
+      ? 'No valid family URL or 16-character family code was found. Please check and try again.'
+      : '有効な家族URLまたは家族コードが見つかりませんでした。もう一度確認してください。';
     render();
     return;
   }
@@ -160,7 +194,9 @@ async function navigateFromParsedInput(rawValue) {
   try {
     const res = await fetch(`/api/f/${parsed.familyId}/info`, { cache: 'no-store' });
     if (!res.ok) {
-      errorMessage = 'この家族スペースは見つかりませんでした。URLやコードをご確認ください。';
+      errorMessage = isEn()
+        ? 'That family space was not found. Please check the URL or family code.'
+        : 'この家族スペースは見つかりませんでした。URLやコードをご確認ください。';
       render();
       return;
     }
@@ -190,7 +226,9 @@ async function navigateFromParsedInput(rawValue) {
     }
     window.location.assign(`/f/${parsed.familyId}/kid`);
   } catch {
-    errorMessage = '接続に失敗しました。ネットワークをご確認のうえ再試行してください。';
+    errorMessage = isEn()
+      ? 'Connection failed. Please check your internet connection and retry.'
+      : '接続に失敗しました。ネットワークをご確認のうえ再試行してください。';
     render();
   }
 }
@@ -202,23 +240,28 @@ function renderReturningBanner() {
 
   // Never embed secret ?k= in returning-banner href; parentPortal loads & verifies cached key from localStorage.
   const parentHref = `/f/${last.familyId}/parent`;
+  const en = isEn();
 
   return `
     <section class="lp-returning" data-testid="landing-returning-banner">
       <div>
         <strong style="font-size:14.5px;color:#065F46;">
-          ${renderAppIcon('sparkle', { size: 18 })} おかえりなさい！${last.familyName ? `「${escapeHtml(last.familyName)}」` : '前回の家族スペース'}
+          ${renderAppIcon('sparkle', { size: 18 })} ${
+            en
+              ? `Welcome back! ${last.familyName ? `“${escapeHtml(last.familyName)}”` : 'Your previous family space'}`
+              : `おかえりなさい！${last.familyName ? `「${escapeHtml(last.familyName)}」` : '前回の家族スペース'}`
+          }
         </strong>
         <div style="font-size:12px;color:#047857;margin-top:2px;">
-          家族コード: <code>${escapeHtml(last.familyId)}</code>
+          ${en ? 'Family Code' : '家族コード'}: <code>${escapeHtml(last.familyId)}</code>
         </div>
       </div>
       <div class="lp-returning-actions">
         <a class="btn btn-primary" href="/f/${escapeHtml(last.familyId)}/kid" style="text-decoration:none;">
-          ${renderAppIcon('kid', { size: 18 })} こども学習画面へ
+          ${renderAppIcon('kid', { size: 18 })} ${en ? "Open Kid's Study App" : 'こども学習画面へ'}
         </a>
         <a class="btn" href="${escapeHtml(parentHref)}" style="text-decoration:none;">
-          ${renderAppIcon('settings', { size: 18 })} 保護者専用ポータルへ
+          ${renderAppIcon('settings', { size: 18 })} ${en ? 'Open Parent Portal' : '保護者専用ポータルへ'}
         </a>
       </div>
     </section>`;
@@ -226,13 +269,14 @@ function renderReturningBanner() {
 
 function renderCreatedKit() {
   if (!createdFamily) return '';
+  const en = isEn();
   const kidQrSvg = renderSafeQrCodeSvg(createdFamily.kidUrl, {
     size: 204,
-    label: 'こども用iPad学習画面のQRコード',
+    label: en ? "Kid's iPad study screen QR code" : 'こども用iPad学習画面のQRコード',
   });
   const parentQrSvg = renderSafeQrCodeSvg(createdFamily.parentUrl, {
     size: 204,
-    label: '保護者専用ポータルのQRコード',
+    label: en ? 'Parent Portal QR code' : '保護者専用ポータルのQRコード',
   });
 
   return `
@@ -240,47 +284,67 @@ function renderCreatedKit() {
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
         <div>
           <strong style="font-size:16px;color:#0F172A;" data-testid="landing-family-nickname">
-            ${createdFamily.familyName ? `「${escapeHtml(createdFamily.familyName)}」の専用スペース` : 'ご家族専用スペースが完成しました'}
+            ${
+              en
+                ? createdFamily.familyName
+                  ? `Private Space: “${escapeHtml(createdFamily.familyName)}”`
+                  : 'Your Private Family Space Is Ready'
+                : createdFamily.familyName
+                  ? `「${escapeHtml(createdFamily.familyName)}」の専用スペース`
+                  : 'ご家族専用スペースが完成しました'
+            }
           </strong>
           <div style="font-size:12.5px;color:#475569;margin-top:2px;">
-            家族コード: <code data-testid="landing-family-id" style="font-weight:800;color:#1E40AF;">${escapeHtml(createdFamily.familyId)}</code>（プライバシー保護のため自動でひらがな名を発行しました）
+            ${en ? 'Family Code' : '家族コード'}: <code data-testid="landing-family-id" style="font-weight:800;color:#1E40AF;">${escapeHtml(createdFamily.familyId)}</code>${
+              en
+                ? ' (a cute Hiragana nickname was auto-generated to protect your privacy)'
+                : '（プライバシー保護のため自動でひらがな名を発行しました）'
+            }
           </div>
         </div>
-        <button type="button" class="mini-btn" data-action="copy-family-id">家族コードをコピー</button>
+        <button type="button" class="mini-btn" data-action="copy-family-id">${en ? 'Copy Family Code' : '家族コードをコピー'}</button>
       </div>
 
       <div class="lp-kit-grid">
         <div class="lp-qr-card is-kid" data-testid="landing-kid-card">
           <div>
             <strong style="font-size:15.5px;color:#1E3A8A;display:flex;align-items:center;gap:6px;">
-              ${renderAppIcon('kid', { size: 20 })} こども用（iPad・タブレット）
+              ${renderAppIcon('kid', { size: 20 })} ${en ? "For Kids (iPad / Tablet)" : 'こども用（iPad・タブレット）'}
             </strong>
             <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
-              お子さまのiPadカメラでQRを読み取るだけでスタート。保護者の設定は一切表示されません。
+              ${
+                en
+                  ? "Scan this QR code with your child's iPad camera to start studying right away. Parent settings are never shown on the child's screen."
+                  : 'お子さまのiPadカメラでQRを読み取るだけでスタート。保護者の設定は一切表示されません。'
+              }
             </p>
           </div>
           <div class="lp-qr-stage" data-testid="landing-kid-qr">${kidQrSvg}</div>
-          <input class="lp-url-box" type="text" readonly value="${escapeHtml(createdFamily.kidUrl)}" aria-label="こども用URL" data-testid="landing-kid-url" />
+          <input class="lp-url-box" type="text" readonly value="${escapeHtml(createdFamily.kidUrl)}" aria-label="${en ? 'Kid URL' : 'こども用URL'}" data-testid="landing-kid-url" />
           <div class="lp-qr-actions">
-            <button type="button" class="btn" data-action="copy-kid-url">URLをコピー</button>
-            <a class="btn btn-primary" href="${escapeHtml(createdFamily.kidPath)}" style="text-decoration:none;" data-testid="landing-open-kid">こども画面を開く →</a>
+            <button type="button" class="btn" data-action="copy-kid-url">${en ? 'Copy URL' : 'URLをコピー'}</button>
+            <a class="btn btn-primary" href="${escapeHtml(createdFamily.kidPath)}" style="text-decoration:none;" data-testid="landing-open-kid">${en ? "Open Kid's App →" : 'こども画面を開く →'}</a>
           </div>
         </div>
 
         <div class="lp-qr-card is-parent" data-testid="landing-parent-card">
           <div>
             <strong style="font-size:15.5px;color:#92400E;display:flex;align-items:center;gap:6px;">
-              ${renderAppIcon('settings', { size: 20 })} 保護者専用ポータル（スマホ・PC）
+              ${renderAppIcon('settings', { size: 20 })} ${en ? 'Parent Portal (Phone / Computer)' : '保護者専用ポータル（スマホ・PC）'}
             </strong>
             <p style="margin:4px 0 0;font-size:12.5px;color:#334155;">
-              カギ付き専用URLです。ブックマークしておくと、お子さまの進捗確認・学年変更・ごほうび交換がいつでもできます。
+              ${
+                en
+                  ? 'Private key-protected URL. Bookmark it to track progress, check On/Kun kanji mastery with English meanings, change grades, and redeem rewards anytime.'
+                  : 'カギ付き専用URLです。ブックマークしておくと、お子さまの進捗確認・学年変更・ごほうび交換がいつでもできます。'
+              }
             </p>
           </div>
           <div class="lp-qr-stage" data-testid="landing-parent-qr">${parentQrSvg}</div>
-          <input class="lp-url-box" type="text" readonly value="${escapeHtml(createdFamily.parentUrl)}" aria-label="保護者専用ポータルURL" data-testid="landing-parent-url" />
+          <input class="lp-url-box" type="text" readonly value="${escapeHtml(createdFamily.parentUrl)}" aria-label="${en ? 'Parent Portal URL' : '保護者専用ポータルURL'}" data-testid="landing-parent-url" />
           <div class="lp-qr-actions">
-            <button type="button" class="btn" data-action="copy-parent-url">URLをコピー</button>
-            <a class="btn btn-primary" href="/f/${escapeHtml(createdFamily.familyId)}/parent" style="text-decoration:none;" data-testid="landing-open-parent">保護者専用ポータルを開く →</a>
+            <button type="button" class="btn" data-action="copy-parent-url">${en ? 'Copy URL' : 'URLをコピー'}</button>
+            <a class="btn btn-primary" href="/f/${escapeHtml(createdFamily.familyId)}/parent" style="text-decoration:none;" data-testid="landing-open-parent">${en ? 'Open Parent Portal →' : '保護者専用ポータルを開く →'}</a>
           </div>
         </div>
       </div>
@@ -288,31 +352,30 @@ function renderCreatedKit() {
 }
 
 function renderFeatureGraphic(kind) {
+  const en = isEn();
   if (kind === 'curriculum') {
     return `
       <div class="lp-feature-graphic" data-testid="lp-graphic-curriculum" aria-hidden="true">
         <svg viewBox="0 0 260 116" xmlns="http://www.w3.org/2000/svg" role="presentation">
           <rect x="0" y="0" width="260" height="116" rx="10" fill="#EFF6FF"/>
-          <!-- Grade 1-6 colorful step pills -->
           <rect x="14" y="76" width="32" height="24" rx="7" fill="#3B82F6"/>
-          <text x="30" y="92" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小1</text>
+          <text x="30" y="92" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">${en ? 'G1' : '小1'}</text>
           <rect x="52" y="66" width="32" height="34" rx="7" fill="#0EA5E9"/>
-          <text x="68" y="87" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小2</text>
+          <text x="68" y="87" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">${en ? 'G2' : '小2'}</text>
           <rect x="90" y="56" width="32" height="44" rx="7" fill="#10B981"/>
-          <text x="106" y="82" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小3</text>
+          <text x="106" y="82" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">${en ? 'G3' : '小3'}</text>
           <rect x="128" y="44" width="32" height="56" rx="7" fill="#F59E0B"/>
-          <text x="144" y="76" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小4</text>
+          <text x="144" y="76" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">${en ? 'G4' : '小4'}</text>
           <rect x="166" y="32" width="32" height="68" rx="7" fill="#EC4899"/>
-          <text x="182" y="70" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">小5</text>
+          <text x="182" y="70" text-anchor="middle" font-size="11" font-weight="800" fill="#FFFFFF">${en ? 'G5' : '小5'}</text>
           <rect x="204" y="20" width="40" height="80" rx="8" fill="#4F46E5"/>
-          <text x="224" y="58" text-anchor="middle" font-size="11.5" font-weight="800" fill="#FFFFFF">小6</text>
-          <text x="224" y="74" text-anchor="middle" font-size="9" font-weight="700" fill="#DBEAFE">1,026字</text>
-          <!-- Mini kanji card with furigana & English hint pill -->
+          <text x="224" y="58" text-anchor="middle" font-size="11.5" font-weight="800" fill="#FFFFFF">${en ? 'G6' : '小6'}</text>
+          <text x="224" y="74" text-anchor="middle" font-size="9" font-weight="700" fill="#DBEAFE">${en ? '1,026' : '1,026字'}</text>
           <rect x="14" y="12" width="110" height="40" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
           <text x="37" y="24" text-anchor="middle" font-size="8.5" font-weight="700" fill="#2563EB">かん</text>
           <text x="37" y="44" text-anchor="middle" font-size="21" font-weight="900" fill="#0F172A">漢</text>
           <rect x="58" y="21" width="58" height="20" rx="10" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.2"/>
-          <text x="87" y="34" text-anchor="middle" font-size="8.5" font-weight="800" fill="#92400E">ENヒント</text>
+          <text x="87" y="34" text-anchor="middle" font-size="8.5" font-weight="800" fill="#92400E">${en ? 'EN Hint' : 'ENヒント'}</text>
         </svg>
       </div>`;
   }
@@ -322,11 +385,9 @@ function renderFeatureGraphic(kind) {
       <div class="lp-feature-graphic" data-testid="lp-graphic-handwriting" aria-hidden="true">
         <svg viewBox="0 0 260 116" xmlns="http://www.w3.org/2000/svg" role="presentation">
           <rect x="0" y="0" width="260" height="116" rx="10" fill="#F0FDF4"/>
-          <!-- iPad frame -->
           <rect x="22" y="12" width="142" height="92" rx="12" fill="#1E293B"/>
           <rect x="30" y="18" width="126" height="80" rx="7" fill="#FFFFFF"/>
           <circle cx="26" cy="58" r="2" fill="#64748B"/>
-          <!-- 4x4 dotted Kanji grid inside iPad -->
           <rect x="54" y="24" width="68" height="68" rx="6" fill="#FFFDF7" stroke="#16A34A" stroke-width="1.6"/>
           <line x1="88" y1="24" x2="88" y2="92" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
           <line x1="54" y1="58" x2="122" y2="58" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
@@ -334,25 +395,21 @@ function renderFeatureGraphic(kind) {
           <line x1="105" y1="24" x2="105" y2="92" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
           <line x1="54" y1="41" x2="122" y2="41" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
           <line x1="54" y1="75" x2="122" y2="75" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
-          <!-- Handwritten kanji stroke '山' -->
           <path d="M88 33 V78 M68 50 V78 H108 V48" fill="none" stroke="#0F172A" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <!-- Stroke order number badge -->
           <circle cx="88" cy="31" r="6" fill="#EF4444"/>
           <text x="88" y="34" text-anchor="middle" font-size="8" font-weight="800" fill="#FFFFFF">1</text>
-          <!-- Apple Pencil angled into stroke -->
           <g transform="translate(116 54) rotate(-38)">
             <rect x="0" y="-5" width="54" height="10" rx="4" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.4"/>
             <rect x="44" y="-5" width="10" height="10" rx="3" fill="#CBD5E1"/>
             <polygon points="0,-5 -11,0 0,5" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1"/>
             <polygon points="-7,-1.8 -11,0 -7,1.8" fill="#1E293B"/>
           </g>
-          <!-- Audio speaker + sound waves on right -->
           <circle cx="204" cy="40" r="16" fill="#0284C7"/>
           <path d="M196 36h4l5-4v16l-5-4h-4z" fill="#FFFFFF"/>
           <path d="M224 31a12 12 0 0 1 0 18" fill="none" stroke="#0284C7" stroke-width="2.6" stroke-linecap="round"/>
           <path d="M231 25a19 19 0 0 1 0 30" fill="none" stroke="#38BDF8" stroke-width="2.4" stroke-linecap="round"/>
           <rect x="180" y="68" width="66" height="24" rx="12" fill="#FFFFFF" stroke="#BAE6FD" stroke-width="1.4"/>
-          <text x="213" y="83" text-anchor="middle" font-size="10" font-weight="800" fill="#0369A1">よみあげ</text>
+          <text x="213" y="83" text-anchor="middle" font-size="10" font-weight="800" fill="#0369A1">${en ? 'Audio' : 'よみあげ'}</text>
         </svg>
       </div>`;
   }
@@ -361,28 +418,22 @@ function renderFeatureGraphic(kind) {
     <div class="lp-feature-graphic" data-testid="lp-graphic-cloud-sync" aria-hidden="true">
       <svg viewBox="0 0 260 116" xmlns="http://www.w3.org/2000/svg" role="presentation">
         <rect x="0" y="0" width="260" height="116" rx="10" fill="#FFFBEB"/>
-        <!-- Kid iPad (Left) -->
         <rect x="12" y="34" width="70" height="58" rx="9" fill="#1E293B"/>
         <rect x="18" y="39" width="58" height="48" rx="5" fill="#EFF6FF"/>
         <circle cx="47" cy="59" r="12" fill="#FDE68A" stroke="#F59E0B" stroke-width="2"/>
         <path d="M42 59l3.5 3.5L53 55" fill="none" stroke="#B45309" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <text x="47" y="82" text-anchor="middle" font-size="8" font-weight="800" fill="#1E40AF">こどもiPad</text>
-        <!-- Cloud in top center -->
+        <text x="47" y="82" text-anchor="middle" font-size="8" font-weight="800" fill="#1E40AF">${en ? 'Kid iPad' : 'こどもiPad'}</text>
         <path d="M104 42a12 12 0 0 1 11-12 16 16 0 0 1 30 2 11 11 0 0 1 2 22h-40a11 11 0 0 1-3-12z" fill="#38BDF8" stroke="#0284C7" stroke-width="1.5"/>
         <path d="M120 39a8 8 0 0 1 14-3m4 6a8 8 0 0 1-14 3" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round"/>
-        <!-- Sync arcs between iPad, Cloud, and Parent Phone -->
         <path d="M84 48 Q94 34 103 36" fill="none" stroke="#0284C7" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/>
         <path d="M156 36 Q168 34 178 46" fill="none" stroke="#0284C7" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/>
-        <!-- Family-isolated QR pill at bottom center -->
         <rect x="94" y="72" width="72" height="24" rx="12" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.5"/>
         <rect x="102" y="78" width="11" height="11" rx="2" fill="#1E293B"/>
         <rect x="104" y="80" width="3" height="3" fill="#FFFFFF"/>
         <rect x="108" y="84" width="3" height="3" fill="#FFFFFF"/>
-        <text x="139" y="87" text-anchor="middle" font-size="9" font-weight="800" fill="#92400E">QR連携</text>
-        <!-- Parent Smartphone (Right) -->
+        <text x="139" y="87" text-anchor="middle" font-size="9" font-weight="800" fill="#92400E">${en ? 'QR Sync' : 'QR連携'}</text>
         <rect x="182" y="24" width="64" height="76" rx="10" fill="#1E293B"/>
         <rect x="187" y="31" width="54" height="62" rx="6" fill="#FFFFFF"/>
-        <!-- Mini progress bars + coin inside parent phone -->
         <rect x="193" y="38" width="42" height="7" rx="3.5" fill="#DBEAFE"/>
         <rect x="193" y="38" width="30" height="7" rx="3.5" fill="#2563EB"/>
         <rect x="193" y="50" width="42" height="7" rx="3.5" fill="#DCFCE7"/>
@@ -390,50 +441,46 @@ function renderFeatureGraphic(kind) {
         <circle cx="203" cy="70" r="6.5" fill="#F59E0B"/>
         <text x="203" y="73" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">★</text>
         <text x="223" y="73" text-anchor="middle" font-size="8.5" font-weight="800" fill="#0F172A">120</text>
-        <text x="214" y="88" text-anchor="middle" font-size="7.5" font-weight="800" fill="#475569">保護者スマホ</text>
+        <text x="214" y="88" text-anchor="middle" font-size="7.5" font-weight="800" fill="#475569">${en ? 'Parent Phone' : '保護者スマホ'}</text>
       </svg>
     </div>`;
 }
 
 function renderHeroBanner() {
+  const en = isEn();
   return `
-    <div class="lp-hero-banner" data-testid="lp-hero-banner" aria-label="かぞく×かんじステップ アプリ紹介バナー">
+    <div class="lp-hero-banner" data-testid="lp-hero-banner" aria-label="${en ? 'Kazoku × KanjiStep App Banner' : 'かぞく×かんじステップ アプリ紹介バナー'}">
       <div class="lp-hero-banner-stage">
         <div class="lp-banner-mascot" aria-hidden="true">
           ${renderChubbyCatSvg('cheer')}
-          <span>もこ</span>
+          <span>${en ? 'Moko' : 'もこ'}</span>
         </div>
 
         <div class="lp-banner-scene" aria-hidden="true">
           <svg viewBox="0 0 460 154" xmlns="http://www.w3.org/2000/svg" role="presentation">
-            <!-- Decorative clouds & sparkles -->
             <circle cx="38" cy="24" r="14" fill="#FFFFFF" fill-opacity="0.72"/>
             <circle cx="52" cy="20" r="18" fill="#FFFFFF" fill-opacity="0.72"/>
             <circle cx="68" cy="26" r="12" fill="#FFFFFF" fill-opacity="0.72"/>
             <path d="M422 18 l3 7 7 3 -7 3 -3 7 -3-7 -7-3 7-3z" fill="#F59E0B"/>
             <path d="M22 114 l2 5 5 2 -5 2 -2 5 -2-5 -5-2 5-2z" fill="#38BDF8"/>
 
-            <!-- Floating grade ribbon above iPad (generous pill width for Japanese text) -->
             <rect x="28" y="6" width="286" height="26" rx="13" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.5"/>
-            <text x="171" y="23" text-anchor="middle" font-size="11" font-weight="900" fill="#1E40AF">よみ・かき・ふくしゅう を 毎日たのしく！</text>
+            <text x="171" y="23" text-anchor="middle" font-size="11" font-weight="900" fill="#1E40AF">${en ? 'Read, Write & Review Kanji Daily!' : 'よみ・かき・ふくしゅう を 毎日たのしく！'}</text>
 
-            <!-- Kid iPad centerpiece -->
             <rect x="44" y="38" width="248" height="106" rx="15" fill="#1E293B"/>
             <rect x="54" y="45" width="228" height="92" rx="9" fill="#FFFFFF"/>
             <circle cx="49" cy="91" r="2.3" fill="#64748B"/>
 
-            <!-- Reading sentence card (left inside iPad) -->
             <rect x="62" y="53" width="114" height="44" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
-            <text x="72" y="67" font-size="8.5" font-weight="700" fill="#2563EB">はる</text>
-            <text x="69" y="87" font-size="17" font-weight="900" fill="#0F172A">春の風</text>
-            <text x="126" y="85" font-size="10.5" font-weight="700" fill="#475569">がふく</text>
-            <!-- Coin reward chip inside iPad -->
+            <text x="72" y="65" font-size="8" font-weight="700" fill="#2563EB">${en ? 'haru' : 'はる'}</text>
+            <text x="69" y="83" font-size="16" font-weight="900" fill="#0F172A">春の風</text>
+            <text x="124" y="82" font-size="9.5" font-weight="700" fill="#475569">${en ? 'spring' : 'がふく'}</text>
+            ${en ? '<text x="119" y="93" text-anchor="middle" font-size="7.2" font-weight="700" fill="#2563EB">“Spring breeze”</text>' : ''}
             <rect x="62" y="104" width="114" height="25" rx="12.5" fill="#FEF9C3" stroke="#F59E0B" stroke-width="1.3"/>
             <circle cx="77" cy="116.5" r="7.5" fill="#F59E0B"/>
             <text x="77" y="119.5" text-anchor="middle" font-size="9" font-weight="900" fill="#FFFFFF">★</text>
-            <text x="129" y="120.5" text-anchor="middle" font-size="10" font-weight="900" fill="#92400E">+10 コイン！</text>
+            <text x="129" y="120.5" text-anchor="middle" font-size="10" font-weight="900" fill="#92400E">${en ? '+10 Coins!' : '+10 コイン！'}</text>
 
-            <!-- 4x4 dotted Kanji writing pad (right inside iPad) -->
             <rect x="186" y="53" width="84" height="78" rx="8" fill="#FFFDF7" stroke="#16A34A" stroke-width="1.6"/>
             <line x1="228" y1="53" x2="228" y2="131" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
             <line x1="186" y1="92" x2="270" y2="92" stroke="#86EFAC" stroke-width="1.2" stroke-dasharray="3 3"/>
@@ -441,7 +488,6 @@ function renderHeroBanner() {
             <line x1="249" y1="53" x2="249" y2="131" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
             <line x1="186" y1="72" x2="270" y2="72" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
             <line x1="186" y1="112" x2="270" y2="112" stroke="#DCFCE7" stroke-width="1" stroke-dasharray="2 3"/>
-            <!-- Authentic KanjiVG strokes for '春' matching '春の風' -->
             <g transform="translate(194.2 58.2) scale(0.62)" fill="none" stroke="#0F172A" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M28.31,25.18c1.46,0.37,4.15,0.5,5.61,0.37c12.83-1.18,22.33-2.3,36.29-3.51c2.43-0.21,4.29-0.04,6.12,0.36"/>
               <path d="M28.5,38.67c1.54,0.38,4.11,0.3,5.65,0.13c11.6-1.3,22.23-2.92,35.13-4.38c2.7-0.31,4.72-0.16,5.88,0.12"/>
@@ -454,44 +500,44 @@ function renderHeroBanner() {
               <path d="M40.08,96.98c4.29-0.23,22.79-1.73,27.47-1.81"/>
             </g>
 
-            <!-- Cloud sync bridge from iPad to Parent phone -->
             <path d="M294 74 Q326 42 356 64" fill="none" stroke="#0284C7" stroke-width="2.4" stroke-dasharray="4 4" stroke-linecap="round"/>
             <path d="M308 55a9 9 0 0 1 8-9 12 12 0 0 1 22 1 8 8 0 0 1 2 16h-29a8 8 0 0 1-3-8z" fill="#38BDF8" stroke="#0284C7" stroke-width="1.3"/>
-            <text x="326" y="60" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">同期</text>
+            <text x="326" y="60" text-anchor="middle" font-size="8" font-weight="900" fill="#FFFFFF">${en ? 'Sync' : '同期'}</text>
 
-            <!-- Parent smartphone (right) -->
             <rect x="354" y="34" width="80" height="110" rx="13" fill="#1E293B"/>
             <rect x="360" y="42" width="68" height="94" rx="8" fill="#FFFFFF"/>
-            <text x="394" y="56" text-anchor="middle" font-size="7.5" font-weight="900" fill="#1E3A8A">保護者ポータル</text>
+            <text x="394" y="56" text-anchor="middle" font-size="7.5" font-weight="900" fill="#1E3A8A">${en ? 'Parent Portal' : '保護者ポータル'}</text>
             <rect x="368" y="63" width="52" height="8" rx="4" fill="#DBEAFE"/>
             <rect x="368" y="63" width="38" height="8" rx="4" fill="#2563EB"/>
             <rect x="368" y="76" width="52" height="8" rx="4" fill="#DCFCE7"/>
             <rect x="368" y="76" width="44" height="8" rx="4" fill="#16A34A"/>
             <rect x="368" y="90" width="52" height="22" rx="6" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
-            <text x="394" y="100" text-anchor="middle" font-size="7.2" font-weight="800" fill="#92400E">連続 7日</text>
-            <text x="394" y="109" text-anchor="middle" font-size="7" font-weight="800" fill="#166534">QRで連携OK</text>
+            <text x="394" y="100" text-anchor="middle" font-size="7.2" font-weight="800" fill="#92400E">${en ? '7-Day Streak' : '連続 7日'}</text>
+            <text x="394" y="109" text-anchor="middle" font-size="7" font-weight="800" fill="#166534">${en ? 'QR Linked' : 'QRで連携OK'}</text>
             <rect x="376" y="118" width="36" height="11" rx="5.5" fill="#2563EB"/>
-            <text x="394" y="126" text-anchor="middle" font-size="7" font-weight="800" fill="#FFFFFF">ごほうび</text>
+            <text x="394" y="126" text-anchor="middle" font-size="7" font-weight="800" fill="#FFFFFF">${en ? 'Rewards' : 'ごほうび'}</text>
           </svg>
         </div>
 
         <div class="lp-banner-mascot" aria-hidden="true">
           ${renderRedWhiteCorgiSvg('cheer')}
-          <span>こむぎ</span>
+          <span>${en ? 'Komugi' : 'こむぎ'}</span>
         </div>
       </div>
 
       <div class="lp-banner-pills">
-        <span class="lp-banner-pill">${renderAppIcon('grad-cap', { size: 16 })} 常用漢字対応（小1〜小6・中高順次拡張）</span>
-        <span class="lp-banner-pill">${renderAppIcon('pencil', { size: 16 })} Apple Pencil 4×4手書き</span>
-        <span class="lp-banner-pill">${renderCoinIconSvg('crown-gold', { size: 16 })} ごほうびコイン＆連続記録</span>
-        <span class="lp-banner-pill">${renderAppIcon('qr', { size: 16 })} 無料・登録不要・QRですぐ開始</span>
+        <span class="lp-banner-pill">${renderAppIcon('grad-cap', { size: 16 })} ${en ? 'All 1,026 Elementary Kanji (G1–G6)' : '小1〜小6 全1,026字・音訓完全対応'}</span>
+        <span class="lp-banner-pill">${renderAppIcon('pencil', { size: 16 })} ${en ? 'Apple Pencil 4×4 Handwriting' : 'Apple Pencil 4×4手書き'}</span>
+        <span class="lp-banner-pill">${renderCoinIconSvg('crown-gold', { size: 16 })} ${en ? 'Reward Coins & Study Streaks' : 'ごほうびコイン＆連続記録'}</span>
+        <span class="lp-banner-pill">${renderAppIcon('qr', { size: 16 })} ${en ? 'Free · No Sign-Up · Start via QR' : '無料・登録不要・QRですぐ開始'}</span>
       </div>
     </div>`;
 }
 
 function render() {
   if (!rootEl) return;
+  applyDocumentTitle();
+  const en = isEn();
 
   rootEl.innerHTML = `
     <header class="lp-hero">
@@ -499,10 +545,15 @@ function render() {
         <div class="lp-brand">
           ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 54 })}
           <div>
-            <h1>かぞく×かんじステップ</h1>
-            <p>小学1〜6年生（1,026字）から中学・高校の常用漢字（順次拡張）まで。お子さまのiPadと保護者のスマホで、家族いっしょに学ぶクラウド同期アプリ。</p>
+            <h1>${en ? 'Kazoku × KanjiStep' : 'かぞく×かんじステップ'}</h1>
+            <p>${
+              en
+                ? 'All 1,026 Japanese elementary kanji (Grades 1–6) with On/Kun readings, English hints, Apple Pencil handwriting, and cloud sync between your child’s iPad and your Parent Portal.'
+                : '小学1〜6年生（1,026字）から中学・高校の常用漢字（順次拡張）まで。お子さまのiPadと保護者のスマホで、家族いっしょに学ぶクラウド同期アプリ。'
+            }</p>
           </div>
         </div>
+        ${renderLanguageSwitcher({ lang: uiLang })}
       </div>
       ${renderHeroBanner()}
     </header>
@@ -513,9 +564,13 @@ function render() {
     ${renderReturningBanner()}
 
     <section class="lp-card" data-testid="landing-create-section">
-      <h2>${renderAppIcon('sparkle', { size: 22 })} あたらしい家族スペースをつくる（無料・登録不要）</h2>
+      <h2>${renderAppIcon('sparkle', { size: 22 })} ${en ? 'Create a New Family Space (Free · No Sign-Up)' : 'あたらしい家族スペースをつくる（無料・登録不要）'}</h2>
       <p class="lp-card-sub">
-        ご家庭ごとに完全分離された学習スペースを発行します。本名やメールアドレスの登録は不要で、プライバシー保護のため<strong>かわいいひらがなの呼び名（例：ぽかぽか・うさぎ）</strong>と専用URL・QRコードを自動で発行します。
+        ${
+          en
+            ? 'Creates a private, isolated learning space for your family. No real name or email required—we automatically issue a <strong>cute Hiragana nickname (e.g. ぽかぽか・うさぎ)</strong> with dedicated Kid iPad & Parent Portal URLs and QR codes.'
+            : 'ご家庭ごとに完全分離された学習スペースを発行します。本名やメールアドレスの登録は不要で、プライバシー保護のため<strong>かわいいひらがなの呼び名（例：ぽかぽか・うさぎ）</strong>と専用URL・QRコードを自動で発行します。'
+        }
       </p>
       <form class="lp-create-form" data-action="create-family-form" autocomplete="off">
         <button
@@ -523,7 +578,15 @@ function render() {
           class="btn btn-primary lp-cta-btn"
           data-testid="landing-create-family-btn"
           ${creating ? 'disabled' : ''}>
-          ${creating ? '作成中…' : '家族用URL・QRコードを生成する（ひらがな名を自動発行）'}
+          ${
+            creating
+              ? en
+                ? 'Creating…'
+                : '作成中…'
+              : en
+                ? 'Generate Family URL & QR Codes'
+                : '家族用URL・QRコードを生成する（ひらがな名を自動発行）'
+          }
         </button>
       </form>
 
@@ -531,9 +594,13 @@ function render() {
     </section>
 
     <section class="lp-card" data-testid="landing-join-section">
-      <h2>${renderAppIcon('sync', { size: 22 })} すでに家族スペースをお持ちの方</h2>
+      <h2>${renderAppIcon('sync', { size: 22 })} ${en ? 'Already Have a Family Space?' : 'すでに家族スペースをお持ちの方'}</h2>
       <p class="lp-card-sub">
-        ご家族から共有されたQRコードを読み取るか、URLまたは16文字の家族コードを貼り付けて開けます。
+        ${
+          en
+            ? 'Scan a QR code shared from another device, or paste a family URL or 16-character family code to open it.'
+            : 'ご家族から共有されたQRコードを読み取るか、URLまたは16文字の家族コードを貼り付けて開けます。'
+        }
       </p>
       <form class="lp-create-form" data-action="join-family-form" autocomplete="off">
         <input
@@ -541,13 +608,13 @@ function render() {
           type="text"
           name="joinInput"
           value="${escapeHtml(joinInputDraft)}"
-          placeholder="URL（https://.../f/...）または家族コードを貼り付け"
-          aria-label="家族URLまたは家族コード"
+          placeholder="${en ? 'Paste family URL (https://.../f/...) or 16-char code' : 'URL（https://.../f/...）または家族コードを貼り付け'}"
+          aria-label="${en ? 'Family URL or family code' : '家族URLまたは家族コード'}"
           data-testid="landing-join-input"
         />
-        <button type="submit" class="btn btn-primary lp-cta-btn" data-testid="landing-join-submit">開く</button>
+        <button type="submit" class="btn btn-primary lp-cta-btn" data-testid="landing-join-submit">${en ? 'Open' : '開く'}</button>
         <button type="button" class="btn lp-cta-btn" data-action="toggle-scanner" data-testid="landing-scan-btn">
-          ${scannerOpen ? 'カメラを閉じる' : `${renderAppIcon('camera', { size: 18 })} QRをスキャン`}
+          ${scannerOpen ? (en ? 'Close Camera' : 'カメラを閉じる') : `${renderAppIcon('camera', { size: 18 })} ${en ? 'Scan QR' : 'QRをスキャン'}`}
         </button>
       </form>
 
@@ -555,7 +622,7 @@ function render() {
         scannerOpen
           ? `<div class="lp-scanner-box" data-testid="landing-scanner-box">
                <div style="font-size:13px;font-weight:700;color:#1E293B;" data-testid="landing-scanner-status">
-                 ${escapeHtml(scannerError || scannerStatus || 'QRコードをカメラに向けてください')}
+                 ${escapeHtml(scannerError || scannerStatus || (en ? 'Point your camera at the QR code' : 'QRコードをカメラに向けてください'))}
                </div>
                ${scannerError ? '' : '<video class="lp-scanner-video" data-testid="landing-scanner-video" playsinline muted></video>'}
              </div>`
@@ -563,23 +630,39 @@ function render() {
       }
     </section>
 
-    <section class="lp-features" aria-label="アプリの特長">
+    <section class="lp-features" aria-label="${en ? 'App Features' : 'アプリの特長'}">
       <div class="lp-feature-item">
-        <strong>${renderAppIcon('grad-cap', { size: 18 })} 小1〜小6・常用漢字ステップアップ</strong>
+        <strong>${renderAppIcon('grad-cap', { size: 18 })} ${en ? 'All 1,026 Elementary Kanji (G1–G6)' : '小1〜小6・全1,026字ステップアップ'}</strong>
         ${renderFeatureGraphic('curriculum')}
-        <p>文科省の学年別配当表（1,026字）に準拠し、今後は中学・高校の常用漢字2,136字へ順次拡張予定。ふりがな・英語ヒント・復習ミックスに対応しています。</p>
+        <p>${
+          en
+            ? 'Covers 100% of Japan’s official MEXT Grades 1–6 curriculum (1,026 kanji) across both On-yomi & Kun-yomi, complete with grade-aware furigana, English hints, and review mixes.'
+            : '文科省の学年別配当表（全1,026字）を音読み・訓読みともに100%収録。ふりがな・英語ヒント・下の学年との復習ミックスに対応しています。'
+        }</p>
       </div>
       <div class="lp-feature-item">
-        <strong>${renderAppIcon('pencil', { size: 18 })} iPad手書き＆読み上げ</strong>
+        <strong>${renderAppIcon('pencil', { size: 18 })} ${en ? 'iPad Handwriting & Spoken Audio' : 'iPad手書き＆読み上げ'}</strong>
         ${renderFeatureGraphic('handwriting')}
-        <p>Apple Pencil対応の4×4ます目書き取りと、書き順アニメーション・読み上げ音声で楽しく定着できます。</p>
+        <p>${
+          en
+            ? 'Apple Pencil 4×4 kanji writing grid with authentic stroke-order animations, automatic stroke hints on mistakes, and natural spoken sentence audio.'
+            : 'Apple Pencil対応の4×4ます目書き取りと、書き順アニメーション・読み上げ音声で楽しく定着できます。'
+        }</p>
       </div>
       <div class="lp-feature-item">
-        <strong>${renderAppIcon('chart', { size: 18 })} 親子の端末をクラウド同期</strong>
+        <strong>${renderAppIcon('chart', { size: 18 })} ${en ? 'Cloud Sync for Parents & Kids' : '親子の端末をクラウド同期'}</strong>
         ${renderFeatureGraphic('cloud-sync')}
-        <p>ご家庭ごとに独立したクラウド空間へ自動保存。保護者のスマホから習得状況やごほうびをいつでも管理できます。</p>
+        <p>${
+          en
+            ? 'Automatically synced to your private family cloud space. Track mastery (in Japanese or English), spot tricky kanji, and redeem reward coins right from your phone.'
+            : 'ご家庭ごとに独立したクラウド空間へ自動保存。保護者のスマホから習得状況やごほうびをいつでも管理できます。'
+        }</p>
       </div>
     </section>
+
+    <footer class="site-version-footer" data-testid="site-version-footer">
+      ${escapeHtml(formatVersionFooterText({ lang: uiLang }))}
+    </footer>
   `;
 
   wireEvents();
@@ -591,6 +674,7 @@ function render() {
       } else {
         void scanner.start({
           videoEl,
+          lang: uiLang,
           onStatus: (msg) => {
             scannerStatus = msg;
             const stEl = rootEl.querySelector('[data-testid="landing-scanner-status"]');
@@ -612,6 +696,17 @@ function render() {
 }
 
 function wireEvents() {
+  rootEl.querySelectorAll('[data-action="set-ui-lang"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.lang;
+      if (!next || next === uiLang) return;
+      uiLang = saveUiLang(next);
+      toastMessage = '';
+      errorMessage = '';
+      render();
+    });
+  });
+
   rootEl.querySelector('[data-action="create-family-form"]')?.addEventListener('submit', (e) => {
     void handleCreateFamily(e);
   });
@@ -636,23 +731,30 @@ function wireEvents() {
     } else {
       scannerOpen = true;
       scannerError = '';
-      scannerStatus = 'カメラを準備中…';
+      scannerStatus = isEn() ? 'Preparing camera…' : 'カメラを準備中…';
     }
     render();
   });
 
   rootEl.querySelector('[data-action="copy-family-id"]')?.addEventListener('click', () => {
-    if (createdFamily) void copyText(createdFamily.familyId, '家族コード');
+    if (createdFamily) void copyText(createdFamily.familyId, isEn() ? 'Family Code' : '家族コード');
   });
 
   rootEl.querySelector('[data-action="copy-kid-url"]')?.addEventListener('click', () => {
-    if (createdFamily) void copyText(createdFamily.kidUrl, 'こども用URL');
+    if (createdFamily) void copyText(createdFamily.kidUrl, isEn() ? 'Kid URL' : 'こども用URL');
   });
 
   rootEl.querySelector('[data-action="copy-parent-url"]')?.addEventListener('click', () => {
-    if (createdFamily) void copyText(createdFamily.parentUrl, '保護者専用ポータルURL');
+    if (createdFamily) void copyText(createdFamily.parentUrl, isEn() ? 'Parent Portal URL' : '保護者専用ポータルURL');
   });
 }
+
+subscribeUiLangCrossTab((nextLang) => {
+  if (nextLang !== uiLang) {
+    uiLang = nextLang;
+    render();
+  }
+});
 
 window.addEventListener('pagehide', () => scanner.stop());
 render();
