@@ -34,6 +34,10 @@ import {
   TOP_THREE_CANDIDATES,
 } from '../data/designCandidates.js';
 import {
+  MAX_FEEDBACK_SUBMISSIONS_PER_FAMILY_PER_DAY,
+  isValidCommunityFeedbackId,
+} from '../domain/communityFeedback.js';
+import {
   APP_LOGO_CANDIDATES,
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
@@ -53,6 +57,7 @@ import {
 import { isValidFamilyId } from '../domain/familySpace.js';
 import { enforceLearnerSyncAuthority } from '../domain/syncAuthority.js';
 import { FileStateStore } from './stateStore.js';
+import { FileCommunityFeedbackStore } from './communityFeedbackStore.js';
 import { FeedbackStore } from './feedbackStore.js';
 import { FeedbackDispatcher } from './feedbackDispatcher.js';
 
@@ -410,6 +415,9 @@ function resolveStaticAssetPath(rawPathname) {
   if (decoded === '/parent' || decoded === '/parent.html') {
     return path.join(PUBLIC_DIR, 'parent.html');
   }
+  if (decoded === '/admin/feedback' || decoded === '/admin/feedback/' || decoded === '/admin/feedback.html') {
+    return path.join(PUBLIC_DIR, 'admin-feedback.html');
+  }
   if (decoded === '/design-review' || decoded === '/design-review.html') {
     return path.join(PUBLIC_DIR, 'design-review.html');
   }
@@ -541,11 +549,17 @@ export function createAppServer({
   dataDir = path.join(ROOT_DIR, 'data'),
   feedbackStore = null,
   feedbackDispatcher = null,
+  communityFeedbackStore = null,
+  adminTriageKey = process.env.ADMIN_TRIAGE_KEY || 'local-dev-admin-key',
   buildId = `dev-${Date.now()}`,
   onPublishReload = null,
 } = {}) {
   const store = new FileStateStore(dataDir);
   const fbStore = feedbackStore || new FeedbackStore(dataDir);
+  const communityFbStore =
+    communityFeedbackStore ||
+    new FileCommunityFeedbackStore(path.join(dataDir, 'community-feedback.json'));
+  const resolvedAdminTriageKey = String(adminTriageKey || '').trim();
   const feedbackCsrfToken = crypto.randomBytes(24).toString('hex');
   let reloadScheduled = false;
   let deferredKickTimer = null;
@@ -761,8 +775,93 @@ export function createAppServer({
         });
       }
 
+      if (req.method === 'GET' && pathname === '/api/feedback-config') {
+        return sendJson(res, 200, {
+          ok: true,
+          turnstileEnabled: false,
+          turnstileSiteKey: '',
+          parentAuthRequired: true,
+          maxPerFamilyPerDay: MAX_FEEDBACK_SUBMISSIONS_PER_FAMILY_PER_DAY,
+        });
+      }
+
+      // Local single-family Parent Portal feedback submission (same-origin JSON)
+      if (req.method === 'POST' && pathname === '/api/community-feedback') {
+        assertLocalJsonFeedbackRequest(req);
+        const body = await readJsonBody(req);
+        const clientIp = req.socket?.remoteAddress || '127.0.0.1';
+        const saved = await communityFbStore.submit(body, {
+          clientIp,
+          familyId: 'local-single-family',
+          nowIso: new Date().toISOString(),
+        });
+        if (!saved.ok) {
+          if (saved.spam) {
+            return sendJson(res, 202, { ok: true, accepted: true, messageJa: 'ご意見を受け付けました。' });
+          }
+          return sendJson(res, saved.statusCode || 400, { ok: false, error: saved.error });
+        }
+        return sendJson(res, 201, {
+          ok: true,
+          id: saved.item.id,
+          status: saved.item.status,
+          messageJa: 'ご意見ありがとうございます！大切に確認いたします。',
+        });
+      }
+
+      // Owner Private Feedback Triage API (local parity with Worker FeedbackInboxDO — loopback only)
+      if (pathname === '/api/admin/feedback' || pathname.startsWith('/api/admin/feedback/')) {
+        assertLoopbackOnly(req);
+        if (!resolvedAdminTriageKey) {
+          return sendJson(res, 503, { ok: false, error: 'ADMIN_TRIAGE_KEY is not configured' });
+        }
+        const suppliedKey = String(req.headers['x-admin-key'] || '').trim();
+        if (!timingSafeStringEqual(suppliedKey, resolvedAdminTriageKey)) {
+          return sendJson(res, 403, { ok: false, error: 'Valid X-Admin-Key header required' });
+        }
+        if (req.method === 'GET' && pathname === '/api/admin/feedback') {
+          const statusFilter = (url.searchParams.get('status') || 'all').trim();
+          const data = communityFbStore.list({ status: statusFilter });
+          return sendJson(res, 200, {
+            ok: true,
+            items: data.items,
+            counts: data.counts,
+            integrations: {
+              githubConfigured: false,
+              githubRepo: 'teruhisa/kazoku-kanjistep',
+              telegramConfigured: false,
+              turnstileConfigured: false,
+            },
+          });
+        }
+        const triageMatch = pathname.match(/^\/api\/admin\/feedback\/([^/]+)\/(triage|status)$/);
+        if (req.method === 'POST' && triageMatch) {
+          assertLocalJsonFeedbackRequest(req);
+          let fbId;
+          try {
+            fbId = decodeURIComponent(triageMatch[1]);
+          } catch {
+            return sendJson(res, 400, { ok: false, error: 'Invalid feedback ID encoding' });
+          }
+          if (!isValidCommunityFeedbackId(fbId)) {
+            return sendJson(res, 400, { ok: false, error: '無効なフィードバックIDです。' });
+          }
+          const body = await readJsonBody(req);
+          const action = triageMatch[2];
+          const result =
+            action === 'triage'
+              ? communityFbStore.triage(fbId, body, new Date().toISOString())
+              : communityFbStore.updateStatus(fbId, body, new Date().toISOString());
+          if (!result.ok) {
+            return sendJson(res, result.statusCode || 400, { ok: false, error: result.error });
+          }
+          return sendJson(res, 200, { ok: true, item: result.item, githubIssue: null });
+        }
+        return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+      }
+
       const familyApiMatch = pathname.match(
-        /^\/api\/f\/([a-z0-9]{10,32})\/(info|verify-parent|ui-preferences|learner-sync)$/
+        /^\/api\/f\/([a-z0-9]{10,32})\/(info|verify-parent|ui-preferences|learner-sync|community-feedback)$/
       );
       if (familyApiMatch && isValidFamilyId(familyApiMatch[1])) {
         const familyId = familyApiMatch[1];
@@ -814,6 +913,40 @@ export function createAppServer({
           }
           const saved = store.saveFamilyUiPreferences(familyId, patch);
           return sendJson(res, 200, { ok: true, preferences: saved });
+        }
+
+        if (req.method === 'POST' && resource === 'community-feedback') {
+          assertLocalJsonFeedbackRequest(req);
+          const parentKey = String(req.headers['x-parent-key'] || '');
+          const auth = await store.verifyFamilyParentKey(familyId, parentKey);
+          if (!auth.exists) {
+            return sendJson(res, 404, { ok: false, error: 'Family not found' });
+          }
+          if (!auth.verified) {
+            return sendJson(res, 403, {
+              ok: false,
+              error: 'フィードバックの送信には保護者専用ポータルの認証が必要です。',
+            });
+          }
+          const body = await readJsonBody(req);
+          const clientIp = req.socket?.remoteAddress || '127.0.0.1';
+          const saved = await communityFbStore.submit(body, {
+            clientIp,
+            familyId,
+            nowIso: new Date().toISOString(),
+          });
+          if (!saved.ok) {
+            if (saved.spam) {
+              return sendJson(res, 202, { ok: true, accepted: true, messageJa: 'ご意見を受け付けました。' });
+            }
+            return sendJson(res, saved.statusCode || 400, { ok: false, error: saved.error });
+          }
+          return sendJson(res, 201, {
+            ok: true,
+            id: saved.item.id,
+            status: saved.item.status,
+            messageJa: 'ご意見ありがとうございます！大切に確認いたします。',
+          });
         }
 
         if (req.method === 'GET' && resource === 'learner-sync') {
@@ -1141,7 +1274,16 @@ export function createAppServer({
           return;
         }
         const extraHeaders =
-          pathname === '/parent' ||
+          pathname === '/admin/feedback' ||
+          pathname === '/admin/feedback/' ||
+          pathname === '/admin/feedback.html' ||
+          pathname === '/admin-feedback.html'
+            ? {
+                'Referrer-Policy': 'no-referrer',
+                'Cache-Control': 'no-store',
+                'X-Robots-Tag': 'noindex, nofollow',
+              }
+            : pathname === '/parent' ||
           pathname === '/parent.html' ||
           /^\/f\/[a-z0-9]{10,32}\/(parent|design-review)\/?$/.test(pathname)
             ? { 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }

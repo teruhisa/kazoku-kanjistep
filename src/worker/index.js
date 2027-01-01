@@ -28,6 +28,19 @@ import {
   timingSafeEqualHex,
 } from '../domain/familySpace.js';
 import { buildSduiPayload } from '../domain/sduiPresenter.js';
+import {
+  MAX_FEEDBACK_SUBMISSIONS_PER_FAMILY_PER_DAY,
+  MAX_FEEDBACK_SUBMISSIONS_PER_IP_PER_DAY,
+  TURNSTILE_FEEDBACK_ACTION,
+  formatGitHubIssuePayload,
+  formatTelegramNotificationText,
+  generateCommunityFeedbackId,
+  isValidCommunityFeedbackId,
+  normalizeFeedbackForDedup,
+  validateCommunityFeedbackSubmission,
+  validateStatusUpdate,
+  validateTriageDecision,
+} from '../domain/communityFeedback.js';
 import { startSession } from '../domain/sessionEngine.js';
 import { hydrateLearnerState } from '../domain/stateHydrator.js';
 import { toLocalDateKey } from '../domain/streakCalendar.js';
@@ -76,6 +89,25 @@ const HTML_CONTENT_SECURITY_POLICY = [
   "form-action 'self'",
   "frame-ancestors 'self'",
 ].join('; ');
+
+const PARENT_TURNSTILE_CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' https://challenges.cloudflare.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self' https://challenges.cloudflare.com",
+  "frame-src 'self' https://challenges.cloudflare.com",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join('; ');
+
+const DEFAULT_GITHUB_FEEDBACK_REPO = 'teruhisa/kazoku-kanjistep';
+const MAX_STORED_COMMUNITY_FEEDBACK = 500;
+const ADMIN_VERIFY_MAX_FAILURES = 15;
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -529,8 +561,441 @@ export class FamilySpaceDO extends DurableObject {
   }
 }
 
+async function verifyTurnstileIfConfigured(env, token, clientIp, requestUrl) {
+  const siteKey = String(env.TURNSTILE_SITEKEY || '').trim();
+  const secret = String(env.TURNSTILE_SECRET || '').trim();
+  if (!siteKey && !secret) {
+    return { checked: false, ok: true };
+  }
+  if (!siteKey || !secret) {
+    console.error(JSON.stringify({ level: 'warn', event: 'turnstile_partial_config', hasSiteKey: Boolean(siteKey), hasSecret: Boolean(secret) }));
+    return { checked: true, ok: false, error: 'ボット対策の設定が不完全なため送信を一時停止しています。' };
+  }
+  if (typeof token !== 'string' || token.length === 0 || token.length > 2048) {
+    return { checked: true, ok: false, error: 'ボット対策の確認が完了していません。もう一度お試しください。' };
+  }
+  const configuredHosts = String(env.TURNSTILE_HOSTNAMES || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  const expectedHostnames = new Set(
+    configuredHosts.length > 0 ? configuredHosts : [requestUrl.hostname.toLowerCase()]
+  );
+
+  try {
+    const formParams = new URLSearchParams({
+      secret,
+      response: token,
+    });
+    if (clientIp && clientIp !== 'unknown') {
+      formParams.set('remoteip', clientIp);
+    }
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      signal: AbortSignal.timeout(10_000),
+      body: formParams,
+    });
+    if (!res.ok) {
+      return { checked: true, ok: false, error: 'ボット確認サーバーに接続できませんでした。' };
+    }
+    const result = await res.json();
+    const hostOk =
+      typeof result?.hostname === 'string' &&
+      expectedHostnames.has(result.hostname.toLowerCase());
+    if (!result?.success || result.action !== TURNSTILE_FEEDBACK_ACTION || !hostOk) {
+      return { checked: true, ok: false, error: 'ボット対策の確認に失敗しました。ページを再読み込みしてお試しください。' };
+    }
+    return { checked: true, ok: true };
+  } catch {
+    return { checked: true, ok: false, error: 'ボット確認に失敗しました。しばらくしてからお試しください。' };
+  }
+}
+
+async function sendTelegramFeedbackAlert(env, item, triageUrl) {
+  const botToken = String(env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = String(env.TELEGRAM_CHAT_ID || '').trim();
+  if (!botToken || !chatId) return { sent: false };
+  try {
+    const text = formatTelegramNotificationText(item, triageUrl);
+    const res = await fetch(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(8_000),
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        disable_web_page_preview: true,
+      }),
+    });
+    if (!res.ok) {
+      console.error(JSON.stringify({ level: 'warn', event: 'telegram_alert_failed', status: res.status }));
+      return { sent: false };
+    }
+    return { sent: true };
+  } catch (err) {
+    console.error(JSON.stringify({ level: 'warn', event: 'telegram_alert_error', error: err?.message || String(err) }));
+    return { sent: false };
+  }
+}
+
+async function createGitHubIssueForFeedback(env, item) {
+  const token = String(env.GITHUB_FEEDBACK_TOKEN || '').trim();
+  const repo = String(env.GITHUB_FEEDBACK_REPO || DEFAULT_GITHUB_FEEDBACK_REPO).trim();
+  if (!token || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+    return { created: false, configured: false };
+  }
+  const payload = formatGitHubIssuePayload(item);
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'kazoku-kanjistep-worker',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.number || !data?.html_url) {
+      return {
+        created: false,
+        configured: true,
+        error: data?.message || `GitHub API returned ${res.status}`,
+      };
+    }
+    return {
+      created: true,
+      configured: true,
+      issueNumber: Number(data.number),
+      issueUrl: String(data.html_url),
+    };
+  } catch (err) {
+    return { created: false, configured: true, error: err?.message || String(err) };
+  }
+}
+
+/**
+ * SQLite-backed Durable Object for Private Community Feedback Intake, Anti-Spam Rate/Dedup
+ * Controls, and Owner Triage Decisions (`FeedbackInboxDO`).
+ */
+export class FeedbackInboxDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this._adminFailuresByIp = new Map();
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS community_feedback (
+          id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          category TEXT NOT NULL,
+          message TEXT NOT NULL,
+          public_summary TEXT NOT NULL DEFAULT '',
+          context_json TEXT NOT NULL,
+          implementation_plan TEXT NOT NULL DEFAULT '',
+          reject_reason TEXT NOT NULL DEFAULT '',
+          priority TEXT NOT NULL DEFAULT 'P1',
+          github_issue_number INTEGER,
+          github_issue_url TEXT NOT NULL DEFAULT '',
+          github_pr_url TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS submit_rate_limits (
+          scope_key TEXT NOT NULL,
+          day_key TEXT NOT NULL,
+          count INTEGER NOT NULL,
+          PRIMARY KEY (scope_key, day_key)
+        );
+        CREATE TABLE IF NOT EXISTS content_dedup (
+          content_hash TEXT PRIMARY KEY,
+          created_ms INTEGER NOT NULL
+        );
+      `);
+    });
+  }
+
+  _rowToItem(row) {
+    let context = { sourcePage: 'unknown', grade: null, deviceHint: '' };
+    try {
+      context = JSON.parse(row.context_json);
+    } catch {
+      // ignore
+    }
+    return {
+      id: row.id,
+      status: row.status,
+      category: row.category,
+      message: row.message,
+      publicSummary: row.public_summary || '',
+      context,
+      implementationPlan: row.implementation_plan || '',
+      rejectReason: row.reject_reason || '',
+      priority: row.priority || 'P1',
+      githubIssueNumber: Number.isInteger(row.github_issue_number) ? row.github_issue_number : null,
+      githubIssueUrl: row.github_issue_url || '',
+      githubPrUrl: row.github_pr_url || '',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  async verifyAdminKey(candidateKey, expectedKey, { clientIp = 'unknown' } = {}) {
+    if (!expectedKey) return { configured: false, verified: false, rateLimited: false };
+    const ipKey = String(clientIp || 'unknown').slice(0, 64);
+    const nowMs = Date.now();
+    const rec = this._adminFailuresByIp.get(ipKey);
+    if (rec && nowMs - rec.windowStart < VERIFY_RATE_WINDOW_MS && rec.count >= ADMIN_VERIFY_MAX_FAILURES) {
+      return { configured: true, verified: false, rateLimited: true };
+    }
+    const [candHash, expHash] = await Promise.all([
+      sha256Hex(`admin:${String(candidateKey || '')}`),
+      sha256Hex(`admin:${String(expectedKey)}`),
+    ]);
+    const verified = timingSafeEqualHex(candHash, expHash);
+    if (verified) {
+      this._adminFailuresByIp.delete(ipKey);
+      return { configured: true, verified: true, rateLimited: false };
+    }
+    if (!rec || nowMs - rec.windowStart >= VERIFY_RATE_WINDOW_MS) {
+      if (this._adminFailuresByIp.size >= VERIFY_MAX_TRACKED_IPS) {
+        const oldestKey = this._adminFailuresByIp.keys().next().value;
+        if (oldestKey !== undefined) this._adminFailuresByIp.delete(oldestKey);
+      }
+      this._adminFailuresByIp.set(ipKey, { count: 1, windowStart: nowMs });
+    } else {
+      rec.count += 1;
+    }
+    return { configured: true, verified: false, rateLimited: false };
+  }
+
+  async submitFeedback(rawBody, { clientIp = 'unknown', familyId = null, nowIso = new Date().toISOString() } = {}) {
+    const validated = validateCommunityFeedbackSubmission(rawBody);
+    if (!validated.ok) {
+      return {
+        ok: false,
+        statusCode: validated.spam ? 202 : 400,
+        spam: Boolean(validated.spam),
+        error: validated.error,
+      };
+    }
+
+    const dayKey = String(nowIso).slice(0, 10);
+    const nowMs = Date.parse(nowIso) || Date.now();
+    const ipScopeKey = `ip:${(await sha256Hex(`cf-fb-ip:${clientIp || 'unknown'}`)).slice(0, 24)}`;
+    const famScopeKey = familyId
+      ? `fam:${(await sha256Hex(`cf-fb-fam:${familyId}`)).slice(0, 24)}`
+      : null;
+    const contentHash = (
+      await sha256Hex(`cf-fb-msg:${normalizeFeedbackForDedup(validated.value.message)}`)
+    ).slice(0, 32);
+
+    return this.ctx.storage.transactionSync(() => {
+      const ipRow = this.ctx.storage.sql
+        .exec('SELECT count FROM submit_rate_limits WHERE scope_key = ? AND day_key = ?', ipScopeKey, dayKey)
+        .toArray()[0];
+      const ipCount = Number(ipRow?.count) || 0;
+      if (ipCount >= MAX_FEEDBACK_SUBMISSIONS_PER_IP_PER_DAY) {
+        return {
+          ok: false,
+          statusCode: 429,
+          error: '本日の送信上限（5件）に達しました。また明日お試しください。',
+        };
+      }
+
+      let famCount = 0;
+      if (famScopeKey) {
+        const famRow = this.ctx.storage.sql
+          .exec('SELECT count FROM submit_rate_limits WHERE scope_key = ? AND day_key = ?', famScopeKey, dayKey)
+          .toArray()[0];
+        famCount = Number(famRow?.count) || 0;
+        if (famCount >= MAX_FEEDBACK_SUBMISSIONS_PER_FAMILY_PER_DAY) {
+          return {
+            ok: false,
+            statusCode: 429,
+            error: 'ご家族からの本日の送信上限（3件）に達しました。また明日お試しください。',
+          };
+        }
+      }
+
+      const dedupRow = this.ctx.storage.sql
+        .exec('SELECT created_ms FROM content_dedup WHERE content_hash = ?', contentHash)
+        .toArray()[0];
+      if (dedupRow && nowMs - Number(dedupRow.created_ms) < 24 * 60 * 60 * 1000) {
+        return {
+          ok: false,
+          statusCode: 409,
+          error: '同じ内容のご意見がすでに送信されています。ありがとうございます！',
+        };
+      }
+
+      const id = generateCommunityFeedbackId(nowIso);
+      this.ctx.storage.sql.exec(
+        `INSERT INTO community_feedback
+          (id, status, category, message, public_summary, context_json, created_at, updated_at)
+         VALUES (?, 'pending', ?, ?, ?, ?, ?, ?)`,
+        id,
+        validated.value.category,
+        validated.value.message,
+        validated.value.publicSummary,
+        JSON.stringify(validated.value.context),
+        nowIso,
+        nowIso
+      );
+      this.ctx.storage.sql.exec(
+        'INSERT OR REPLACE INTO submit_rate_limits (scope_key, day_key, count) VALUES (?, ?, ?)',
+        ipScopeKey,
+        dayKey,
+        ipCount + 1
+      );
+      if (famScopeKey) {
+        this.ctx.storage.sql.exec(
+          'INSERT OR REPLACE INTO submit_rate_limits (scope_key, day_key, count) VALUES (?, ?, ?)',
+          famScopeKey,
+          dayKey,
+          famCount + 1
+        );
+      }
+      this.ctx.storage.sql.exec(
+        'INSERT OR REPLACE INTO content_dedup (content_hash, created_ms) VALUES (?, ?)',
+        contentHash,
+        nowMs
+      );
+
+      // Prune stale rate limits (>3 days) and old dedup entries (>24h)
+      const rateCutoff = new Date(nowMs - 3 * 86_400_000).toISOString().slice(0, 10);
+      this.ctx.storage.sql.exec('DELETE FROM submit_rate_limits WHERE day_key < ?', rateCutoff);
+      this.ctx.storage.sql.exec('DELETE FROM content_dedup WHERE created_ms < ?', nowMs - 86_400_000);
+      this.ctx.storage.sql.exec(
+        `DELETE FROM community_feedback WHERE id NOT IN (
+           SELECT id FROM community_feedback ORDER BY created_at DESC LIMIT ?
+         )`,
+        MAX_STORED_COMMUNITY_FEEDBACK
+      );
+
+      const savedRow = this.ctx.storage.sql
+        .exec('SELECT * FROM community_feedback WHERE id = ?', id)
+        .toArray()[0];
+      return { ok: true, statusCode: 201, item: this._rowToItem(savedRow) };
+    });
+  }
+
+  async listFeedback({ status = 'all' } = {}) {
+    const allRows = this.ctx.storage.sql
+      .exec('SELECT * FROM community_feedback ORDER BY created_at DESC LIMIT ?', MAX_STORED_COMMUNITY_FEEDBACK)
+      .toArray();
+    const counts = { all: allRows.length, pending: 0, approved: 0, rejected: 0, pr_opened: 0, shipped: 0 };
+    const items = [];
+    for (const row of allRows) {
+      if (Object.prototype.hasOwnProperty.call(counts, row.status)) {
+        counts[row.status] += 1;
+      }
+      if (!status || status === 'all' || row.status === status) {
+        items.push(this._rowToItem(row));
+      }
+    }
+    return { items, counts };
+  }
+
+  async triageFeedback(id, rawBody, nowIso = new Date().toISOString()) {
+    if (!isValidCommunityFeedbackId(id)) {
+      return { ok: false, statusCode: 400, error: '無効なフィードバックIDです。' };
+    }
+    const validated = validateTriageDecision(rawBody);
+    if (!validated.ok) return { ok: false, statusCode: 400, error: validated.error };
+
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.ctx.storage.sql
+        .exec('SELECT * FROM community_feedback WHERE id = ?', id)
+        .toArray()[0];
+      if (!row) return { ok: false, statusCode: 404, error: '対象のフィードバックが見つかりません。' };
+
+      const nextStatus =
+        validated.value.decision === 'approve'
+          ? row.status === 'pr_opened' || row.status === 'shipped'
+            ? row.status
+            : 'approved'
+          : 'rejected';
+      const nextPlan =
+        validated.value.decision === 'approve'
+          ? validated.value.implementationPlan
+          : row.implementation_plan;
+      const nextSummary = validated.value.publicSummary || row.public_summary;
+      const nextReject = validated.value.decision === 'reject' ? validated.value.rejectReason : '';
+
+      this.ctx.storage.sql.exec(
+        `UPDATE community_feedback
+         SET status = ?, priority = ?, implementation_plan = ?, public_summary = ?, reject_reason = ?, updated_at = ?
+         WHERE id = ?`,
+        nextStatus,
+        validated.value.priority,
+        nextPlan,
+        nextSummary,
+        nextReject,
+        nowIso,
+        id
+      );
+      const updated = this.ctx.storage.sql
+        .exec('SELECT * FROM community_feedback WHERE id = ?', id)
+        .toArray()[0];
+      return {
+        ok: true,
+        statusCode: 200,
+        item: this._rowToItem(updated),
+        createGitHubIssue: validated.value.createGitHubIssue,
+      };
+    });
+  }
+
+  async updateFeedbackStatus(id, rawBody, nowIso = new Date().toISOString()) {
+    if (!isValidCommunityFeedbackId(id)) {
+      return { ok: false, statusCode: 400, error: '無効なフィードバックIDです。' };
+    }
+    const validated = validateStatusUpdate(rawBody);
+    if (!validated.ok) return { ok: false, statusCode: 400, error: validated.error };
+
+    return this.ctx.storage.transactionSync(() => {
+      const row = this.ctx.storage.sql
+        .exec('SELECT * FROM community_feedback WHERE id = ?', id)
+        .toArray()[0];
+      if (!row) return { ok: false, statusCode: 404, error: '対象のフィードバックが見つかりません。' };
+
+      const nextStatus = validated.value.status !== undefined ? validated.value.status : row.status;
+      const nextIssueNum =
+        validated.value.githubIssueNumber !== undefined
+          ? validated.value.githubIssueNumber
+          : row.github_issue_number;
+      const nextIssueUrl =
+        validated.value.githubIssueUrl !== undefined
+          ? validated.value.githubIssueUrl
+          : row.github_issue_url;
+      const nextPrUrl =
+        validated.value.githubPrUrl !== undefined ? validated.value.githubPrUrl : row.github_pr_url;
+
+      this.ctx.storage.sql.exec(
+        `UPDATE community_feedback
+         SET status = ?, github_issue_number = ?, github_issue_url = ?, github_pr_url = ?, updated_at = ?
+         WHERE id = ?`,
+        nextStatus,
+        nextIssueNum,
+        nextIssueUrl,
+        nextPrUrl,
+        nowIso,
+        id
+      );
+      const updated = this.ctx.storage.sql
+        .exec('SELECT * FROM community_feedback WHERE id = ?', id)
+        .toArray()[0];
+      return { ok: true, statusCode: 200, item: this._rowToItem(updated) };
+    });
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
       const url = new URL(request.url);
       const pathname = url.pathname;
@@ -660,8 +1125,122 @@ export default {
       }
 
       // Family-scoped API endpoints routed directly to the family's SQLite Durable Object
+      if (request.method === 'GET' && pathname === '/api/feedback-config') {
+        const siteKey = String(env.TURNSTILE_SITEKEY || '').trim();
+        const hasSecret = Boolean(String(env.TURNSTILE_SECRET || '').trim());
+        return respondJson({
+          ok: true,
+          turnstileEnabled: Boolean(siteKey && hasSecret),
+          turnstileSiteKey: siteKey && hasSecret ? siteKey : '',
+          parentAuthRequired: true,
+          maxPerFamilyPerDay: MAX_FEEDBACK_SUBMISSIONS_PER_FAMILY_PER_DAY,
+        });
+      }
+
+      // Owner Private Triage API (`/api/admin/feedback`, `/api/admin/feedback/:id/triage`, `/api/admin/feedback/:id/status`)
+      if (pathname === '/api/admin/feedback' || pathname.startsWith('/api/admin/feedback/')) {
+        const expectedAdminKey = String(env.ADMIN_TRIAGE_KEY || '').trim();
+        if (!expectedAdminKey) {
+          return respondJson(
+            {
+              ok: false,
+              error: 'ADMIN_TRIAGE_KEY secret is not configured on this Worker.',
+              setupHint: 'Run: wrangler secret put ADMIN_TRIAGE_KEY',
+            },
+            503
+          );
+        }
+        const inboxStub = env.FEEDBACK_INBOX.getByName('global-inbox');
+        const suppliedAdminKey = (request.headers.get('x-admin-key') || '').trim();
+        const auth = await inboxStub.verifyAdminKey(suppliedAdminKey, expectedAdminKey, { clientIp });
+        if (auth.rateLimited) {
+          return respondJson(
+            { ok: false, error: 'Too many failed admin authentication attempts. Please retry later.' },
+            429,
+            { 'Retry-After': '60' }
+          );
+        }
+        if (!auth.verified) {
+          return respondJson({ ok: false, error: 'Valid X-Admin-Key header required' }, 403);
+        }
+
+        if (request.method === 'GET' && pathname === '/api/admin/feedback') {
+          const statusFilter = (url.searchParams.get('status') || 'all').trim();
+          const data = await inboxStub.listFeedback({ status: statusFilter });
+          return respondJson({
+            ok: true,
+            items: data.items,
+            counts: data.counts,
+            integrations: {
+              githubConfigured: Boolean(String(env.GITHUB_FEEDBACK_TOKEN || '').trim()),
+              githubRepo: String(env.GITHUB_FEEDBACK_REPO || DEFAULT_GITHUB_FEEDBACK_REPO).trim(),
+              telegramConfigured: Boolean(
+                String(env.TELEGRAM_BOT_TOKEN || '').trim() && String(env.TELEGRAM_CHAT_ID || '').trim()
+              ),
+              turnstileConfigured: Boolean(
+                String(env.TURNSTILE_SITEKEY || '').trim() && String(env.TURNSTILE_SECRET || '').trim()
+              ),
+            },
+          });
+        }
+
+        const triageMatch = pathname.match(/^\/api\/admin\/feedback\/([^/]+)\/(triage|status)$/);
+        if (request.method === 'POST' && triageMatch) {
+          const guardErr = assertSameOriginJsonPost(request, url);
+          if (guardErr) return guardErr;
+          let fbId;
+          try {
+            fbId = decodeURIComponent(triageMatch[1]);
+          } catch {
+            return respondJson({ ok: false, error: 'Invalid feedback ID encoding' }, 400);
+          }
+          const parsed = await readBoundedJson(request);
+          if (parsed.errorResponse) return parsed.errorResponse;
+          const body = parsed.body;
+          const action = triageMatch[2];
+
+          if (action === 'triage') {
+            const res = await inboxStub.triageFeedback(fbId, body, new Date().toISOString());
+            if (!res.ok) return respondJson({ ok: false, error: res.error }, res.statusCode || 400);
+            let finalItem = res.item;
+            let githubIssueResult = null;
+            if (
+              finalItem.status === 'approved' &&
+              res.createGitHubIssue &&
+              !finalItem.githubIssueNumber
+            ) {
+              githubIssueResult = await createGitHubIssueForFeedback(env, finalItem);
+              if (githubIssueResult.created) {
+                const linked = await inboxStub.updateFeedbackStatus(
+                  finalItem.id,
+                  {
+                    githubIssueNumber: githubIssueResult.issueNumber,
+                    githubIssueUrl: githubIssueResult.issueUrl,
+                  },
+                  new Date().toISOString()
+                );
+                if (linked.ok) finalItem = linked.item;
+              }
+            }
+            return respondJson({
+              ok: true,
+              item: finalItem,
+              githubIssue: githubIssueResult,
+            });
+          }
+
+          if (action === 'status') {
+            const res = await inboxStub.updateFeedbackStatus(fbId, body, new Date().toISOString());
+            if (!res.ok) return respondJson({ ok: false, error: res.error }, res.statusCode || 400);
+            return respondJson({ ok: true, item: res.item });
+          }
+        }
+
+        return respondJson({ ok: false, error: 'Method Not Allowed' }, 405);
+      }
+
       const familyApiMatch = pathname.match(
-        /^\/api\/f\/([a-z0-9]{10,32})\/(info|verify-parent|ui-preferences|learner-sync)$/
+        /^\/api\/f\/([a-z0-9]{10,32})\/(info|verify-parent|ui-preferences|learner-sync|community-feedback)$/
       );
       if (familyApiMatch && isValidFamilyId(familyApiMatch[1])) {
         const familyId = familyApiMatch[1];
@@ -739,6 +1318,67 @@ export default {
           }
           const saved = await stub.saveUiPreferences(patch, new Date().toISOString());
           return respondJson({ ok: true, preferences: saved.preferences }, 200);
+        }
+
+        if (request.method === 'POST' && resource === 'community-feedback') {
+          const guardErr = assertSameOriginJsonPost(request, url);
+          if (guardErr) return guardErr;
+          const parentKey = (request.headers.get('x-parent-key') || '').trim();
+          const auth = await stub.verifyParentKey(parentKey, { clientIp, countFailure: true });
+          if (!auth.exists) return respondJson({ ok: false, error: 'Family not found' }, 404);
+          if (auth.rateLimited) {
+            return respondJson(
+              { ok: false, error: 'Too many failed authentication attempts. Please retry later.' },
+              429,
+              { 'Retry-After': '60' }
+            );
+          }
+          if (!auth.verified) {
+            return respondJson(
+              { ok: false, error: 'フィードバックの送信には保護者専用ポータルの認証が必要です。' },
+              403
+            );
+          }
+          const parsed = await readBoundedJson(request);
+          if (parsed.errorResponse) return parsed.errorResponse;
+          const body = parsed.body;
+
+          const tsResult = await verifyTurnstileIfConfigured(
+            env,
+            body?.turnstileToken,
+            clientIp,
+            url
+          );
+          if (!tsResult.ok) {
+            return respondJson({ ok: false, error: tsResult.error }, 403);
+          }
+
+          const inboxStub = env.FEEDBACK_INBOX.getByName('global-inbox');
+          const saved = await inboxStub.submitFeedback(body, {
+            clientIp,
+            familyId,
+            nowIso: new Date().toISOString(),
+          });
+          if (!saved.ok) {
+            if (saved.spam) {
+              return respondJson({ ok: true, accepted: true, messageJa: 'ご意見を受け付けました。' }, 202);
+            }
+            return respondJson({ ok: false, error: saved.error }, saved.statusCode || 400);
+          }
+          if (ctx?.waitUntil) {
+            ctx.waitUntil(
+              sendTelegramFeedbackAlert(env, saved.item, `${url.origin}/admin/feedback`)
+            );
+          }
+          return respondJson(
+            {
+              ok: true,
+              id: saved.item.id,
+              status: saved.item.status,
+              messageJa: 'ご意見ありがとうございます！大切に確認いたします。',
+            },
+            201
+          );
         }
 
         if (request.method === 'GET' && resource === 'learner-sync') {
@@ -859,6 +1499,26 @@ export default {
           return serveHtmlAsset(env, url, '/landing.html', {}, request.method);
         }
 
+        // Private Owner Feedback Triage Console (including direct /admin-feedback.html)
+        if (
+          pathname === '/admin/feedback' ||
+          pathname === '/admin/feedback/' ||
+          pathname === '/admin/feedback.html' ||
+          pathname === '/admin-feedback.html'
+        ) {
+          return serveHtmlAsset(
+            env,
+            url,
+            '/admin-feedback.html',
+            {
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+              'X-Robots-Tag': 'noindex, nofollow',
+            },
+            request.method
+          );
+        }
+
         // Legacy single-family & dev-only routes redirect cleanly to multi-family landing page
         if (
           pathname === '/index.html' ||
@@ -902,6 +1562,9 @@ export default {
               : role === 'design-review'
                 ? '/design-review.html'
                 : '/index.html';
+          const turnstileConfigured = Boolean(
+            String(env.TURNSTILE_SITEKEY || '').trim() && String(env.TURNSTILE_SECRET || '').trim()
+          );
           const pageHeaders =
             role === 'kid'
               ? {
@@ -911,6 +1574,9 @@ export default {
               : {
                   'Referrer-Policy': 'no-referrer',
                   'Cache-Control': 'no-store',
+                  ...(role === 'parent' && turnstileConfigured
+                    ? { 'Content-Security-Policy': PARENT_TURNSTILE_CONTENT_SECURITY_POLICY }
+                    : {}),
                 };
           return serveHtmlAsset(env, url, targetHtml, pageHeaders, request.method);
         }

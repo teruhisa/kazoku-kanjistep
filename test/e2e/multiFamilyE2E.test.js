@@ -258,7 +258,21 @@ test(
     assert.ok(scanResult.text.includes(secondFamily.familyName));
     assert.equal(scanResult.hasQr, true);
 
-    // 6. Change Grade to 3 and Corgi mode in Parent Settings, then open Kid iPad URL with clean localStorage to prove server sync!
+    // 6. Submit authenticated family feedback from Parent Portal modal
+    await cdp.waitForSelector('[data-testid="pp-community-feedback-btn"]');
+    await cdp.evaluate(`document.querySelector('[data-testid="pp-community-feedback-btn"]').click()`);
+    await cdp.waitForSelector('[data-testid="cfb-modal"]');
+    await cdp.evaluate(`(() => {
+      document.querySelector('[data-testid="cfb-cat-feature"]').click();
+      const ta = document.querySelector('[data-testid="cfb-message-input"]');
+      ta.value = 'ごほうびの履歴を月別でも見たいです';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('[data-testid="cfb-submit-btn"]').click();
+    })()`);
+    await cdp.waitForSelector('[data-testid="cfb-success"]:not([hidden])');
+    await sleep(200);
+
+    // 7. Change Grade to 3 and Corgi mode in Parent Settings, then open Kid iPad URL with clean localStorage to prove server sync!
     await cdp.evaluate(`document.querySelector('[data-testid="pp-tab-settings"]').click()`);
     await cdp.waitForSelector('[data-testid="pp-grade-btn-3"]');
     await cdp.evaluate(`document.querySelector('[data-testid="pp-grade-btn-3"]').click()`);
@@ -279,6 +293,7 @@ test(
         grade: st?.preferences?.grade,
         companionMode: st?.preferences?.companionMode,
         hasParentSettings: Boolean(document.querySelector('[data-testid="pp-tab-settings"]')),
+        hasCommunityFeedbackBtn: Boolean(document.querySelector('[data-testid="pp-community-feedback-btn"]')),
       };
     })()`);
 
@@ -286,6 +301,102 @@ test(
     assert.equal(kidState.grade, 3);
     assert.equal(kidState.companionMode, 'corgi');
     assert.equal(kidState.hasParentSettings, false);
+    assert.equal(kidState.hasCommunityFeedbackBtn, false, 'Kid screen must never show community feedback UI');
+
+    // 7b. Live Parent Reward Redemption -> Child Rewards Screen animates coin deduction & parent-chosen item!
+    const createdParentKey = new URL(created.parentUrl).searchParams.get('k');
+    const famSyncRes = await fetch(`${baseUrl}/api/f/${created.familyId}/learner-sync`);
+    const famSyncData = await famSyncRes.json();
+    const seededState = {
+      ...famSyncData.state,
+      rewards: {
+        ...famSyncData.state.rewards,
+        coins: 120,
+        lifetimeCoins: 120,
+        spentCoins: 0,
+      },
+    };
+    const seedPush = await fetch(`${baseUrl}/api/f/${created.familyId}/learner-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Parent-Key': createdParentKey },
+      body: JSON.stringify({ state: seededState, baseRevision: famSyncData.revision }),
+    });
+    assert.equal(seedPush.status, 200);
+    const seededData = await seedPush.json();
+
+    // Open Kid Rewards drawer on child's screen (120 coins)
+    await cdp.navigate(created.kidUrl);
+    await cdp.waitForSelector('[data-testid="topbar-coin-count"]');
+    await sleep(300);
+    await cdp.evaluate(`document.querySelector('[data-action="open-student-rewards"]').click()`);
+    await cdp.waitForSelector('[data-testid="student-rewards-drawer"]');
+    const beforeCoins = await cdp.evaluate(`document.querySelector('[data-testid="student-wallet-coin-balance"]')?.textContent?.trim()`);
+    assert.ok(beforeCoins && beforeCoins.includes('120'), `Expected 120 coins before redemption, got: ${beforeCoins}`);
+
+    // Parent redeems first catalog item (cost <= 120) from separate Parent Portal device -> server sync
+    const chosenReward = seededData.state.rewards.catalog[0];
+    const redeemedState = {
+      ...seededData.state,
+      rewards: {
+        ...seededData.state.rewards,
+        coins: 120 - chosenReward.cost,
+        spentCoins: chosenReward.cost,
+        redemptions: [
+          {
+            id: 'red-live-e2e-1',
+            rewardId: chosenReward.id,
+            titleJa: chosenReward.titleJa,
+            titleEn: chosenReward.titleEn,
+            icon: chosenReward.icon,
+            cost: chosenReward.cost,
+            redeemedAt: new Date().toISOString(),
+          },
+          ...(seededData.state.rewards.redemptions || []),
+        ],
+      },
+    };
+    const redeemPush = await fetch(`${baseUrl}/api/f/${created.familyId}/learner-sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Parent-Key': createdParentKey },
+      body: JSON.stringify({ state: redeemedState, baseRevision: seededData.revision }),
+    });
+    assert.equal(redeemPush.status, 200);
+
+    // Wait for Kid Rewards screen's live sync poll (2.5s) or focus pull to trigger coin-spend + item celebration!
+    await cdp.waitForSelector('[data-testid="student-reward-celebration"]', 6000);
+    const celebrationCheck = await cdp.evaluate(`(() => ({
+      title: document.querySelector('[data-testid="reward-celebration-title"]')?.textContent || '',
+      spendBadge: document.querySelector('[data-testid="reward-coin-spend-badge"]')?.textContent || '',
+      highlightedCard: Boolean(document.querySelector('.student-reward-option.is-just-redeemed')),
+      animActive: Boolean(window.__KANJI_APP__?.getRewardRedemptionAnimation?.()?.active),
+    }))()`);
+    assert.ok(celebrationCheck.title.includes(chosenReward.titleJa), `Celebration must show parent-chosen item (${celebrationCheck.title})`);
+    assert.equal(celebrationCheck.spendBadge, `-${chosenReward.cost}`, 'Must display -cost coin spend badge');
+    assert.equal(celebrationCheck.highlightedCard, true, 'Must highlight matching reward card with .is-just-redeemed');
+    assert.equal(celebrationCheck.animActive, true);
+
+    // 8. Owner opens /admin/feedback, unlocks with ADMIN_TRIAGE_KEY, adds implementation plan, and approves
+    await cdp.navigate(`${baseUrl}/admin/feedback`);
+    await cdp.waitForSelector('[data-testid="af-lock-screen"]');
+    await cdp.evaluate(`(() => {
+      const inp = document.querySelector('[data-testid="af-key-input"]');
+      inp.value = 'local-dev-admin-key';
+      document.querySelector('[data-testid="af-unlock-btn"]').click();
+    })()`);
+    await cdp.waitForSelector('[data-testid="af-list"] article');
+    const triageResult = await cdp.evaluate(`(() => {
+      const card = document.querySelector('[data-testid="af-list"] article');
+      const id = card.dataset.itemId;
+      const plan = card.querySelector('[data-field="implementationPlan"]');
+      plan.value = '保護者ポータルの履歴に月別フィルターを追加';
+      card.querySelector('[data-action="af-approve"]').click();
+      return { id, msg: card.querySelector('[data-testid^="af-raw-msg-"]')?.textContent || '' };
+    })()`);
+    assert.ok(triageResult.msg.includes('ごほうびの履歴を月別でも見たいです'));
+    await cdp.waitForSelector('[data-testid="af-toast"]');
+    const toastText = await cdp.evaluate(`document.querySelector('[data-testid="af-toast"]')?.textContent || ''`);
+    assert.ok(toastText.includes('受理'), `Expected approval toast, got: ${toastText}`);
+
     assert.deepEqual(cdp.pageErrors, []);
   }
 );

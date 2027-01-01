@@ -26,6 +26,9 @@
       "/design-review.html",
       "/prototypes",
       "/prototypes.html",
+      "/admin",
+      "/admin/*",
+      "/admin-feedback.html",
       "/f/*",
       "/api/*"
     ]
@@ -35,6 +38,10 @@
       {
         "name": "FAMILY_SPACE",
         "class_name": "FamilySpaceDO"
+      },
+      {
+        "name": "FEEDBACK_INBOX",
+        "class_name": "FeedbackInboxDO"
       }
     ]
   },
@@ -42,6 +49,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["FamilySpaceDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["FeedbackInboxDO"]
     }
   ]
 }

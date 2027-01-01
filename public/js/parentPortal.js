@@ -40,6 +40,7 @@ import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderChubbyCatSvg, renderRedWhiteCorgiSvg } from './companionMascot.js';
 import { renderKanjiTileGridInner, renderParentKanjiCoverageView } from './parentKanjiView.js';
 import { createQrScannerController } from './qrScanner.js';
+import { createCommunityFeedbackModal } from './communityFeedbackModal.js';
 import {
   getSeasonalCompanionGreeting,
   renderSeasonalBannerIconSvg,
@@ -61,6 +62,18 @@ const PARENT_KEY_STORAGE_KEY = FAMILY_ID ? `jyouyou_kanji_learner.parentKey.v1:$
 const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 
 const qrScanner = createQrScannerController();
+const communityFeedbackModal = createCommunityFeedbackModal({
+  getSubmitEndpoint: () => `${FAMILY_API_BASE}/community-feedback`,
+  getParentKey: () => activeParentKey || '',
+  getContext: () => ({
+    sourcePage: 'parent',
+    grade: stateStore?.getState()?.grade || null,
+  }),
+  onSubmitted: () => {
+    setToast('ご意見を送信しました！ありがとうございます。');
+    updateFeedbackDock();
+  },
+});
 window.addEventListener('pagehide', () => {
   qrScanner.stop();
   if (toastAutoHideTimer) {
@@ -1404,6 +1417,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
         <div class="pp-header-sync-group">
           <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
           <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? '同期中…' : '最新を取得'}</button>
+          <button type="button" class="mini-btn" data-action="pp-open-community-feedback" data-testid="pp-community-feedback-btn">ご意見・ご要望</button>
         </div>
         <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
       </div>
@@ -1420,6 +1434,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
       <div class="pp-header-actions">
         <span class="pp-sync-pill" data-testid="pp-sync-status">${renderAppIcon('sync', { size: 17 })} ${escapeHtml(syncStatusLabel)}</span>
         <button type="button" class="mini-btn" data-action="pp-refresh-sync" data-testid="pp-refresh-sync" ${isRefreshingSync ? 'disabled' : ''}>${isRefreshingSync ? '同期中…' : '最新を取得'}</button>
+        <button type="button" class="mini-btn" data-action="pp-open-community-feedback" data-testid="pp-community-feedback-btn">ご意見・ご要望</button>
         <a class="btn btn-primary" href="${escapeHtml(getKidAppHref())}" style="text-decoration:none;" data-testid="pp-kid-link">${renderAppIcon('kid', { size: 18 })} こども学習画面へ</a>
       </div>
     </header>`;
@@ -1863,6 +1878,10 @@ function wireEvents() {
         // ignore
       }
     });
+  });
+
+  rootEl.querySelector('[data-action="pp-open-community-feedback"]')?.addEventListener('click', () => {
+    void communityFeedbackModal.open();
   });
 
   rootEl.querySelector('[data-action="pp-copy-kid-url"]')?.addEventListener('click', () => {

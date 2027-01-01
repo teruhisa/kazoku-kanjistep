@@ -80,6 +80,7 @@ export function createLearnerSyncClient({
 
   async function runPull({ allowInitialSeed = false } = {}) {
     refreshRevisionFromStorage();
+    const isInitialPull = !initialPullDone;
     try {
       const res = await fetchFn(resolvedEndpoint, { cache: 'no-store' });
       initialPullDone = true;
@@ -104,7 +105,11 @@ export function createLearnerSyncClient({
         // Discard any pre-pull stale local snapshot so it cannot overwrite the newer server state
         pendingEntry = null;
         if (typeof onRemoteState === 'function') {
-          onRemoteState(data.state, { revision: serverRev, updatedAt: data.updatedAt || null });
+          onRemoteState(data.state, {
+            revision: serverRev,
+            updatedAt: data.updatedAt || null,
+            isInitialPull,
+          });
         }
         // Persist updated revision ONLY AFTER remote state adoption succeeds
         setRevision(serverRev, { force: true });

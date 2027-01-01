@@ -7438,3 +7438,208 @@ body[data-home-seasonal-event="christmas"] .topbar { border-color: #16A34A; back
 .home-screen[data-seasonal-event="christmas"] .home-kpi-btn { background: #FFF7F8; border-color: #FECDD3; }
 .home-screen[data-seasonal-event="christmas"] .companion-buddy { border-color: #16A34A; background: linear-gradient(135deg, #DCFCE7 0%, #FFE4E6 100%); }
 .home-screen[data-seasonal-event="christmas"] .home-primary-cta { background: linear-gradient(135deg, #14532D 0%, #B91C1C 100%); border-color: #14532D; }
+
+
+/* ============================================================================
+ * Parent Reward Redemption Celebration & Coin-Spend Animation (Student Rewards)
+ * ============================================================================ */
+.student-wallet-balance-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.student-wallet-strip.is-spending {
+  border-color: #F59E0B;
+  background: linear-gradient(135deg, #FFFBEB 0%, #FFE4E6 100%);
+  animation: rewardWalletSpendPulse 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.reward-coin-spend-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #DC2626 0%, #EA580C 100%);
+  color: #FFFFFF;
+  font-size: 13px;
+  font-weight: 900;
+  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.35);
+  animation: rewardSpendBadgeFloat 1.25s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.student-reward-celebration {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 2px solid #F59E0B;
+  background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 48%, #FCE7F3 100%);
+  padding: 16px;
+  margin-bottom: 14px;
+  box-shadow: 0 12px 28px rgba(245, 158, 11, 0.24);
+  animation: rewardCelebrationPopIn 0.55s cubic-bezier(0.18, 1.28, 0.36, 1) both;
+}
+
+.reward-celebration-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.reward-celebration-icon-burst {
+  width: 74px;
+  height: 74px;
+  border-radius: 20px;
+  background: radial-gradient(circle, #FFFFFF 0%, #FEF08A 75%, #FDE047 100%);
+  border: 2.5px solid #F59E0B;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 6px 20px rgba(245, 158, 11, 0.35);
+  animation: rewardItemBounce 1.1s cubic-bezier(0.22, 1.4, 0.36, 1) infinite;
+}
+
+.reward-celebration-copy {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.reward-celebration-kicker {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #B45309;
+  letter-spacing: 0.02em;
+}
+
+.reward-celebration-title {
+  font-size: 18px;
+  font-weight: 900;
+  color: #0F172A;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.reward-celebration-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #475569;
+}
+
+.reward-receipt-flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid #FCD34D;
+  border-radius: 999px;
+  padding: 3px 10px;
+  color: #0F172A;
+}
+
+.reward-receipt-cost-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #FEE2E2;
+  color: #B91C1C;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.reward-celebration-ok-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.reward-celebration-sparkles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.rc-spark {
+  position: absolute;
+  font-size: 18px;
+  opacity: 0;
+  animation: rewardSparkleFloat 1.8s ease-out infinite;
+}
+.rc-spark-1 { top: 8px; left: 10px; animation-delay: 0s; }
+.rc-spark-2 { top: 6px; right: 18px; animation-delay: 0.35s; }
+.rc-spark-3 { bottom: 8px; left: 46%; animation-delay: 0.65s; }
+.rc-spark-4 { bottom: 10px; right: 32%; animation-delay: 1s; }
+
+.student-reward-option.is-just-redeemed {
+  border-color: #F59E0B;
+  background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.3), 0 8px 20px rgba(245, 158, 11, 0.22);
+  animation: rewardCardGlowPulse 1.1s ease-in-out 3;
+}
+
+.student-reward-status.is-redeemed {
+  background: #FEF3C7;
+  color: #9A3412;
+  border-color: #F59E0B;
+}
+
+@keyframes rewardWalletSpendPulse {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.04); }
+  60% { transform: scale(0.98); }
+  100% { transform: scale(1); }
+}
+
+@keyframes rewardSpendBadgeFloat {
+  0% { opacity: 0; transform: translateY(8px) scale(0.75); }
+  25% { opacity: 1; transform: translateY(-4px) scale(1.12); }
+  55% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes rewardCelebrationPopIn {
+  0% { opacity: 0; transform: translateY(-10px) scale(0.92); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes rewardItemBounce {
+  0%, 100% { transform: translateY(0) rotate(0deg) scale(1); }
+  30% { transform: translateY(-7px) rotate(-5deg) scale(1.08); }
+  65% { transform: translateY(-3px) rotate(4deg) scale(1.03); }
+}
+
+@keyframes rewardSparkleFloat {
+  0% { opacity: 0; transform: translateY(8px) scale(0.6); }
+  35% { opacity: 0.95; transform: translateY(-4px) scale(1.15); }
+  100% { opacity: 0; transform: translateY(-16px) scale(0.8); }
+}
+
+@keyframes rewardCardGlowPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.025); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .student-wallet-strip.is-spending,
+  .reward-coin-spend-badge,
+  .student-reward-celebration,
+  .reward-celebration-icon-burst,
+  .rc-spark,
+  .student-reward-option.is-just-redeemed {
+    animation: none;
+  }
+}

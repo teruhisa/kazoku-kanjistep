@@ -174,6 +174,50 @@ function renderSessionReviewSummary(payload) {
     </div>`;
 }
 
+function renderRedemptionCelebrationBanner(redemptionCelebration, coinIconStyle = 'classic') {
+  if (!redemptionCelebration?.active || !redemptionCelebration.redemption) return '';
+  const r = redemptionCelebration.redemption;
+  const coinIcon = renderCoinIconMarkup(coinIconStyle, { size: 16 });
+  const fromCoins = escapeHtml(String(redemptionCelebration.fromCoins ?? r.cost));
+  const toCoins = escapeHtml(String(redemptionCelebration.toCoins ?? 0));
+  const spentCost = escapeHtml(String(redemptionCelebration.spentCost ?? r.cost));
+
+  return `
+    <div class="student-reward-celebration"
+      data-testid="student-reward-celebration"
+      data-redemption-id="${escapeHtml(r.id)}"
+      data-reward-id="${escapeHtml(r.rewardId)}"
+      role="status"
+      aria-live="assertive"
+      aria-atomic="true">
+      <div class="reward-celebration-sparkles" aria-hidden="true">
+        <span class="rc-spark rc-spark-1">✨</span>
+        <span class="rc-spark rc-spark-2">🎉</span>
+        <span class="rc-spark rc-spark-3">⭐</span>
+        <span class="rc-spark rc-spark-4">✨</span>
+      </div>
+      <div class="reward-celebration-stage">
+        <div class="reward-celebration-icon-burst" aria-hidden="true">
+          ${renderRewardIcon(r.icon, { size: 54 })}
+        </div>
+        <div class="reward-celebration-copy">
+          <div class="reward-celebration-kicker">おうちの ひとと ごほうび こうかん！</div>
+          <div class="reward-celebration-title" data-testid="reward-celebration-title">「${escapeHtml(r.titleJa)}」ゲット！</div>
+          <div class="reward-celebration-receipt" data-testid="reward-celebration-receipt">
+            <span class="reward-receipt-flow">${coinIcon} ${fromCoins} → <strong>${toCoins}</strong></span>
+            <span class="reward-receipt-cost-pill">-${spentCost} コイン</span>
+          </div>
+        </div>
+        <button type="button"
+          class="btn btn-primary reward-celebration-ok-btn"
+          data-action="dismiss-reward-celebration"
+          data-testid="dismiss-reward-celebration-btn">
+          やったー！
+        </button>
+      </div>
+    </div>`;
+}
+
 export function renderStudentRewardsDrawer(
   payload,
   {
@@ -182,6 +226,7 @@ export function renderStudentRewardsDrawer(
     selectedRewardId = null,
     coinIconStyle = 'classic',
     parentPortalSeparated = false,
+    redemptionCelebration = null,
   } = {}
 ) {
   if (!open || !payload) return '';
@@ -196,6 +241,11 @@ export function renderStudentRewardsDrawer(
     typeof selectedRewardId === 'string' && selectedRewardId
       ? catalog.find((r) => r.id === selectedRewardId) || null
       : null;
+  const activeCelebration =
+    redemptionCelebration?.active && redemptionCelebration?.redemption
+      ? redemptionCelebration
+      : null;
+  const celebratedRewardId = activeCelebration?.redemption?.rewardId || '';
 
   const catalogHtml =
     catalog.length === 0
@@ -205,20 +255,25 @@ export function renderStudentRewardsDrawer(
             const canAfford = coins >= item.cost;
             const missing = Math.max(0, item.cost - coins);
             const isSelected = Boolean(selectedReward && selectedReward.id === item.id);
-            const statusText = isSelected
-              ? '✓ えらび中'
-              : canAfford
-                ? 'えらべるよ'
-                : `あと ${missing} コイン`;
-            const statusClass = isSelected
-              ? 'is-selected'
-              : canAfford
-                ? 'is-ready'
-                : 'is-saving';
+            const isJustRedeemed = Boolean(celebratedRewardId && celebratedRewardId === item.id);
+            const statusText = isJustRedeemed
+              ? '🎉 ゲット！'
+              : isSelected
+                ? '✓ えらび中'
+                : canAfford
+                  ? 'えらべるよ'
+                  : `あと ${missing} コイン`;
+            const statusClass = isJustRedeemed
+              ? 'is-redeemed'
+              : isSelected
+                ? 'is-selected'
+                : canAfford
+                  ? 'is-ready'
+                  : 'is-saving';
 
             return `
               <button type="button"
-                class="student-reward-option ${canAfford ? 'affordable' : 'saving'} ${isSelected ? 'selected' : ''}"
+                class="student-reward-option ${canAfford ? 'affordable' : 'saving'} ${isSelected ? 'selected' : ''} ${isJustRedeemed ? 'is-just-redeemed' : ''}"
                 data-action="select-student-reward"
                 data-reward-id="${escapeHtml(item.id)}"
                 data-testid="student-reward-option-${escapeHtml(item.id)}"
@@ -253,12 +308,20 @@ export function renderStudentRewardsDrawer(
               ← もどる
             </button>
           </div>
-          <div class="student-wallet-strip" data-testid="student-rewards-wallet">
+          <div class="student-wallet-strip ${activeCelebration ? 'is-spending' : ''}" data-testid="student-rewards-wallet">
             <span>いまの コイン</span>
-            <strong data-testid="student-wallet-coin-balance">${coinIcon} ${escapeHtml(String(coins))}</strong>
+            <div class="student-wallet-balance-wrap">
+              <strong data-testid="student-wallet-coin-balance">${coinIcon} ${escapeHtml(String(coins))}</strong>
+              ${
+                activeCelebration
+                  ? `<span class="reward-coin-spend-badge" data-testid="reward-coin-spend-badge">-${escapeHtml(String(activeCelebration.spentCost))}</span>`
+                  : ''
+              }
+            </div>
           </div>
         </div>
         <div class="rewards-hub-body">
+          ${renderRedemptionCelebrationBanner(activeCelebration, coinIconStyle)}
           ${renderTalkToParentsCard(payload, selectedReward, coins, {
             parentPortalSeparated,
             coinIconStyle,

@@ -19,6 +19,11 @@ import {
   createCoinEarnAnimator,
 } from './coinEarnAnimator.js';
 import {
+  applyRewardSpendCountAnimation,
+  createRewardRedemptionAnimator,
+  stopRewardSpendCountAnimation,
+} from './rewardRedemptionAnimator.js';
+import {
   applyHanamaruAnimation,
   buildHanamaruCompletionKey,
   clearHanamaruAnimation,
@@ -168,7 +173,7 @@ async function refreshUiPreferencesFromServer() {
   }
 }
 
-function adoptRemoteSyncedState(remoteState) {
+function adoptRemoteSyncedState(remoteState, { isInitialPull = false } = {}) {
   if (!stateStore || !remoteState) return;
   const adopted = stateStore.setState(remoteState);
   const nextPayload = buildSduiPayload(adopted);
@@ -185,7 +190,10 @@ function adoptRemoteSyncedState(remoteState) {
     snapshotCurrentPadStrokes();
     snapshotReadingDraft();
   }
-  render(nextPayload, { forceClearDrafts: clearDrafts });
+  render(nextPayload, {
+    forceClearDrafts: clearDrafts,
+    resetCoinAnimation: Boolean(isInitialPull),
+  });
 }
 
 const learnerSyncClient = createLearnerSyncClient({
@@ -193,7 +201,8 @@ const learnerSyncClient = createLearnerSyncClient({
   familyId: FAMILY_ID,
   getLocalState: () => stateStore?.getState() || null,
   hasLocalSavedState: () => Boolean(stateStore?.hasSavedState?.()),
-  onRemoteState: (remoteState) => adoptRemoteSyncedState(remoteState),
+  onRemoteState: (remoteState, meta) =>
+    adoptRemoteSyncedState(remoteState, { isInitialPull: Boolean(meta?.isInitialPull) }),
   onConflictState: (remoteState) => adoptRemoteSyncedState(remoteState),
 });
 
@@ -280,6 +289,42 @@ const coinEarnAnimator = createCoinEarnAnimator({
     clearCoinEarnVisuals(rootEl);
   },
 });
+
+const rewardRedemptionAnimator = createRewardRedemptionAnimator({
+  onExpire: () => {
+    stopRewardSpendCountAnimation();
+    if (currentPayload && studentRewardsOpen) {
+      render(currentPayload);
+    }
+  },
+});
+
+let studentRewardsPollTimerId = null;
+
+function stopStudentRewardsSyncPolling() {
+  if (studentRewardsPollTimerId !== null) {
+    clearInterval(studentRewardsPollTimerId);
+    studentRewardsPollTimerId = null;
+  }
+}
+
+function clearStudentRewardsOpenState() {
+  studentRewardsOpen = false;
+  stopStudentRewardsSyncPolling();
+}
+
+function startStudentRewardsSyncPolling() {
+  stopStudentRewardsSyncPolling();
+  if (ISOLATED_MODE || EMBED_MODE || document.visibilityState === 'hidden') return;
+  studentRewardsPollTimerId = setInterval(() => {
+    if (!studentRewardsOpen) {
+      stopStudentRewardsSyncPolling();
+      return;
+    }
+    if (document.visibilityState === 'hidden') return;
+    void pullLearnerSyncFromServer({ allowInitialAdopt: false });
+  }, 2500);
+}
 
 const hanamaruAnimator = createHanamaruStampAnimator({
   onExpire: () => {
@@ -524,7 +569,7 @@ function dispatchCommand(
     inlineErrorMessage = null;
     const forceClearDrafts = SESSION_RESET_COMMANDS.has(command);
     if (forceClearDrafts) {
-      studentRewardsOpen = false;
+      clearStudentRewardsOpenState();
       selectedStudentRewardId = null;
       autoAdvanceController.cancel();
       audioPlayer.stop();
@@ -746,8 +791,10 @@ function openLearningBankDrawer(returnFocus = 'learning-bank-toggle') {
     rewardsHubOpen = false;
     resetParentHubTransientState();
   }
-  studentRewardsOpen = false;
+  clearStudentRewardsOpenState();
   selectedStudentRewardId = null;
+  rewardRedemptionAnimator.dismiss();
+  stopRewardSpendCountAnimation({ settle: true });
   bankDrawerOpen = true;
   drawerJustOpened = true;
   bankDrawerReturnFocus =
@@ -782,8 +829,10 @@ function openRewardsHubDrawer(tab = 'rewards', returnFocus = 'rewards-hub-toggle
   refreshIfCalendarDayRolledOver({ renderIfChanged: false });
   const wasOpen = rewardsHubOpen;
   bankDrawerOpen = false;
-  studentRewardsOpen = false;
+  clearStudentRewardsOpenState();
   selectedStudentRewardId = null;
+  rewardRedemptionAnimator.dismiss();
+  stopRewardSpendCountAnimation({ settle: true });
   rewardsHubOpen = true;
   drawerJustOpened = !wasOpen;
   rewardsHubTab = tab === 'calendar' || tab === 'grade' ? tab : 'rewards';
@@ -837,6 +886,8 @@ function openStudentRewardsDrawer(returnFocus = 'open-rewards-from-complete') {
   studentRewardsOpen = true;
   drawerJustOpened = !wasOpen;
   studentRewardsReturnFocus = returnFocus;
+  startStudentRewardsSyncPolling();
+  void pullLearnerSyncFromServer({ allowInitialAdopt: false });
   const catalog = currentPayload?.rewards?.catalog || [];
   if (selectedStudentRewardId && !catalog.some((r) => r.id === selectedStudentRewardId)) {
     selectedStudentRewardId = null;
@@ -855,8 +906,10 @@ function closeStudentRewardsDrawer({ restoreFocus = true } = {}) {
   }
   snapshotCurrentPadStrokes();
   snapshotReadingDraft();
-  studentRewardsOpen = false;
+  clearStudentRewardsOpenState();
   selectedStudentRewardId = null;
+  rewardRedemptionAnimator.dismiss();
+  stopRewardSpendCountAnimation({ settle: true });
   if (currentPayload) {
     render(currentPayload, {
       focusTarget: restoreFocus ? studentRewardsReturnFocus : null,
@@ -999,6 +1052,7 @@ function playAnimatorsInOrder(animators, indices = null) {
 
 function teardownInteractiveWidgets() {
   stopAutoAdvanceRaf();
+  stopRewardSpendCountAnimation();
   cancelStrokeSequence(activeAnimators, { stopAnimators: false });
   if (petCheerTimerId !== null) {
     clearTimeout(petCheerTimerId);
@@ -3208,7 +3262,7 @@ function wireEvents(payload) {
       snapshotCurrentPadStrokes();
       snapshotReadingDraft();
       bankDrawerOpen = false;
-      studentRewardsOpen = false;
+      clearStudentRewardsOpenState();
       if (rewardsHubOpen) {
         rewardsHubOpen = false;
         resetParentHubTransientState();
@@ -3425,7 +3479,7 @@ function wireEvents(payload) {
       btn.addEventListener('click', () => {
         const launchedFromDrawer = bankDrawerOpen || studentRewardsOpen;
         bankDrawerOpen = false;
-        studentRewardsOpen = false;
+        clearStudentRewardsOpenState();
         selectedStudentRewardId = null;
         if (rewardsHubOpen) {
           rewardsHubOpen = false;
@@ -3445,7 +3499,7 @@ function wireEvents(payload) {
       btn.addEventListener('click', () => {
         const launchedFromDrawer = bankDrawerOpen || studentRewardsOpen;
         bankDrawerOpen = false;
-        studentRewardsOpen = false;
+        clearStudentRewardsOpenState();
         selectedStudentRewardId = null;
         if (rewardsHubOpen) {
           rewardsHubOpen = false;
@@ -3491,6 +3545,10 @@ function wireEvents(payload) {
       wireReviewLaunchHandlers(guidanceEl);
     }
 
+    const redemptionSnap = rewardRedemptionAnimator.getSnapshot();
+    const celebratedRewardId =
+      redemptionSnap?.active && redemptionSnap.redemption ? redemptionSnap.redemption.rewardId : '';
+
     drawer.querySelectorAll('[data-action="select-student-reward"]').forEach((btn) => {
       const id = btn.dataset.rewardId || '';
       const item = catalog.find((r) => r.id === id);
@@ -3498,16 +3556,20 @@ function wireEvents(payload) {
       const canAfford = coins >= item.cost;
       const missing = Math.max(0, item.cost - coins);
       const isSelected = Boolean(selectedReward && selectedReward.id === item.id);
+      const isJustRedeemed = Boolean(celebratedRewardId && celebratedRewardId === item.id);
       btn.classList.toggle('selected', isSelected);
+      btn.classList.toggle('is-just-redeemed', isJustRedeemed);
       btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
       const statusEl = btn.querySelector('.student-reward-status');
       if (statusEl) {
-        statusEl.className = `student-reward-status ${isSelected ? 'is-selected' : canAfford ? 'is-ready' : 'is-saving'}`;
-        statusEl.textContent = isSelected
-          ? '✓ えらび中'
-          : canAfford
-            ? 'えらべるよ'
-            : `あと ${missing} コイン`;
+        statusEl.className = `student-reward-status ${isJustRedeemed ? 'is-redeemed' : isSelected ? 'is-selected' : canAfford ? 'is-ready' : 'is-saving'}`;
+        statusEl.textContent = isJustRedeemed
+          ? '🎉 ゲット！'
+          : isSelected
+            ? '✓ えらび中'
+            : canAfford
+              ? 'えらべるよ'
+              : `あと ${missing} コイン`;
       }
     });
   };
@@ -3534,6 +3596,16 @@ function wireEvents(payload) {
       }
     });
   }
+
+  rootEl.querySelectorAll('[data-action="dismiss-reward-celebration"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      rewardRedemptionAnimator.dismiss();
+      stopRewardSpendCountAnimation();
+      if (currentPayload) {
+        render(currentPayload, { focusTarget: 'student-rewards-drawer' });
+      }
+    });
+  });
 
   rootEl.querySelectorAll('[data-action="select-student-reward"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4225,8 +4297,13 @@ function refreshIfCalendarDayRolledOver({ renderIfChanged = true } = {}) {
 function handleVisibilityChange() {
   if (document.visibilityState === 'hidden') {
     autoAdvanceController.pause('overlay');
+    stopStudentRewardsSyncPolling();
   } else if (document.visibilityState === 'visible') {
     refreshIfCalendarDayRolledOver();
+    if (studentRewardsOpen) {
+      startStudentRewardsSyncPolling();
+      void pullLearnerSyncFromServer({ allowInitialAdopt: false });
+    }
   }
 }
 
@@ -4238,12 +4315,18 @@ function handleWindowFocus() {
 
 function handlePageHide() {
   autoAdvanceController.pause('overlay');
+  stopStudentRewardsSyncPolling();
+  stopRewardSpendCountAnimation();
 }
 
 function handlePageShow(e) {
   if (e?.persisted) {
     autoAdvanceController.pause('overlay');
     syncAutoAdvanceUiInPlace();
+    if (studentRewardsOpen) {
+      startStudentRewardsSyncPolling();
+      void pullLearnerSyncFromServer({ allowInitialAdopt: false });
+    }
   }
   refreshIfCalendarDayRolledOver();
 }
@@ -4267,6 +4350,23 @@ function render(
   const coinEarnSnapshot = coinEarnAnimator.observe(payload?.rewards?.coins, {
     reset: resetCoinAnimation,
   });
+  const redemptionSnapshot = rewardRedemptionAnimator.observe(payload?.rewards, {
+    reset: resetCoinAnimation,
+  });
+  if (redemptionSnapshot.triggered) {
+    void audioPlayer.playChime('complete');
+    if (
+      !studentRewardsOpen &&
+      !rewardsHubOpen &&
+      !EMBED_MODE &&
+      (payload.activeView === 'home' || payload.sessionProgress?.finished)
+    ) {
+      bankDrawerOpen = false;
+      studentRewardsOpen = true;
+      drawerJustOpened = true;
+      startStudentRewardsSyncPolling();
+    }
+  }
   const hanamaruSnapshot = hanamaruAnimator.observe(buildHanamaruCompletionKey(payload), {
     reset: resetCoinAnimation,
   });
@@ -4391,6 +4491,7 @@ function render(
       selectedRewardId: selectedStudentRewardId,
       coinIconStyle: uiPrefs.coinIconStyle,
       parentPortalSeparated: !BUILDER_MODE,
+      redemptionCelebration: redemptionSnapshot,
     })}
     ${isHomeView ? '' : renderGardenRibbon(payload)}
     ${isHomeView ? '' : renderSessionStrip(payload)}
@@ -4408,6 +4509,11 @@ function render(
   syncLearningBankModalState();
   syncFeedbackTriggerBadge();
   applyCoinEarnAnimation(rootEl, coinEarnSnapshot);
+  const reducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  applyRewardSpendCountAnimation(rootEl, redemptionSnapshot, { reducedMotion });
   applyHanamaruAnimation(rootEl, hanamaruSnapshot);
   if (autoAdvanceSnapshot?.status === 'running') {
     startAutoAdvanceRaf();
@@ -4426,6 +4532,7 @@ window.__KANJI_APP__ = {
   getState: () => currentPayload,
   getAutoAdvance: () => autoAdvanceController.getSnapshot(),
   getCoinEarnAnimation: () => coinEarnAnimator.getSnapshot(),
+  getRewardRedemptionAnimation: () => rewardRedemptionAnimator.getSnapshot(),
   getHanamaruAnimation: () => hanamaruAnimator.getSnapshot(),
   getPads: () => activePads,
   getAnimators: () => activeAnimators,
@@ -4483,7 +4590,7 @@ initStateStore()
         const clearDrafts =
           Boolean(meta?.reset) || shouldClearLocalCardDrafts(currentPayload, nextPayload);
         if (meta?.reset) {
-          studentRewardsOpen = false;
+          clearStudentRewardsOpenState();
           selectedStudentRewardId = null;
         }
         if (clearDrafts) {
