@@ -616,10 +616,114 @@ function renderHeroBanner() {
     </div>`;
 }
 
+async function handleReviewQuickOpen() {
+  if (creating) return;
+  creating = true;
+  errorMessage = '';
+  toastMessage = '';
+  render();
+  try {
+    const res = await fetch('/api/families', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uiLang }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok || !data.familyId || !data.parentKey) {
+      throw new Error(
+        data?.error || (isEn() ? 'Failed to create a temporary preview space.' : 'プレビュー用スペースの作成に失敗しました。')
+      );
+    }
+    saveLastFamily({
+      familyId: data.familyId,
+      familyName: data.familyName || '',
+      parentKey: data.parentKey,
+      role: REVIEW_TARGET.review || 'parent',
+    });
+    const destUrl = buildPreviewReviewUrl(window.location.origin, REVIEW_TARGET, {
+      familyId: data.familyId,
+    });
+    window.location.assign(destUrl);
+  } catch (err) {
+    creating = false;
+    errorMessage =
+      err?.message ||
+      (isEn()
+        ? 'Could not open preview space. Please try again.'
+        : 'プレビュー用スペースを開けませんでした。もう一度お試しください。');
+    render();
+  }
+}
+
+function renderFocusedReviewLauncher(en) {
+  const targetLabel = describeReviewTarget(REVIEW_TARGET, en);
+  return `
+    <section class="lp-card" style="margin-top:24px;border:2px solid #93C5FD;background:#F8FAFC;" data-testid="landing-review-launcher">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          ${renderAppLogoSvg(DEFAULT_APP_LOGO_STYLE, { size: 38 })}
+          <div>
+            <div style="font-size:12px;font-weight:800;color:#2563EB;letter-spacing:0.04em;">PR PREVIEW</div>
+            <h1 style="margin:0;font-size:20px;color:#0F172A;">${escapeHtml(targetLabel)}</h1>
+          </div>
+        </div>
+        ${renderLanguageSwitcher({ lang: uiLang })}
+      </div>
+
+      ${errorMessage ? `<div class="lp-error" role="alert" data-testid="landing-error" style="margin-bottom:12px;">${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</div>` : ''}
+
+      <p class="lp-card-sub" style="margin-bottom:14px;">
+        ${
+          en
+            ? 'Paste your existing production <strong>Parent Portal URL</strong> (or 16-char family code) to auto-clone a safe read-only copy of your prod data and open this page directly — or launch instantly with a temporary space.'
+            : '本番の<strong>保護者専用ポータルURL</strong>（または16文字の家族コード）を貼り付けると、本番データの安全なコピーを自動複製してこの画面を直接開きます（本番データは変更されません）。'
+        }
+      </p>
+
+      <form class="lp-create-form" data-action="join-family-form" autocomplete="off">
+        <input
+          class="lp-input"
+          type="text"
+          name="joinInput"
+          value="${escapeHtml(joinInputDraft)}"
+          placeholder="${en ? 'Paste prod Parent Portal URL (https://.../f/.../parent?k=...) or 16-char code' : '本番の保護者URL（https://.../f/.../parent?k=...）または16文字コードを貼り付け'}"
+          aria-label="${en ? 'Production family URL or family code' : '本番の家族URLまたは家族コード'}"
+          data-testid="landing-join-input"
+          autofocus
+        />
+        <button type="submit" class="btn btn-primary lp-cta-btn" data-testid="landing-join-submit">
+          ${en ? 'Open with Prod Data Clone →' : '本番データ複製で開く →'}
+        </button>
+      </form>
+
+      <div style="margin-top:14px;padding-top:14px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <button type="button" class="btn lp-cta-btn" data-action="review-quick-open" data-testid="landing-review-quick-open" ${creating ? 'disabled' : ''}>
+          ${
+            creating
+              ? en
+                ? 'Opening…'
+                : '開いています…'
+              : en
+                ? 'Or Open Immediately with Temp Space →'
+                : '仮の家族スペースですぐ開く →'
+          }
+        </button>
+        <a href="/" style="font-size:12.5px;color:#64748B;">${en ? 'View normal landing page' : '通常のトップページを見る'}</a>
+      </div>
+    </section>
+  `;
+}
+
 function render() {
   if (!rootEl) return;
   applyDocumentTitle();
   const en = isEn();
+
+  if (REVIEW_TARGET.review) {
+    rootEl.innerHTML = renderFocusedReviewLauncher(en);
+    wireEvents();
+    return;
+  }
 
   rootEl.innerHTML = `
     <header class="lp-hero">
@@ -819,6 +923,10 @@ function wireEvents() {
     render();
   });
 
+  rootEl.querySelector('[data-action="review-quick-open"]')?.addEventListener('click', () => {
+    void handleReviewQuickOpen();
+  });
+
   rootEl.querySelector('[data-action="copy-family-id"]')?.addEventListener('click', () => {
     if (createdFamily) void copyText(createdFamily.familyId, isEn() ? 'Family Code' : '家族コード');
   });
@@ -840,4 +948,13 @@ subscribeUiLangCrossTab((nextLang) => {
 });
 
 window.addEventListener('pagehide', () => scanner.stop());
-render();
+
+// If arriving via a PR review deep-link and this Preview already remembers a family space, jump straight there.
+const initialLastFamily = REVIEW_TARGET.review ? readLastFamily() : null;
+if (initialLastFamily) {
+  window.location.replace(
+    buildPreviewReviewUrl(window.location.origin, REVIEW_TARGET, { familyId: initialLastFamily.familyId })
+  );
+} else {
+  render();
+}
