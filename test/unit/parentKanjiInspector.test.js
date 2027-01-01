@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildKanjiCoverage, buildTrackKanjiCoverage } from '../../src/domain/kanjiCoverage.js';
+import { KUNYOMI_OKURIGANA_BY_ITEM_ID } from '../../src/data/kunyomiOkurigana.js';
+import { getAllCurriculumItems, getAllSecondaryItems } from '../../src/domain/curriculum.js';
 import { renderParentKanjiCoverageView } from '../../public/js/parentKanjiView.js';
 
 test('kanjiCoverage precomputes consistent meaningEn on entry and all onyomi/kunyomi words across tracks', () => {
@@ -174,4 +176,54 @@ test('parent kanji detail ruby, ledger, and tab CSS avoid clipping and preserve 
 
   const parentHtml = readFileSync(new URL('../../public/parent.html', import.meta.url), 'utf8');
   assert.equal(/\.pp-tab-btn small\s*\{[^}]*text-overflow:\s*ellipsis;/.test(parentHtml), false);
+});
+
+test('kun-yomi okurigana renders outside ruby tags for verbs/adjectives, omits for pure nouns, and is searchable', () => {
+  const allById = new Map([...getAllCurriculumItems(), ...getAllSecondaryItems()].map((x) => [x.id, x]));
+  assert.ok(Object.keys(KUNYOMI_OKURIGANA_BY_ITEM_ID).length >= 900);
+  for (const [id, okuri] of Object.entries(KUNYOMI_OKURIGANA_BY_ITEM_ID)) {
+    const item = allById.get(id);
+    assert.ok(item, `Unknown itemId in KUNYOMI_OKURIGANA_BY_ITEM_ID: ${id}`);
+    assert.equal(item.readingKind, 'kun', `Expected kun item for ${id}`);
+    assert.match(okuri, /^[\u3040-\u309f]+$/, `Expected pure hiragana okurigana for ${id}`);
+  }
+
+  const cov = buildKanjiCoverage({});
+
+  // 暗 (Grade 3): 暗(くら)い dark
+  const anHtml = renderParentKanjiCoverageView(cov, {
+    activeGrade: 3,
+    detailStyle: 'center-modal',
+    selectedChar: '暗',
+    lang: 'ja',
+  });
+  assert.ok(
+    anHtml.includes('<ruby class="pk-word-ruby">暗<rp>(</rp><rt>くら</rt><rp>)</rp></ruby><span class="pk-word-okuri">い</span>'),
+    'Expected 暗(くら)い with okurigana outside ruby'
+  );
+  assert.ok(anHtml.includes('dark'));
+
+  // 乗 (Grade 3): 乗(の)る, 写 (Grade 3): 写(うつ)す (dictionary form, not masu-stem), 世 (Grade 3): 世(よ) (pure noun, no okurigana)
+  const noruHtml = renderParentKanjiCoverageView(cov, { activeGrade: 3, selectedChar: '乗', lang: 'ja' });
+  assert.ok(noruHtml.includes('<ruby class="pk-word-ruby">乗<rp>(</rp><rt>の</rt><rp>)</rp></ruby><span class="pk-word-okuri">る</span>'));
+
+  const utsusuHtml = renderParentKanjiCoverageView(cov, { activeGrade: 3, selectedChar: '写', lang: 'ja' });
+  assert.ok(utsusuHtml.includes('<ruby class="pk-word-ruby">写<rp>(</rp><rt>うつ</rt><rp>)</rp></ruby><span class="pk-word-okuri">す</span>'));
+
+  const yoEntry = cov.byGrade[3].kanji.find((k) => k.char === '世');
+  assert.equal(yoEntry.kunyomiWords[0].okurigana, '');
+  const yoHtml = renderParentKanjiCoverageView(cov, { activeGrade: 3, selectedChar: '世', lang: 'ja' });
+  assert.ok(yoHtml.includes('<ruby class="pk-word-ruby">世<rp>(</rp><rt>よ</rt><rp>)</rp></ruby>'));
+  assert.equal(yoHtml.includes('pk-word-okuri'), false);
+
+  // Secondary Joyo: 込 (JH1) -> 込(こ)む
+  const secCov = buildTrackKanjiCoverage({}, { trackId: 'mext-sec' });
+  const komuEntry = secCov.byLevel.JH1.kanji.find((k) => k.char === '込');
+  assert.equal(komuEntry.kunyomiWords[0].okurigana, 'む');
+
+  // Search by full word with okurigana (暗い and くらい) matches 暗
+  const searchKanjiOkuri = renderParentKanjiCoverageView(cov, { activeGrade: 3, searchQuery: '暗い', lang: 'ja' });
+  assert.ok(searchKanjiOkuri.includes('data-char="暗"'));
+  const searchReadingOkuri = renderParentKanjiCoverageView(cov, { activeGrade: 3, searchQuery: 'くらい', lang: 'ja' });
+  assert.ok(searchReadingOkuri.includes('data-char="暗"'));
 });
