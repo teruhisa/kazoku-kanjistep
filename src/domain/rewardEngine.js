@@ -63,8 +63,8 @@ export const DEFAULT_PARENT_REWARDS = Object.freeze([
   }),
   Object.freeze({
     id: WARDROBE_TICKET_REWARD_ID,
-    titleJa: 'きせかえチケット 1まい',
-    titleEn: '1 Dress-Up Ticket',
+    titleJa: 'マスコットきせかえチケット 1まい',
+    titleEn: '1 Mascot Dress-Up Ticket',
     icon: '🎟️',
     cost: DEFAULT_WARDROBE_TICKET_COST,
     kind: 'wardrobe_ticket',
@@ -252,8 +252,8 @@ export function redeemStandaloneWardrobeTicket(
   const entry = {
     id: `red-${safeState.redemptions.length + 1}-${Date.parse(stamp) || 0}`,
     rewardId: WARDROBE_TICKET_REWARD_ID,
-    titleJa: 'きせかえチケット 1まい',
-    titleEn: '1 Dress-Up Ticket',
+    titleJa: 'マスコットきせかえチケット 1まい',
+    titleEn: '1 Mascot Dress-Up Ticket',
     icon: '🎟️',
     cost: parsedCost,
     kind: 'wardrobe_ticket',

@@ -854,7 +854,7 @@ function renderRewardsTab(payload) {
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <div style="font-size:14px;font-weight:800;display:flex;align-items:center;gap:5px;background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:12px;padding:8px 12px;color:#1E3A8A;" data-testid="pp-wardrobe-ticket-count">
-            ${renderAppIcon('ticket', { size: 18 })} <span>${en ? `Dress-Up Tickets: ${wardrobeTickets}` : `きせかえチケット：${wardrobeTickets}まい`}</span>
+            ${renderAppIcon('ticket', { size: 18 })} <span>${en ? `Mascot Dress-Up Tickets: ${wardrobeTickets}` : `マスコットきせかえチケット：${wardrobeTickets}まい`}</span>
           </div>
           <div style="font-size:20px;font-weight:900;display:flex;align-items:center;gap:6px;background:#FEF9C3;border:1.5px solid #F59E0B;border-radius:12px;padding:8px 14px;">
             ${coinIcon} <span>${coins} ${en ? 'Coins' : 'コイン'}</span>
@@ -868,7 +868,7 @@ function renderRewardsTab(payload) {
                <div class="reward-card-left">
                  <span class="reward-icon" aria-hidden="true">${renderAppIcon('ticket', { size: 32 })}</span>
                  <div>
-                   <div class="reward-title-ja">${en ? '1 Dress-Up Ticket (for Kid Wardrobe)' : 'きせかえチケット 1まい（子どもきせかえ用）'}</div>
+                   <div class="reward-title-ja">${en ? '1 Mascot Dress-Up Ticket' : 'マスコットきせかえチケット 1まい'}</div>
                    <div class="reward-cost-pill">${coinIcon} ${ticketCost} ${en ? 'Coins' : 'コイン'}</div>
                  </div>
                </div>
@@ -1236,7 +1236,7 @@ function renderSettingsTab(payload) {
     </div>
 
     <div class="pp-card" data-testid="pp-companion-settings">
-      <h2>${renderAppIcon('paw', { size: 22 })} ${en ? 'Study Mascot Companion' : 'なかまマスコット設定'}</h2>
+      <h2>${renderAppIcon('paw', { size: 22 })} ${en ? 'Study Mascot Settings' : 'マスコット設定'}</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#475569;">
         ${
           en
@@ -2490,7 +2490,7 @@ function wireEvents() {
       dispatchParentCommand(
         'redeem_wardrobe_ticket',
         {},
-        isEn() ? 'Issued 1 Dress-Up Ticket to your child!' : 'きせかえチケットを1まい発行しました！'
+        isEn() ? 'Issued 1 Mascot Dress-Up Ticket!' : 'マスコットきせかえチケットを1まい発行しました！'
       );
     });
   });

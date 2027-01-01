@@ -323,7 +323,7 @@ function render() {
     <header class="wr-hero">
       <div>
         <h1>こども専用「きせかえルーム」レイアウト3案比較</h1>
-        <p>親のごほうび交換で手に入れた <strong>🎟️ きせかえチケット（1枚 = 1,500コイン目安）</strong> を使い、子どもが親の承認なしで <strong>1チケット＝1衣装</strong> を解放＆いつでも着せ替えできる専用ページの3案です。</p>
+        <p>親のごほうび交換で手に入れた <strong>🎟️ マスコットきせかえチケット（1枚 = 1,500コイン目安）</strong> を使い、子どもが親の承認なしで <strong>1チケット＝1衣装</strong> を解放＆いつでも着せ替えできる専用ページの3案です。</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <a href="#wr-submit-panel" class="wr-action-btn primary" style="text-decoration:none;">👇 決定フォームへ</a>

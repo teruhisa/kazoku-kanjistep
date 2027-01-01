@@ -19,6 +19,7 @@ import { renderStudentRewardsDrawer } from '../../public/js/studentRewardsView.j
 test('Parent reward catalog includes built-in 1,500-coin wardrobe ticket and grants +1 ticket on redemption', () => {
   const ticketItem = DEFAULT_PARENT_REWARDS.find((r) => r.id === WARDROBE_TICKET_REWARD_ID);
   assert.ok(ticketItem, 'Default parent rewards should include wardrobe-ticket');
+  assert.equal(ticketItem.titleJa, 'マスコットきせかえチケット 1まい');
   assert.equal(ticketItem.cost, DEFAULT_WARDROBE_TICKET_COST);
   assert.equal(ticketItem.cost, 1500);
 

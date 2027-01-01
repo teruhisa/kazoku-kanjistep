@@ -189,7 +189,7 @@ export function renderKidWardrobePage(
           </div>
           <div class="wardrobe-header-right">
             <span class="wardrobe-ticket-pill" data-testid="wardrobe-ticket-balance">
-              ${renderAppIcon('ticket', { size: 18 })} きせかえチケット <strong>${tickets}</strong>まい
+              ${renderAppIcon('ticket', { size: 18 })} マスコットきせかえチケット <strong>${tickets}</strong>まい
             </span>
           </div>
         </header>

@@ -333,7 +333,7 @@ export function renderStudentRewardsDrawer(
               <strong>${renderAppIcon('wardrobe', { size: 20 })} マスコット きせかえルーム</strong>
               <span>${
                 wardrobeTickets > 0
-                  ? `きせかえチケット ${escapeHtml(String(wardrobeTickets))}まい！いま すぐ いしょうと こうかんできるよ！`
+                  ? `マスコットきせかえチケット ${escapeHtml(String(wardrobeTickets))}まい！いま すぐ いしょうと こうかんできるよ！`
                   : 'あつめた いしょうは いつでも じゆうに きがえられるよ！'
               }</span>
             </div>
