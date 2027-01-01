@@ -56,6 +56,15 @@
     }
   ],
   "previews": {
+    "vars": {
+      "PREVIEW_SEED_ORIGIN": "https://kazoku-kanjistep.kanjistep.workers.dev"
+    },
+    "services": [
+      {
+        "binding": "PROD_SEED_SERVICE",
+        "service": "kazoku-kanjistep"
+      }
+    ],
     "durable_objects": {
       "bindings": [
         {

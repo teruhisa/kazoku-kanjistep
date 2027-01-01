@@ -78,11 +78,17 @@ function filterKanjiList(list, filter, searchQuery = '') {
     if (normalizeSearchText(k.readingJa).includes(q)) return true;
     if (normalizeSearchText(k.meaningEn).includes(q)) return true;
     const onHit = (k.onyomiWords || []).some(
-      (w) => normalizeSearchText(w.vocab).includes(q) || normalizeSearchText(w.readingJa).includes(q)
+      (w) =>
+        normalizeSearchText(w.vocab).includes(q) ||
+        normalizeSearchText(w.readingJa).includes(q) ||
+        normalizeSearchText(w.meaningEn).includes(q)
     );
     if (onHit) return true;
     const kunHit = (k.kunyomiWords || []).some(
-      (w) => normalizeSearchText(w.vocab).includes(q) || normalizeSearchText(w.readingJa).includes(q)
+      (w) =>
+        normalizeSearchText(w.vocab).includes(q) ||
+        normalizeSearchText(w.readingJa).includes(q) ||
+        normalizeSearchText(w.meaningEn).includes(q)
     );
     return kunHit;
   });
@@ -149,6 +155,29 @@ function renderGradeProgressCard(gradeData, lang = 'ja') {
     </div>`;
 }
 
+function renderWordRuby(vocab, readingJa) {
+  if (!vocab) return '';
+  if (!readingJa) return escapeHtml(vocab);
+  return `<ruby class="pk-word-ruby">${escapeHtml(vocab)}<rp>(</rp><rt>${escapeHtml(readingJa)}</rt><rp>)</rp></ruby>`;
+}
+
+function renderInspectorWordList(words, lang = 'ja') {
+  const en = lang === 'en';
+  const validWords = Array.isArray(words) ? words.filter((x) => x && String(x.vocab || '').trim()) : [];
+  if (validWords.length === 0) {
+    return `<span class="pk-word-none">${en ? 'Not applicable' : '収録なし'}</span>`;
+  }
+  return `<ul class="pk-word-list">${validWords
+    .map((x) => {
+      const meaningEn = typeof x.meaningEn === 'string' ? x.meaningEn.trim() : '';
+      return `<li class="pk-word-item">
+          <span class="pk-word-term">${renderWordRuby(x.vocab, x.readingJa)}</span>
+          ${meaningEn ? `<span class="pk-word-en">${escapeHtml(meaningEn)}</span>` : ''}
+        </li>`;
+    })
+    .join('')}</ul>`;
+}
+
 function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {}) {
   const en = lang === 'en';
   if (!entry) {
@@ -171,23 +200,13 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
   const w = modeSymbol(entry.writingStatus, entry.inCurriculum, lang);
   const reasons = buildReasonChips(entry, lang);
 
-  const onWordsText =
-    entry.onyomiWords && entry.onyomiWords.length > 0
-      ? entry.onyomiWords.map((x) => `${x.vocab} (${x.readingJa})`).join(en ? ' · ' : '・')
-      : en
-        ? 'Not applicable'
-        : '収録なし';
-  const kunWordsText =
-    entry.kunyomiWords && entry.kunyomiWords.length > 0
-      ? entry.kunyomiWords.map((x) => `${x.vocab} (${x.readingJa})`).join(en ? ' · ' : '・')
-      : en
-        ? 'Not applicable'
-        : '収録なし';
+  const onWordsHtml = renderInspectorWordList(entry.onyomiWords, lang);
+  const kunWordsHtml = renderInspectorWordList(entry.kunyomiWords, lang);
 
   const vocabLine = entry.vocab
     ? en
-      ? `Example: ${escapeHtml(entry.vocab)} (${escapeHtml(entry.readingJa || '')})${entry.meaningEn ? ` — ${escapeHtml(entry.meaningEn)}` : ''}`
-      : `代表語：${escapeHtml(entry.vocab)}（${escapeHtml(entry.readingJa || '')}）${entry.meaningEn ? ` / ${escapeHtml(entry.meaningEn)}` : ''}`
+      ? `Example: ${renderWordRuby(entry.vocab, entry.readingJa)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">— ${escapeHtml(entry.meaningEn)}</span>` : ''}`
+      : `代表語：${renderWordRuby(entry.vocab, entry.readingJa)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">/ ${escapeHtml(entry.meaningEn)}</span>` : ''}`
     : en
       ? 'MEXT Elementary Kanji'
       : '学習データ拡張予定（文科省配当漢字）';
@@ -201,7 +220,15 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
             <strong>${escapeHtml(
               entry.level && /^N[1-5]$/.test(String(entry.level))
                 ? `JLPT ${entry.level}`
-                : formatGradeLabel(entry.grade, lang)
+                : entry.level && /^(JH[1-3]|HS)$/.test(String(entry.level))
+                  ? en
+                    ? entry.level === 'HS'
+                      ? 'High School'
+                      : entry.level
+                    : entry.level === 'HS'
+                      ? '高校'
+                      : `中${entry.level.slice(2)}`
+                  : formatGradeLabel(entry.grade, lang)
             )}${en ? ' · ' : '・'}${escapeHtml(statusLabel(entry.status, lang))}</strong>
             <button type="button"
               class="pk-inspector-close"
@@ -220,8 +247,14 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
           ${reasons.map((tag) => `<span class="pk-reason-chip">${escapeHtml(tag)}</span>`).join('')}
         </div>
         <div class="pk-inspector-words">
-          <span><strong>${en ? 'On: ' : '音：'}</strong>${escapeHtml(onWordsText)}</span>
-          <span><strong>${en ? 'Kun: ' : '訓：'}</strong>${escapeHtml(kunWordsText)}</span>
+          <div class="pk-word-group" data-testid="pk-inspector-on-words">
+            <strong class="pk-word-label">${en ? 'On-yomi' : '音読み'}</strong>
+            ${onWordsHtml}
+          </div>
+          <div class="pk-word-group" data-testid="pk-inspector-kun-words">
+            <strong class="pk-word-label">${en ? 'Kun-yomi' : '訓読み'}</strong>
+            ${kunWordsHtml}
+          </div>
         </div>
       </div>
     </div>`;
@@ -229,10 +262,22 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
 
 function renderGradeTabs(coverage, activeKey, lang = 'ja') {
   const en = lang === 'en';
-  const isTrackLevels = Boolean(coverage?.byLevel && Array.isArray(coverage?.levels) && coverage?.trackId === 'jlpt');
+  const isTrackLevels = Boolean(
+    coverage?.byLevel &&
+      Array.isArray(coverage?.levels) &&
+      (coverage?.trackId === 'jlpt' || coverage?.trackId === 'mext-sec')
+  );
   if (isTrackLevels) {
+    const ariaText =
+      coverage.trackId === 'mext-sec'
+        ? en
+          ? 'Kanji list by Middle & High School stage'
+          : '中学・高校 ステージ別漢字リスト'
+        : en
+          ? 'Kanji list by JLPT level'
+          : 'JLPTレベル別漢字リスト';
     return `
-      <div class="pk-grade-tabs" role="tablist" aria-label="${en ? 'Kanji list by JLPT level' : 'JLPTレベル別漢字リスト'}">
+      <div class="pk-grade-tabs" role="tablist" aria-label="${ariaText}">
         ${coverage.levels
           .map((lv) => {
             const gd = coverage.byLevel[lv];
@@ -244,6 +289,7 @@ function renderGradeTabs(coverage, activeKey, lang = 'ja') {
                 role="tab"
                 aria-selected="${isActive ? 'true' : 'false'}"
                 data-action="pk-select-level"
+                data-track-id="${escapeHtml(coverage.trackId)}"
                 data-level="${escapeHtml(lv)}"
                 data-testid="pk-level-tab-${escapeHtml(lv)}">
                 <span class="pk-grade-tab-title">${escapeHtml(en ? gd.shortEn || lv : gd.shortJa || lv)}</span>
@@ -707,17 +753,21 @@ export function renderParentKanjiCoverageView(
   const isJlptTrack = Boolean(
     kanjiCoverage && kanjiCoverage.trackId === 'jlpt' && kanjiCoverage.byLevel && Array.isArray(kanjiCoverage.levels)
   );
-  if (!kanjiCoverage || (!kanjiCoverage.byGrade && !isJlptTrack)) return '';
+  const isSecondaryTrack = Boolean(
+    kanjiCoverage && kanjiCoverage.trackId === 'mext-sec' && kanjiCoverage.byLevel && Array.isArray(kanjiCoverage.levels)
+  );
+  const isLevelTrack = isJlptTrack || isSecondaryTrack;
+  if (!kanjiCoverage || (!kanjiCoverage.byGrade && !isLevelTrack)) return '';
   const safeLang = sanitizeUiLang(lang);
   const en = safeLang === 'en';
-  const activeKey = isJlptTrack
+  const activeKey = isLevelTrack
     ? kanjiCoverage.byLevel[activeLevel]
       ? activeLevel
       : kanjiCoverage.levels[0]
     : kanjiCoverage.byGrade[activeGrade]
       ? activeGrade
       : 1;
-  const gradeData = isJlptTrack ? kanjiCoverage.byLevel[activeKey] : kanjiCoverage.byGrade[activeKey];
+  const gradeData = isLevelTrack ? kanjiCoverage.byLevel[activeKey] : kanjiCoverage.byGrade[activeKey];
   if (!gradeData) return '';
   const safeLayout = sanitizeParentKanjiLayout(layout, DEFAULT_PARENT_KANJI_LAYOUT);
   const safeDetailStyle = sanitizeKanjiDetailStyle(detailStyle, DEFAULT_KANJI_DETAIL_STYLE);
@@ -784,11 +834,23 @@ export function renderParentKanjiCoverageView(
     contentHtml = `<div data-testid="pk-detail-inline-section">${fallbackInline}${layoutBodyHtml}</div>`;
   }
 
+  const trackAttr = isSecondaryTrack ? 'mext-sec' : isJlptTrack ? 'jlpt' : 'mext-elem';
+  const totalStatLabel = isSecondaryTrack
+    ? en
+      ? 'Mid & High Jōyō'
+      : '中学・高校 常用漢字'
+    : isJlptTrack
+      ? en
+        ? 'JLPT Track Pool'
+        : 'JLPT 対象漢字'
+      : en
+        ? 'MEXT Elementary'
+        : '小学生 必修漢字';
   return `
-    <div class="pk-root" data-testid="parent-kanji-coverage" data-kanji-detail-style="${escapeHtml(safeDetailStyle)}" data-kanji-track="${isJlptTrack ? 'jlpt' : 'mext-elem'}">
+    <div class="pk-root" data-testid="parent-kanji-coverage" data-kanji-detail-style="${escapeHtml(safeDetailStyle)}" data-kanji-track="${trackAttr}">
       <div class="pk-summary-strip">
         <div class="pk-summary-stat">
-          <span>${isJlptTrack ? (en ? 'JLPT Track Pool' : 'JLPT 対象漢字') : en ? 'MEXT Elementary' : '小学生 必修漢字'}</span>
+          <span>${totalStatLabel}</span>
           <strong>${Number(kanjiCoverage.totals.mextTotal || 0).toLocaleString(en ? 'en-US' : 'ja-JP')}${en ? '' : '字'}</strong>
         </div>
         <div class="pk-summary-stat is-studied">
@@ -811,13 +873,17 @@ export function renderParentKanjiCoverageView(
 
       <p class="pk-footnote">
         ${
-          isJlptTrack
+          isSecondaryTrack
             ? en
-              ? `Showing all ${gradeData.mextTotal} ${escapeHtml(formatGroupHeading(gradeData, 'en'))} kanji (${gradeData.inCurriculumCount} verified with reading, writing & KanjiVG strokes). Mastery is shared automatically with MEXT grades.`
-              : `※ ${escapeHtml(formatGroupHeading(gradeData, 'ja'))}の${gradeData.mextTotal}字を表示しています（全字に読み・書き・書き順データを収録／小学校コースと習得状況は自動共有されます）。`
-            : en
-              ? `Showing all ${gradeData.mextTotal} official MEXT 2020 ${escapeHtml(formatGradeLabel(gradeData.grade, 'en'))} kanji (${gradeData.inCurriculumCount} included in practice exercises). Tap any tile to view On-yomi, Kun-yomi, Writing status, and English meanings.`
-              : `※ ${escapeHtml(gradeData.labelJa)}は文部科学省2020年度配当表の全${gradeData.mextTotal}字を表示しています（現在の問題収録：${gradeData.inCurriculumCount}字／枠線付きタイルが収録済み漢字）。タイルをタップすると音読み・訓読み・書き別の詳細が表示されます。`
+              ? `Showing all ${gradeData.mextTotal} ${escapeHtml(formatGroupHeading(gradeData, 'en'))} kanji (${gradeData.inCurriculumCount} verified with On/Kun reading, writing & KanjiVG strokes — part of all 2,136 official Jōyō kanji).`
+              : `※ ${escapeHtml(formatGroupHeading(gradeData, 'ja'))}の全${gradeData.mextTotal}字を表示しています（小学校1,026字＋中・高1,110字＝常用漢字全2,136字に対応／全字に音訓・書き順データを収録）。`
+            : isJlptTrack
+              ? en
+                ? `Showing all ${gradeData.mextTotal} ${escapeHtml(formatGroupHeading(gradeData, 'en'))} kanji (${gradeData.inCurriculumCount} verified with reading, writing & KanjiVG strokes). Mastery is shared automatically with MEXT grades.`
+                : `※ ${escapeHtml(formatGroupHeading(gradeData, 'ja'))}の${gradeData.mextTotal}字を表示しています（全字に読み・書き・書き順データを収録／小学校コースと習得状況は自動共有されます）。`
+              : en
+                ? `Showing all ${gradeData.mextTotal} official MEXT 2020 ${escapeHtml(formatGradeLabel(gradeData.grade, 'en'))} kanji (${gradeData.inCurriculumCount} included in practice exercises). Tap any tile to view On-yomi, Kun-yomi, Writing status, and English meanings.`
+                : `※ ${escapeHtml(gradeData.labelJa)}は文部科学省2020年度配当表の全${gradeData.mextTotal}字を表示しています（現在の問題収録：${gradeData.inCurriculumCount}字／枠線付きタイルが収録済み漢字）。タイルをタップすると音読み・訓読み・書き別の詳細が表示されます。`
         }
       </p>
     </div>`;

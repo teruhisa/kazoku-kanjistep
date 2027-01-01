@@ -18,6 +18,25 @@ import {
   getWritingTargetsForItem,
   isKanjiCharacter,
 } from './curriculum.js';
+import { getSecondaryStageForKanji } from '../data/secondaryJoyoCatalog.js';
+
+function formatKanjiBadgeJa(char, fallbackGrade, fallbackStage = null) {
+  const mextGrade = getKanjiMextGrade(char);
+  if (Number.isInteger(mextGrade) && mextGrade >= 1 && mextGrade <= 6) {
+    return { grade: mextGrade, stage: null, gradeLabelJa: `小${mextGrade}` };
+  }
+  const secStage = getSecondaryStageForKanji(char) || fallbackStage || null;
+  if (secStage) {
+    const gradeLabelJa = secStage === 'HS' ? '高校' : `中${secStage.slice(2)}`;
+    return { grade: 7, stage: secStage, gradeLabelJa };
+  }
+  const safeGrade = Number.isInteger(fallbackGrade) && fallbackGrade >= 1 ? fallbackGrade : 1;
+  return {
+    grade: safeGrade,
+    stage: null,
+    gradeLabelJa: safeGrade >= 7 ? '中・高' : `小${safeGrade}`,
+  };
+}
 
 const TOKEN_REGEX = /(\[\[\{[^|}]+\|[^}]+\}\]\]|\{[^|}]+\|[^}]+\})/g;
 
@@ -205,10 +224,13 @@ export function getActiveTargetForItem(item, mode = 'reading', preTokenizedToken
       if (seen.has(ch)) continue;
       seen.add(ch);
       const existing = noteByChar.get(ch);
+      const badge = formatKanjiBadgeJa(ch, item.grade, item.stage);
       kanjiNotes.push({
         char: ch,
         meaningEn: existing?.meaningEn || '',
-        grade: getKanjiMextGrade(ch) ?? item.grade,
+        grade: badge.grade,
+        stage: badge.stage,
+        gradeLabelJa: badge.gradeLabelJa,
       });
     }
 
@@ -249,10 +271,13 @@ export function getActiveTargetForItem(item, mode = 'reading', preTokenizedToken
 
   const kanjiNotes = writingTargets.map((target) => {
     const existing = noteByChar.get(target.char);
+    const badge = formatKanjiBadgeJa(target.char, target.grade ?? item.grade, item.stage);
     return {
       char: target.char,
       meaningEn: existing?.meaningEn || '',
-      grade: target.grade ?? item.grade,
+      grade: badge.grade,
+      stage: badge.stage,
+      gradeLabelJa: badge.gradeLabelJa,
     };
   });
 

@@ -6394,6 +6394,13 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-inspector-vocab {
   color: #334155;
   font-weight: 700;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+
+.pk-inspector-vocab-en {
+  color: #475569;
+  font-weight: 600;
 }
 
 .pk-inspector-modes {
@@ -6513,6 +6520,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   flex-direction: column;
   gap: 3px;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 
 .pk-weak-meta small {
@@ -6672,7 +6680,8 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-ledger-wrap {
   border: 1px solid #CBD5E1;
   border-radius: 12px;
-  overflow: hidden;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   background: #FFFFFF;
 }
 
@@ -6684,6 +6693,8 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   gap: 8px;
   padding: 8px 12px;
   width: 100%;
+  min-width: 416px;
+  box-sizing: border-box;
   text-align: left;
 }
 
@@ -6705,7 +6716,12 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-ledger-row.is-weak { background: #FFF5F5; }
 .pk-ledger-row.is-selected { background: #EFF6FF; }
 .pk-ledger-char { font-size: 20px; font-weight: 900; }
-.pk-ledger-vocab { font-size: 13px; font-weight: 700; }
+.pk-ledger-vocab {
+  font-size: 13px;
+  font-weight: 700;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .pk-ledger-vocab small { color: #64748B; font-weight: 600; }
 .pk-ledger-note { font-size: 11.5px; color: #475569; font-weight: 600; }
 
@@ -6772,11 +6788,83 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-inspector-words {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 6px;
-  font-size: 12px;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12.5px;
   color: #334155;
+  min-width: 0;
+}
+
+.pk-word-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pk-word-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #1E293B;
+}
+
+.pk-word-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pk-word-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  padding: 8px 10px 6px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pk-word-term {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0F172A;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pk-word-ruby {
+  ruby-position: over;
+  ruby-align: center;
+  line-height: 2;
+}
+
+.pk-word-ruby rt {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #475569;
+  line-height: 1.2;
+}
+
+.pk-word-en {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.pk-word-none {
+  font-size: 12px;
+  color: #475569;
 }
 
 .pk-mastered-spotlight-grid {
@@ -6820,6 +6908,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-ledger-head.is-onkun,
 .pk-ledger-row.is-onkun {
   grid-template-columns: 48px minmax(110px, 1.4fr) 62px 62px 62px;
+  min-width: 400px;
 }
 
 .lower-grade-review-pill {
@@ -7030,7 +7119,7 @@ body.pk-modal-open {
 
 .pk-inspector.is-side .pk-inspector-words {
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 }
 
 .pk-inline-inspector {
@@ -7916,4 +8005,76 @@ body[data-home-seasonal-event="christmas"] .topbar { border-color: #16A34A; back
   color: #0369A1;
   font-size: 13px;
   line-height: 1.4;
+}
+
+/* Option 2: Elementary-First Course Switcher + Distinct Secondary Jōyō Block */
+.pp-track-switcher-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.pp-track-switcher-stack .pp-track-card-grid {
+  margin-bottom: 0;
+}
+
+.pp-track-card.is-elem-hero {
+  border-width: 2px;
+  padding: 16px 18px;
+}
+
+.pp-track-card.is-secondary-track {
+  border-color: #DDD6FE;
+  background: #FAF5FF;
+}
+
+.pp-track-card.is-secondary-track:hover {
+  border-color: #A78BFA;
+  background: #F5F3FF;
+}
+
+.pp-track-card.is-secondary-track.active {
+  border-color: #6D28D9;
+  background: #F5F3FF;
+  box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.16);
+}
+
+.pp-track-card.is-secondary-track.active .pp-track-active-pill {
+  background: #6D28D9;
+}
+
+.pp-track-level-section.is-secondary-block {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1.5px solid #DDD6FE;
+  background: #FAF5FF;
+}
+
+.pp-sec-level-card.active {
+  border-color: #6D28D9;
+  background: #F5F3FF;
+  box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.15);
+}
+
+.pk-track-peek-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+}
+
+.pk-track-peek-btn.active {
+  background: #2563EB;
+  color: #FFFFFF;
+  border-color: #2563EB;
+}
+
+.kid-track-badge.is-secondary {
+  background: #F5F3FF;
+  border-color: #C4B5FD;
+  color: #5B21B6;
 }

@@ -333,7 +333,9 @@ export function createCommunityFeedbackModal({
             ...(cfg.turnstileEnabled ? { turnstileToken } : {}),
             context: {
               sourcePage: ctx?.sourcePage || 'parent',
+              tab: ctx?.tab || '',
               grade: ctx?.grade || null,
+              kanji: ctx?.kanji || '',
               deviceHint,
             },
           }),
