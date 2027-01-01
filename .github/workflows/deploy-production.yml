@@ -60,10 +60,13 @@ jobs:
           echo ""
 
       - name: Mark linked community feedback items as shipped
-        if: ${{ secrets.ADMIN_TRIAGE_KEY != '' }}
         env:
           ADMIN_TRIAGE_KEY: ${{ secrets.ADMIN_TRIAGE_KEY }}
         run: |
+          if [ -z "$ADMIN_TRIAGE_KEY" ]; then
+            echo "ADMIN_TRIAGE_KEY not set; skipping feedback shipped sync."
+            exit 0
+          fi
           COMMIT_MSG="$(git log -1 --pretty=%B)"
           IDS="$(printf '%s\n' "$COMMIT_MSG" | grep -oE 'CFB-[0-9]{8}-[0-9a-f]{6}' | sort -u || true)"
           if [ -z "$IDS" ]; then
