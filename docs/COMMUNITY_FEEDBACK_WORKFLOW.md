@@ -27,11 +27,20 @@
      3. `npm run lint:syntax && npm test && node --test test/e2e/multiFamilyE2E.test.js test/e2e/round7FeaturesE2E.test.js` 全合格
      4. `egm-codebase-details` 監査で `VERDICT: PASS` を確認
      5. 独立 Cloudflare Workers Preview をデプロイし、事前確認用 Preview URL を取得（`npm run build:cf-assets && npx wrangler preview --name <slug> --json` — 本番 Durable Objects・本番デプロイには一切影響なし）
-     6. `gh pr create --base main --head feedback/<id>` で `Closes #<issueNumber>` と **Preview URL** 付き GitHub PR を作成（**マージ＆本番デプロイはオーナー確認後**）
+     6. `gh pr create --base main --head feedback/<id>` で `Closes #<issueNumber>` と **Preview URL** 付き GitHub PR を作成（自動コメントにはループ防止のため `<!-- kazoku-kanjistep-bot -->` を付与）
      7. ステータスを `pr_opened` に更新し、一時 worktree を削除：
         ```bash
         ADMIN_TRIAGE_KEY="<your-key>" node scripts/sync-approved-feedback.mjs --mark-pr <CFB-ID> --pr-url <PR-URL>
         ```
+5. **PRコメントによる修正依頼 ＆ 承認（マージ）→ 本番自動デプロイ**
+   - **修正フィードバック**: オープン中の PR に通常コメントまたはインラインコメントを残すと、ローカルの **KanjiStep PR Review Watcher** が検知し、**同じ PR ブランチ**に修正をコミット・テスト＆EGM再監査・Preview再デプロイして返信します。
+   - **承認・本番反映**: GitHub 上で **Merge pull request** をクリックするか、PR に `/merge`（または `/ship` / `/lgtm`）とコメントすると `main` へマージされ、GitHub Actions（`.github/workflows/deploy-production.yml`）が自動でテスト → `npm run build:cf-assets` → `wrangler deploy` → 該当 `CFB-*` の `shipped` 更新まで実行します。
+   - **GitHub Actions シークレット（1回のみ設定）**:
+     ```bash
+     gh secret set CLOUDFLARE_API_TOKEN --repo teruhisa/kazoku-kanjistep
+     gh secret set CLOUDFLARE_ACCOUNT_ID --repo teruhisa/kazoku-kanjistep
+     gh secret set ADMIN_TRIAGE_KEY --repo teruhisa/kazoku-kanjistep
+     ```
 
 ## ブランチ分離の強制（複数ワークフロー衝突防止）
 

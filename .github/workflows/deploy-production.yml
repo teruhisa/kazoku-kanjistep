@@ -1,0 +1,81 @@
+name: Deploy Production (Cloudflare Workers)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify-and-deploy:
+    name: Verify & Deploy to Cloudflare Workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Syntax lint & unit/contract tests
+        run: |
+          npm run lint:syntax
+          npm test
+
+      - name: Verify Cloudflare deployment secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID GitHub Actions secret."
+            echo "Set them once via:"
+            echo "  gh secret set CLOUDFLARE_API_TOKEN --repo ${{ github.repository }}"
+            echo "  gh secret set CLOUDFLARE_ACCOUNT_ID --repo ${{ github.repository }}"
+            exit 1
+          fi
+
+      - name: Build Cloudflare static assets
+        run: npm run build:cf-assets
+
+      - name: Deploy Worker to production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_HIDE_BANNER: "true"
+        run: npx --yes wrangler@4 deploy
+
+      - name: Verify live production health
+        run: |
+          curl -fsS https://kazoku-kanjistep.kanjistep.workers.dev/api/health
+          echo ""
+
+      - name: Mark linked community feedback items as shipped
+        if: ${{ secrets.ADMIN_TRIAGE_KEY != '' }}
+        env:
+          ADMIN_TRIAGE_KEY: ${{ secrets.ADMIN_TRIAGE_KEY }}
+        run: |
+          COMMIT_MSG="$(git log -1 --pretty=%B)"
+          IDS="$(printf '%s\n' "$COMMIT_MSG" | grep -oE 'CFB-[0-9]{8}-[0-9a-f]{6}' | sort -u || true)"
+          if [ -z "$IDS" ]; then
+            echo "No CFB-* feedback IDs referenced in commit message."
+            exit 0
+          fi
+          for id in $IDS; do
+            echo "Marking $id as shipped..."
+            curl -fsS -X POST "https://kazoku-kanjistep.kanjistep.workers.dev/api/admin/feedback/${id}/status" \
+              -H "Content-Type: application/json" \
+              -H "Origin: https://kazoku-kanjistep.kanjistep.workers.dev" \
+              -H "X-Admin-Key: ${ADMIN_TRIAGE_KEY}" \
+              -d '{"status":"shipped"}' || echo "::warning::Failed to mark $id as shipped"
+            echo ""
+          done
