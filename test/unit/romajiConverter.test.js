@@ -91,7 +91,7 @@ const ALL_72_CURRICULUM_ROMAJI = Object.freeze({
 });
 
 test('QA-010: romajiToHiragana converts common romaji spellings for core 72 items and all expanded items use pure hiragana readings', () => {
-  assert.ok(CURRICULUM_ITEMS.length >= 1068);
+  assert.ok(CURRICULUM_ITEMS.length >= 1678);
   assert.equal(Object.keys(ALL_72_CURRICULUM_ROMAJI).length, 72);
 
   const byId = new Map(CURRICULUM_ITEMS.map((item) => [item.id, item]));

@@ -176,6 +176,24 @@ test('Non-overlapping kanji split: ALL grades 1-6 have 0 shared target kanji bet
   });
   assert.ok(day2Plan.variant >= 4, `Day 2 on expanded Grade 1 must advance past variants 0..3 (got ${day2Plan.variant})`);
 
+  // Full G5 & G6 pool reachability check in default cumulative interleaved mode across MAX_VARIANTS
+  for (const grade of [5, 6]) {
+    const pool = getItemsForGrade(grade);
+    const seenIds = new Set();
+    const maxV = Math.min(128, Math.max(12, Math.ceil(pool.length / 6) * 2));
+    for (let v = 0; v < maxV; v += 1) {
+      const steps = buildCurriculumSessionSteps({ grade, variant: v, includeLowerGrades: true });
+      for (const s of steps) {
+        const it = getItemById(s.itemId);
+        if (it && it.grade === grade) seenIds.add(it.id);
+      }
+    }
+    assert.ok(
+      seenIds.size >= Math.floor(pool.length * 0.9),
+      `Grade ${grade} cumulative interleaved variants should reach >= 90% of pool (${seenIds.size}/${pool.length})`
+    );
+  }
+
   // Specific check: Grade 3 運動/動物 (動) and Grade 4 努力/協力 (力) stay together in the same half
   const g3 = partitionGradeItemsDisjoint(3);
   const g3ReadIds = new Set(g3.readingItems.map((i) => i.id));

@@ -16,6 +16,8 @@ import { GRADE_1_EXPANSION_ITEMS } from './curriculumGrade1Exp.js';
 import { GRADE_2_EXPANSION_ITEMS } from './curriculumGrade2Exp.js';
 import { GRADE_3_EXPANSION_ITEMS } from './curriculumGrade3Exp.js';
 import { GRADE_4_EXPANSION_ITEMS } from './curriculumGrade4Exp.js';
+import { GRADE_5_EXPANSION_ITEMS } from './curriculumGrade5Exp.js';
+import { GRADE_6_EXPANSION_ITEMS } from './curriculumGrade6Exp.js';
 
 export const GRADE_METADATA = Object.freeze({
   1: { grade: 1, labelJa: '小学1年生', shortJa: '小1', labelEn: 'Grade 1', mextTotal: 80, motif: 'Sakura', motifJa: 'さくら', themeColor: '#D96B83' },
@@ -1217,7 +1219,8 @@ export const CURRICULUM_ITEMS = Object.freeze([
     vocab: '宝物',
     targetKanji: ['宝', '物'],
     reading: 'たからもの',
-    distractorReadings: ['ほうぶつ', 'たからもつ', 'だいじもの'],
+    acceptedReadings: ['たからもの', 'ほうもつ', 'ほうぶつ'],
+    distractorReadings: ['ほうもの', 'たからもつ', 'だいじもの'],
     vocabMeaningEn: 'treasure',
     readingSentence: '{小学校|しょうがっこう}の{六年間|ろくねんかん}でつくった{思|おも}い{出|で}は、{一生|いっしょう}の[[{宝物|たからもの}]]です。',
     readingSentenceEn: 'The memories made over six years of elementary school are a lifelong treasure.',
@@ -1281,10 +1284,12 @@ export const CURRICULUM_ITEMS = Object.freeze([
   },
 
   // ===========================================================================
-  // EXPANDED FULL MEXT 2020 CURRICULUM — GRADES 1–4 (ALL 642 KANJI + ON/KUN)
+  // EXPANDED FULL MEXT 2020 CURRICULUM — GRADES 1–6 (ALL 1,026 KANJI + ON/KUN)
   // ===========================================================================
   ...GRADE_1_EXPANSION_ITEMS,
   ...GRADE_2_EXPANSION_ITEMS,
   ...GRADE_3_EXPANSION_ITEMS,
   ...GRADE_4_EXPANSION_ITEMS,
+  ...GRADE_5_EXPANSION_ITEMS,
+  ...GRADE_6_EXPANSION_ITEMS,
 ]);

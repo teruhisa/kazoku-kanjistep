@@ -60,7 +60,7 @@ function makeRealisticChildStrokes(char, rand) {
 }
 
 test('QA-004: all exact KanjiVG kanji pass with score >= 85 and fast execution (< 5ms/char)', () => {
-  assert.ok(ALL_KANJI.length >= 680, `Expected >= 680 KanjiVG characters, got ${ALL_KANJI.length}`);
+  assert.equal(ALL_KANJI.length, 1026, `Expected all 1,026 MEXT KanjiVG characters, got ${ALL_KANJI.length}`);
 
   let minScore = 100;
   let maxSingleMs = 0;

@@ -166,7 +166,7 @@ function orderComponentsForVariant(components, variantBase) {
  */
 export function partitionGradeItemsVariant(
   grade,
-  { variant = 0, splitFlipped = false } = {}
+  { variant = 0, splitFlipped = false, poolStep = null } = {}
 ) {
   const safeGrade = clampElementaryGrade(grade);
   const safeVariant = Number.isInteger(variant) && variant >= 0 ? variant : 0;
@@ -219,7 +219,9 @@ export function partitionGradeItemsVariant(
     // Variant 2+ rotates cleanly across the full expanded grade pool (6 + 6 = 12, 0 cross-half kanji overlap).
     // Pass 1 avoids repeating kanji within the SAME half too (no 5x 月 clustering);
     // Pass 2 only allows same-half reuse if needed to fill both halves to 6 items.
-    const startOffset = (variantBase * MAX_ITEMS_PER_HALF * 2) % n;
+    const step =
+      Number.isInteger(poolStep) && poolStep > 0 ? poolStep : MAX_ITEMS_PER_HALF * 2;
+    const startOffset = (variantBase * step) % n;
     const rotated = [...items.slice(startOffset), ...items.slice(0, startOffset)];
     const setAKanji = new Set();
     const setBKanji = new Set();
@@ -324,13 +326,14 @@ export function partitionCumulativeGradeItemsVariant(
 
   const variantBase = Math.floor(safeVariant / 2);
   const effectiveFlipped = safeVariant % 2 === 1 ? !splitFlipped : Boolean(splitFlipped);
+  const lowerPerHalf = getCumulativeLowerQuotaPerHalf(safeGrade);
+  const curPerHalf = Math.max(1, 6 - lowerPerHalf);
+  const currentPoolSize = getItemsForGrade(safeGrade).length;
   const baseSplit = partitionGradeItemsVariant(safeGrade, {
     variant: variantBase * 2,
     splitFlipped: false,
+    poolStep: currentPoolSize > MAX_ITEMS_PER_HALF * 2 ? curPerHalf * 2 : null,
   });
-
-  const lowerPerHalf = getCumulativeLowerQuotaPerHalf(safeGrade);
-  const curPerHalf = Math.max(1, 6 - lowerPerHalf);
 
   const rotateSlice = (arr, count, offset) => {
     if (arr.length === 0 || count <= 0) return [];
@@ -342,8 +345,9 @@ export function partitionCumulativeGradeItemsVariant(
     return out;
   };
 
-  const setA = rotateSlice(baseSplit.readingItems, curPerHalf, variantBase * 2);
-  const setB = rotateSlice(baseSplit.writingItems, curPerHalf, variantBase * 2);
+  const sliceOffset = currentPoolSize > MAX_ITEMS_PER_HALF * 2 ? 0 : variantBase * 2;
+  const setA = rotateSlice(baseSplit.readingItems, curPerHalf, sliceOffset);
+  const setB = rotateSlice(baseSplit.writingItems, curPerHalf, sliceOffset);
 
   const usedIds = new Set([...setA, ...setB].map((it) => it.id));
   const setAKanji = new Set();
@@ -783,7 +787,7 @@ export function selectFreshCurriculumPlan({
 
   // Search deterministic zero-overlap variants for an unseen signature with minimal same-day
   // overlap AND minimal historical (multi-day) overlap so expanded kanji pools progress across days.
-  const MAX_VARIANTS = Math.min(64, Math.max(12, Math.ceil(poolSize / MAX_ITEMS_PER_HALF) * 2));
+  const MAX_VARIANTS = Math.min(128, Math.max(12, Math.ceil(poolSize / MAX_ITEMS_PER_HALF) * 2));
   const hasPreferredFlip = typeof preferredSplitFlipped === 'boolean';
   let best = null;
   const seenLocal = new Set();
