@@ -18,6 +18,12 @@ import {
   getReadingPromptForItem,
   getWritingTargetsForItem,
 } from './curriculum.js';
+import {
+  DEFAULT_LEARNING_TRACK,
+  getEffectiveFuriganaGradeForTrack,
+  sanitizeLearningTrack,
+  sanitizeTrackLevel,
+} from './learningTracks.js';
 import { getActiveTargetForItem } from './furiganaTokenizer.js';
 import {
   createEmptyLearningBank,
@@ -116,6 +122,9 @@ export function buildReadingChoices(item) {
 
 export function createInitialAppState({
   grade = 1,
+  learningTrack = DEFAULT_LEARNING_TRACK,
+  trackLevel = null,
+  showEnglishHintOnCard = false,
   mode,
   sessionOrder,
   splitFlipped = false,
@@ -135,7 +144,12 @@ export function createInitialAppState({
   dailyProgress = null,
   todayDateKey = toLocalDateKey(),
 } = {}) {
-  const safeGrade = clampElementaryGrade(grade);
+  const safeTrack = sanitizeLearningTrack(learningTrack);
+  const safeLevel = sanitizeTrackLevel(safeTrack, trackLevel, grade);
+  const safeGrade =
+    safeTrack === 'mext-elem'
+      ? Number(safeLevel)
+      : getEffectiveFuriganaGradeForTrack(safeTrack, safeLevel);
 
   // Default fresh app visit to chained alternating Reading + Writing (`interleaved`),
   // while honoring explicit `mode` calls (e.g. `{ grade: 1, mode: 'writing' }`) as single-mode.
@@ -158,6 +172,9 @@ export function createInitialAppState({
 
   const base = {
     grade: safeGrade,
+    learningTrack: safeTrack,
+    trackLevel: safeLevel,
+    showEnglishHintOnCard: Boolean(showEnglishHintOnCard),
     mode: safeMode,
     sessionOrder: resolvedOrder,
     splitFlipped: Boolean(splitFlipped),
@@ -181,6 +198,8 @@ export function createInitialAppState({
   return startSession(base, {
     source: 'curriculum',
     grade: safeGrade,
+    learningTrack: safeTrack,
+    trackLevel: safeLevel,
     mode: safeMode,
     sessionOrder: resolvedOrder,
     splitFlipped: Boolean(splitFlipped),
@@ -213,8 +232,21 @@ export function hasActiveInProgressSession(state) {
   );
 }
 
-function makeCurriculumResumeKey(grade, sessionOrder, splitFlipped) {
-  return `${clampElementaryGrade(grade)}:${sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER)}:${splitFlipped ? 'B' : 'A'}`;
+function makeCurriculumResumeKey(
+  grade,
+  sessionOrder,
+  splitFlipped,
+  learningTrack = DEFAULT_LEARNING_TRACK,
+  trackLevel = null
+) {
+  const safeTrack = sanitizeLearningTrack(learningTrack);
+  const safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
+  const suffix = splitFlipped ? 'B' : 'A';
+  if (safeTrack === 'mext-elem') {
+    return `${clampElementaryGrade(grade)}:${safeOrder}:${suffix}`;
+  }
+  const safeLevel = sanitizeTrackLevel(safeTrack, trackLevel, grade);
+  return `${safeTrack}:${safeLevel}:${safeOrder}:${suffix}`;
 }
 
 function createFreshItemAttempt() {
@@ -286,6 +318,8 @@ export function startSession(
   {
     source = 'curriculum',
     grade = state.grade,
+    learningTrack = state.learningTrack,
+    trackLevel = null,
     mode,
     sessionOrder,
     splitFlipped = state.splitFlipped,
@@ -305,7 +339,18 @@ export function startSession(
     todayDateKey = toLocalDateKey(nowIso),
   } = {}
 ) {
-  const safeGrade = clampElementaryGrade(grade);
+  const safeTrack = sanitizeLearningTrack(learningTrack);
+  const fallbackLevel =
+    safeTrack === 'mext-elem'
+      ? String(clampElementaryGrade(grade))
+      : state.learningTrack === safeTrack
+        ? state.trackLevel
+        : null;
+  const safeLevel = sanitizeTrackLevel(safeTrack, trackLevel ?? fallbackLevel, grade);
+  const safeGrade =
+    safeTrack === 'mext-elem'
+      ? Number(safeLevel)
+      : getEffectiveFuriganaGradeForTrack(safeTrack, safeLevel);
   const safeScope = scope === 'grade' ? 'grade' : 'all';
   const safeSplitFlipped = Boolean(splitFlipped);
   const explicitMode = mode === 'writing' ? 'writing' : mode === 'reading' ? 'reading' : null;
@@ -349,15 +394,21 @@ export function startSession(
     prevSession.source === 'curriculum' &&
     hasActiveInProgressSession({ session: prevSession })
   ) {
+    const prevTrack = sanitizeLearningTrack(prevSession.learningTrack ?? state.learningTrack);
+    const prevLevel = sanitizeTrackLevel(prevTrack, prevSession.trackLevel ?? state.trackLevel, state.grade);
     const prevKey = makeCurriculumResumeKey(
       state.grade,
       prevSession.sessionOrder || state.sessionOrder,
-      prevSession.splitFlipped ?? state.splitFlipped
+      prevSession.splitFlipped ?? state.splitFlipped,
+      prevTrack,
+      prevLevel
     );
     const altPrevKey = makeCurriculumResumeKey(
       state.grade,
       prevSession.sessionOrder || state.sessionOrder,
-      !(prevSession.splitFlipped ?? state.splitFlipped)
+      !(prevSession.splitFlipped ?? state.splitFlipped),
+      prevTrack,
+      prevLevel
     );
     delete nextSavedSessions[altPrevKey];
     nextSavedSessions[prevKey] = {
@@ -366,8 +417,8 @@ export function startSession(
     };
   }
 
-  const targetResumeKey = makeCurriculumResumeKey(safeGrade, safeOrder, safeSplitFlipped);
-  const altTargetResumeKey = makeCurriculumResumeKey(safeGrade, safeOrder, !safeSplitFlipped);
+  const targetResumeKey = makeCurriculumResumeKey(safeGrade, safeOrder, safeSplitFlipped, safeTrack, safeLevel);
+  const altTargetResumeKey = makeCurriculumResumeKey(safeGrade, safeOrder, !safeSplitFlipped, safeTrack, safeLevel);
   const matchedResumeKey =
     nextSavedSessions[targetResumeKey] &&
     !nextSavedSessions[targetResumeKey].finished &&
@@ -399,6 +450,8 @@ export function startSession(
     return {
       ...state,
       grade: safeGrade,
+      learningTrack: safeTrack,
+      trackLevel: safeLevel,
       mode: restoredMode,
       sessionOrder: safeOrder,
       splitFlipped: restoredSplitFlipped,
@@ -498,6 +551,8 @@ export function startSession(
     );
     const plan = selectFreshCurriculumPlan({
       grade: safeGrade,
+      learningTrack: safeTrack,
+      trackLevel: safeLevel,
       sessionOrder: safeOrder,
       splitFlipped: safeSplitFlipped,
       includeLowerGrades: state.includeLowerGrades !== false,
@@ -527,6 +582,8 @@ export function startSession(
   return {
     ...state,
     grade: safeGrade,
+    learningTrack: safeTrack,
+    trackLevel: safeLevel,
     mode: activeStepMode,
     sessionOrder: effectiveSessionOrder,
     splitFlipped: effectiveSplitFlipped,
@@ -538,6 +595,8 @@ export function startSession(
     session: {
       source: effectiveSource,
       grade: safeGrade,
+      learningTrack: safeTrack,
+      trackLevel: safeLevel,
       sessionOrder: effectiveSessionOrder,
       splitFlipped: effectiveSplitFlipped,
       setVariant,
@@ -1525,12 +1584,30 @@ function finalizeCompletedSession(state, nextSession, nowIso, todayDateKey) {
       ? { ...state.savedSessions }
       : {};
   if (nextSession.source === 'curriculum') {
+    const finishedTrack = sanitizeLearningTrack(nextSession.learningTrack ?? state.learningTrack);
+    const finishedLevel = sanitizeTrackLevel(
+      finishedTrack,
+      nextSession.trackLevel ?? state.trackLevel,
+      nextSession.grade ?? state.grade
+    );
+    const finishedOrder = nextSession.sessionOrder || state.sessionOrder;
+    const finishedFlipped = nextSession.splitFlipped ?? state.splitFlipped;
     const finishedKey = makeCurriculumResumeKey(
       state.grade,
-      nextSession.sessionOrder || state.sessionOrder,
-      nextSession.splitFlipped ?? state.splitFlipped
+      finishedOrder,
+      finishedFlipped,
+      finishedTrack,
+      finishedLevel
+    );
+    const altFinishedKey = makeCurriculumResumeKey(
+      state.grade,
+      finishedOrder,
+      !finishedFlipped,
+      finishedTrack,
+      finishedLevel
     );
     delete nextSavedSessions[finishedKey];
+    delete nextSavedSessions[altFinishedKey];
   }
 
   return {

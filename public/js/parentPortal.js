@@ -131,6 +131,8 @@ let uiPrefs = sanitizeUiPreferences(null);
 let syncClient = null;
 let activeTab = 'settings'; // 'settings' | 'progress' | 'kanji' | 'rewards' | 'calendar' | 'devices'
 let kanjiGrade = 1;
+let kanjiViewTrack = null; // null = follow active payload.preferences.learningTrack ('mext-elem' | 'jlpt')
+let kanjiViewLevel = 'N5';
 let kanjiFilter = 'all';
 let kanjiSearchQuery = '';
 let selectedKanjiChar = null;
@@ -625,12 +627,22 @@ function renderProgressTab(payload) {
   const daily = payload.dailySessions || { sessionsCompletedToday: 0, limit: 4 };
   const streak = payload.streakCalendar?.stats || { currentStreak: 0, longestStreak: 0, totalStudiedDays: 0 };
   const rewards = payload.rewards || { coins: 0, lifetimeCoins: 0, spentCoins: 0 };
-  const cov = payload.kanjiCoverage;
+  const activeTrack = payload.preferences?.learningTrack || 'mext-elem';
+  const activeTrackLevel = payload.preferences?.trackLevel || String(payload.preferences?.grade || 1);
+  const isJlpt = activeTrack === 'jlpt' && Boolean(payload.trackKanjiCoverage?.jlpt);
+  const cov = isJlpt ? payload.trackKanjiCoverage.jlpt : payload.kanjiCoverage;
   const activeGrade = payload.preferences?.grade || 1;
   const coinIcon = renderCoinIconMarkup(uiPrefs.coinIconStyle || DEFAULT_COIN_ICON_STYLE, { size: 22 });
   const bankAll = payload.learningBank?.allGrades || { activeCount: 0, readingCount: 0, writingCount: 0, graduatedCount: 0 };
 
-  const activeGradeCov = cov?.byGrade?.[activeGrade];
+  const activeGradeCov = isJlpt
+    ? cov?.byLevel?.[activeTrackLevel] || cov?.byLevel?.N5
+    : cov?.byGrade?.[activeGrade];
+  const activeScopeLabel = isJlpt
+    ? `JLPT ${activeTrackLevel}`
+    : en
+      ? formatGradeLabel(activeGrade, 'en')
+      : `小${activeGrade}`;
   const topWeak = activeGradeCov?.weakKanji?.slice(0, 8) || [];
 
   return `
@@ -680,40 +692,81 @@ function renderProgressTab(payload) {
       </div>
 
       <h3 style="margin:14px 0 8px;font-size:14.5px;color:#0F172A;">${renderAppIcon('grad-cap', { size: 19 })} ${
-        en ? 'MEXT Elementary Kanji Progress by Grade (1,026 Kanji)' : '学年別の必修漢字 進捗（文科省 全1,026字）'
+        isJlpt
+          ? en
+            ? 'JLPT Kanji Track Progress by Level (1,026 Core Kanji)'
+            : 'JLPT レベル別の漢字 進捗（全1,026字）'
+          : en
+            ? 'MEXT Elementary Kanji Progress by Grade (1,026 Kanji)'
+            : '学年別の必修漢字 進捗（文科省 全1,026字）'
       }</h3>
       <div class="pp-grade-progress-list">
-        ${[1, 2, 3, 4, 5, 6]
-          .map((g) => {
-            const gd = cov.byGrade[g];
-            const pct = gd.mextTotal > 0 ? Math.round((gd.studiedCount / gd.mextTotal) * 100) : 0;
-            const inProg = gd.inProgressCount ?? (gd.inProgressKanji || []).length;
-            return `
-              <div class="pp-grade-prog-card ${g === activeGrade ? 'is-active' : ''}">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                  <strong>${escapeHtml(formatGradeLabel(g, uiLang))} ${
-                    g === activeGrade
-                      ? `<span style="font-size:11px;color:#1D4ED8;">${en ? '(Active)' : '（学習中）'}</span>`
-                      : ''
-                  }</strong>
-                  <span style="font-size:12px;font-weight:700;color:#475569;">${
-                    en
-                      ? `Studied ${gd.studiedCount} / ${gd.mextTotal} (${pct}%)`
-                      : `出題 ${gd.studiedCount} / ${gd.mextTotal}字 (${pct}%)`
-                  }</span>
-                </div>
-                <div class="pp-prog-bar"><div class="pp-prog-fill" style="width:${pct}%"></div></div>
-                <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;">
-                  <span>${
-                    en
-                      ? `Mastered ${gd.masteredCount} · In Progress ${inProg} · Weak <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}</strong>`
-                      : `できた ${gd.masteredCount}字・途中 ${inProg}字・にがて <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}字</strong>`
-                  }</span>
-                  <button type="button" class="mini-btn" data-action="jump-kanji-grade" data-grade="${g}">${en ? 'View Kanji →' : '漢字一覧を見る →'}</button>
-                </div>
-              </div>`;
-          })
-          .join('')}
+        ${
+          isJlpt
+            ? (cov.levels || [])
+                .map((lv) => {
+                  const gd = cov.byLevel[lv];
+                  const pct = gd.mextTotal > 0 ? Math.round((gd.studiedCount / gd.mextTotal) * 100) : 0;
+                  const inProg = gd.inProgressCount ?? (gd.inProgressKanji || []).length;
+                  const isActiveLv = lv === activeTrackLevel;
+                  return `
+                    <div class="pp-grade-prog-card ${isActiveLv ? 'is-active' : ''}">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <strong>${escapeHtml(en ? gd.labelEn : gd.labelJa)} ${
+                          isActiveLv
+                            ? `<span style="font-size:11px;color:#1D4ED8;">${en ? '(Active)' : '（学習中）'}</span>`
+                            : ''
+                        }</strong>
+                        <span style="font-size:12px;font-weight:700;color:#475569;">${
+                          en
+                            ? `Studied ${gd.studiedCount} / ${gd.mextTotal} (${pct}%)`
+                            : `出題 ${gd.studiedCount} / ${gd.mextTotal}字 (${pct}%)`
+                        }</span>
+                      </div>
+                      <div class="pp-prog-bar"><div class="pp-prog-fill" style="width:${pct}%"></div></div>
+                      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;">
+                        <span>${
+                          en
+                            ? `Mastered ${gd.masteredCount} · In Progress ${inProg} · Weak <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}</strong>`
+                            : `できた ${gd.masteredCount}字・途中 ${inProg}字・にがて <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}字</strong>`
+                        }</span>
+                        <button type="button" class="mini-btn" data-action="jump-kanji-level" data-level="${escapeHtml(lv)}">${en ? 'View Kanji →' : '漢字一覧を見る →'}</button>
+                      </div>
+                    </div>`;
+                })
+                .join('')
+            : [1, 2, 3, 4, 5, 6]
+                .map((g) => {
+                  const gd = cov.byGrade[g];
+                  const pct = gd.mextTotal > 0 ? Math.round((gd.studiedCount / gd.mextTotal) * 100) : 0;
+                  const inProg = gd.inProgressCount ?? (gd.inProgressKanji || []).length;
+                  return `
+                    <div class="pp-grade-prog-card ${g === activeGrade ? 'is-active' : ''}">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <strong>${escapeHtml(formatGradeLabel(g, uiLang))} ${
+                          g === activeGrade
+                            ? `<span style="font-size:11px;color:#1D4ED8;">${en ? '(Active)' : '（学習中）'}</span>`
+                            : ''
+                        }</strong>
+                        <span style="font-size:12px;font-weight:700;color:#475569;">${
+                          en
+                            ? `Studied ${gd.studiedCount} / ${gd.mextTotal} (${pct}%)`
+                            : `出題 ${gd.studiedCount} / ${gd.mextTotal}字 (${pct}%)`
+                        }</span>
+                      </div>
+                      <div class="pp-prog-bar"><div class="pp-prog-fill" style="width:${pct}%"></div></div>
+                      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#475569;">
+                        <span>${
+                          en
+                            ? `Mastered ${gd.masteredCount} · In Progress ${inProg} · Weak <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}</strong>`
+                            : `できた ${gd.masteredCount}字・途中 ${inProg}字・にがて <strong style="color:${gd.weakCount > 0 ? '#B91C1C' : '#15803D'};">${gd.weakCount}字</strong>`
+                        }</span>
+                        <button type="button" class="mini-btn" data-action="jump-kanji-grade" data-grade="${g}">${en ? 'View Kanji →' : '漢字一覧を見る →'}</button>
+                      </div>
+                    </div>`;
+                })
+                .join('')
+        }
       </div>
     </div>
 
@@ -721,8 +774,8 @@ function renderProgressTab(payload) {
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
         <h2 style="margin:0;">${renderAppIcon('warning', { size: 22 })} ${
           en
-            ? `Needs Review Spotlight (${formatGradeLabel(activeGrade, 'en')})`
-            : `いまの学年（小${activeGrade}）のにがて漢字ピックアップ`
+            ? `Needs Review Spotlight (${escapeHtml(activeScopeLabel)})`
+            : `いまのコース（${escapeHtml(activeScopeLabel)}）のにがて漢字ピックアップ`
         }</h2>
         <button type="button" class="btn btn-primary" data-action="switch-pp-tab" data-tab="kanji">${en ? 'Open Full Kanji List →' : '詳しい漢字リストを開く →'}</button>
       </div>
@@ -730,14 +783,14 @@ function renderProgressTab(payload) {
         topWeak.length === 0
           ? `<p style="margin:0;color:#166534;font-weight:700;">${renderAppIcon('sparkle', { size: 18 })} ${
               en
-                ? `No tricky kanji in ${formatGradeLabel(activeGrade, 'en')}!`
-                : `小${activeGrade}のにがて漢字はありません！`
+                ? `No tricky kanji in ${escapeHtml(activeScopeLabel)}!`
+                : `${escapeHtml(activeScopeLabel)}のにがて漢字はありません！`
             }</p>`
           : `<div style="display:flex;flex-wrap:wrap;gap:8px;">
                ${topWeak
                  .map(
                    (k) => `
-                 <button type="button" class="pk-weak-card" style="width:auto;min-width:140px;" data-action="jump-kanji-char" data-grade="${activeGrade}" data-char="${escapeHtml(k.char)}">
+                 <button type="button" class="pk-weak-card" style="width:auto;min-width:140px;" data-action="jump-kanji-char" data-track-id="${isJlpt ? 'jlpt' : 'mext-elem'}" data-grade="${activeGrade}" data-level="${escapeHtml(activeTrackLevel)}" data-char="${escapeHtml(k.char)}">
                    <span class="pk-weak-char">${escapeHtml(k.char)}</span>
                    <div class="pk-weak-meta">
                      <strong>${escapeHtml(k.vocab || k.char)}</strong>
@@ -942,7 +995,13 @@ function renderCalendarTab(payload) {
 
 function renderSettingsTab(payload) {
   const en = isEn();
+  const activeTrack = payload.preferences?.learningTrack || 'mext-elem';
+  const activeTrackLevel = payload.preferences?.trackLevel || String(payload.preferences?.grade || 1);
   const activeGrade = payload.preferences?.grade || 1;
+  const showEnglishHintOnCard = Boolean(payload.preferences?.showEnglishHintOnCard);
+  const tracks = Array.isArray(payload.learningTracks) ? payload.learningTracks : [];
+  const jlptTrack = tracks.find((t) => t.id === 'jlpt');
+  const jlptLevels = jlptTrack?.levelSummaries || [];
   const hand = payload.preferences?.handPreference || 'right';
   const pencilOnly = Boolean(payload.preferences?.pencilOnly);
   const includeLowerGrades = payload.preferences?.includeLowerGrades !== false;
@@ -952,34 +1011,129 @@ function renderSettingsTab(payload) {
 
   return `
     <div class="pp-card" data-testid="pp-settings-panel">
-      <h2>${renderAppIcon('grad-cap', { size: 22 })} ${en ? 'Select Grade (Elementary Grades 1–6)' : '学年の変更（小学1〜6年生）'}</h2>
+      <h2>${renderAppIcon('grad-cap', { size: 22 })} ${
+        en ? 'Learning Course & Level' : '学習コース・レベルの選択'
+      }</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#475569;">${
         en
-          ? "Changes sync directly to your child's study app."
-          : 'ここで選んだ学年がお子さまの学習アプリに反映されます。'
+          ? "Pick your family's learning course and target level. Changes sync directly to your child's study app."
+          : 'ご家庭に合った学習コースとレベルを選択できます。変更はお子さまの学習画面に自動反映されます。'
       }</p>
-      <div class="parent-grade-grid">
-        ${payload.grades
-          .map(
-            (g) => `
-          <button type="button"
-            class="parent-grade-card ${g.grade === activeGrade ? 'active' : ''}"
-            data-action="pp-select-grade"
-            data-grade="${g.grade}"
-            data-testid="pp-grade-btn-${g.grade}"
-            aria-pressed="${g.grade === activeGrade ? 'true' : 'false'}">
-            <div class="parent-grade-top">
-              <span class="parent-grade-short">${escapeHtml(formatGradeShort(g.grade, uiLang))}</span>
-              <span class="parent-grade-count">${g.mextKanjiCount}${en ? ' kanji' : '字'}</span>
-            </div>
-            <div class="parent-grade-label">${escapeHtml(formatGradeLabel(g.grade, uiLang))}</div>
-            <div class="parent-grade-meta">
-              <span>${g.grade === activeGrade ? `${renderAppIcon('check', { size: 15 })} ${en ? 'Active' : '選択中'}` : en ? 'Select' : 'えらぶ'}</span>
-              ${g.bankActiveCount > 0 ? `<span class="parent-grade-bank">${renderAppIcon('star', { size: 14 })} ${g.bankActiveCount}</span>` : ''}
-            </div>
-          </button>`
-          )
+
+      <div class="pp-track-card-grid" role="group" aria-label="${en ? 'Learning Course' : '学習コースの選択'}" data-testid="pp-track-switcher">
+        ${tracks
+          .map((tr) => {
+            const isActive = tr.id === activeTrack;
+            return `
+              <button type="button"
+                class="pp-track-card ${isActive ? 'active' : ''}"
+                data-action="pp-select-track"
+                data-track-id="${escapeHtml(tr.id)}"
+                data-testid="pp-track-card-${escapeHtml(tr.id)}"
+                aria-pressed="${isActive ? 'true' : 'false'}">
+                <div class="pp-track-card-head">
+                  <span class="pp-track-emoji" aria-hidden="true">${escapeHtml(tr.badgeEmoji || '')}</span>
+                  <div class="pp-track-card-titles">
+                    <strong>${escapeHtml(en ? tr.nameEn : tr.nameJa)}</strong>
+                    <small>${escapeHtml(en ? tr.subtitleEn : tr.subtitleJa)}</small>
+                  </div>
+                  ${
+                    isActive
+                      ? `<span class="pp-track-active-pill">${renderAppIcon('check', { size: 14 })} ${en ? 'Active' : '選択中'}</span>`
+                      : ''
+                  }
+                </div>
+              </button>`;
+          })
           .join('')}
+      </div>
+
+      <div class="pp-track-level-section">
+        <div class="pp-track-level-label">
+          ${
+            activeTrack === 'jlpt'
+              ? en
+                ? 'Target JLPT Level (N5–N2)'
+                : 'JLPT 対象レベル（N5〜N2）'
+              : en
+                ? 'Elementary Grade (Grades 1–6)'
+                : '学年の選択（小学1〜6年生）'
+          }
+        </div>
+        ${
+          activeTrack === 'jlpt'
+            ? `<div class="pp-jlpt-level-grid" data-testid="pp-jlpt-level-grid">
+                 ${jlptLevels
+                   .map((lv) => {
+                     const isSel = lv.level === activeTrackLevel;
+                     return `
+                       <button type="button"
+                         class="parent-grade-card pp-jlpt-level-card ${isSel ? 'active' : ''}"
+                         data-action="pp-select-track-level"
+                         data-track-id="jlpt"
+                         data-level="${escapeHtml(lv.level)}"
+                         data-testid="pp-jlpt-level-btn-${escapeHtml(lv.level)}"
+                         aria-pressed="${isSel ? 'true' : 'false'}">
+                         <div class="parent-grade-top">
+                           <span class="parent-grade-short">${escapeHtml(lv.shortEn)}</span>
+                           <span class="parent-grade-count">${lv.kanjiCount}${en ? ' kanji' : '字'}</span>
+                         </div>
+                         <div class="parent-grade-label">${escapeHtml(en ? lv.labelEn : lv.labelJa)}</div>
+                         <div class="pp-jlpt-level-desc">${escapeHtml(en ? lv.descriptionEn : lv.descriptionJa)}</div>
+                         <div class="parent-grade-meta">
+                           <span>${isSel ? `${renderAppIcon('check', { size: 15 })} ${en ? 'Active' : '選択中'}` : en ? 'Select' : 'えらぶ'}</span>
+                         </div>
+                       </button>`;
+                   })
+                   .join('')}
+               </div>`
+            : `<div class="parent-grade-grid">
+                 ${payload.grades
+                   .map(
+                     (g) => `
+                   <button type="button"
+                     class="parent-grade-card ${g.grade === activeGrade ? 'active' : ''}"
+                     data-action="pp-select-grade"
+                     data-grade="${g.grade}"
+                     data-testid="pp-grade-btn-${g.grade}"
+                     aria-pressed="${g.grade === activeGrade ? 'true' : 'false'}">
+                     <div class="parent-grade-top">
+                       <span class="parent-grade-short">${escapeHtml(formatGradeShort(g.grade, uiLang))}</span>
+                       <span class="parent-grade-count">${g.mextKanjiCount}${en ? ' kanji' : '字'}</span>
+                     </div>
+                     <div class="parent-grade-label">${escapeHtml(formatGradeLabel(g.grade, uiLang))}</div>
+                     <div class="parent-grade-meta">
+                       <span>${g.grade === activeGrade ? `${renderAppIcon('check', { size: 15 })} ${en ? 'Active' : '選択中'}` : en ? 'Select' : 'えらぶ'}</span>
+                       ${g.bankActiveCount > 0 ? `<span class="parent-grade-bank">${renderAppIcon('star', { size: 14 })} ${g.bankActiveCount}</span>` : ''}
+                     </div>
+                   </button>`
+                   )
+                   .join('')}
+               </div>`
+        }
+        <div class="pp-en-hint-row">
+          <div>
+            <strong>${en ? 'English Meaning Gloss on Study Cards' : '問題カードに英語の意味ヒントを常時表示'}</strong>
+            <small>${
+              en
+                ? 'Shows a subtle English meaning line on Kid cards to help overseas families study together.'
+                : '海外育ちのお子さま向けに、問題カード上に英語の意味（例：Meaning: mountain）を小さく表示します。'
+            }</small>
+          </div>
+          <button type="button"
+            class="btn ${showEnglishHintOnCard ? 'btn-primary' : ''}"
+            data-action="pp-toggle-en-card-hint"
+            data-testid="pp-toggle-en-card-hint"
+            aria-pressed="${showEnglishHintOnCard ? 'true' : 'false'}">
+            ${
+              showEnglishHintOnCard
+                ? `${renderAppIcon('check', { size: 16 })} ${en ? 'English Gloss: ON' : '英語ヒント常時表示：オン'}`
+                : en
+                  ? 'English Gloss: OFF'
+                  : '英語ヒント常時表示：オフ'
+            }
+          </button>
+        </div>
       </div>
     </div>
 
@@ -1033,11 +1187,23 @@ function renderSettingsTab(payload) {
       <div class="pp-setting-rows">
         <div class="pp-setting-row">
           <div class="pp-setting-info">
-            <strong>${en ? 'Lower-Grade Review Mix' : '下の学年の復習ミックス'}</strong>
+            <strong>${
+              activeTrack === 'jlpt'
+                ? en
+                  ? 'Prior-Level Review Mix'
+                  : '前レベルの復習ミックス'
+                : en
+                  ? 'Lower-Grade Review Mix'
+                  : '下の学年の復習ミックス'
+            }</strong>
             <small>${
-              en
-                ? 'For Grade 2 and above, mixes in kanji from earlier grades (e.g. G1–G2 in Grade 3) for steady retention.'
-                : '小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題します。'
+              activeTrack === 'jlpt'
+                ? en
+                  ? 'For JLPT N4 and above, mixes in kanji from earlier levels (e.g. N5 in N4) for steady retention.'
+                  : 'JLPT N4以上では、前のレベル（例：N4ならN5）の漢字・単語もバランスよく混ぜて出題します。'
+                : en
+                  ? 'For Grade 2 and above, mixes in kanji from earlier grades (e.g. G1–G2 in Grade 3) for steady retention.'
+                  : '小2以上では、これまでの学年（例：小3なら小2・小1）の漢字・単語もバランスよく混ぜて出題します。'
             }</small>
           </div>
           <div class="pp-setting-controls">
@@ -1045,7 +1211,15 @@ function renderSettingsTab(payload) {
               ${
                 includeLowerGrades
                   ? `${renderAppIcon('repeat', { size: 18 })} ${en ? 'Review Mix: ON' : '復習ミックス：オン'}`
-                  : `${renderAppIcon('book', { size: 18 })} ${en ? 'Selected Grade Only (Turn ON)' : '選択学年のみ（オンにする）'}`
+                  : `${renderAppIcon('book', { size: 18 })} ${
+                      activeTrack === 'jlpt'
+                        ? en
+                          ? 'Selected Level Only (Turn ON)'
+                          : '選択レベルのみ（オンにする）'
+                        : en
+                          ? 'Selected Grade Only (Turn ON)'
+                          : '選択学年のみ（オンにする）'
+                    }`
               }
             </button>
           </div>
@@ -1640,22 +1814,52 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
 
   let bodyHtml = '';
   if (activeTab === 'kanji') {
+    const activeKanjiTrack = kanjiViewTrack || payload.preferences?.learningTrack || 'mext-elem';
+    const isJlptKanjiView = activeKanjiTrack === 'jlpt' && payload.trackKanjiCoverage?.jlpt;
+    const activeCoverage = isJlptKanjiView ? payload.trackKanjiCoverage.jlpt : cov;
+    const otherTrackId = isJlptKanjiView ? 'mext-elem' : 'jlpt';
     bodyHtml = `
       <div class="pp-card">
-        <div style="margin-bottom:10px;">
-          <h2 style="margin:0;">${renderAppIcon('book', { size: 22 })} ${
-            en
-              ? 'MEXT Kanji List · On/Kun Mastery & Needs-Review Map'
-              : '学年別 必修漢字リスト・音訓習得＆にがてカルテ'
-          }</h2>
-          <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${
-            en
-              ? 'Track all 1,026 official MEXT elementary kanji across On-yomi, Kun-yomi, and Writing — with Needs Review, In Progress, and Fully Mastered categories plus English meanings.'
-              : '文部科学省2020年度版 全1,026字の出題進捗・音読み／訓読み／書き別の習得途中・完全習得・にがて状況を確認できます。'
-          }</p>
+        <div class="pk-card-header-row" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:10px;">
+          <div>
+            <h2 style="margin:0;">${renderAppIcon('book', { size: 22 })} ${
+              isJlptKanjiView
+                ? en
+                  ? 'JLPT Kanji List · On/Kun Mastery & Needs-Review Map'
+                  : 'JLPT レベル別 漢字リスト・音訓習得＆にがてカルテ'
+                : en
+                  ? 'MEXT Kanji List · On/Kun Mastery & Needs-Review Map'
+                  : '学年別 必修漢字リスト・音訓習得＆にがてカルテ'
+            }</h2>
+            <p style="margin:2px 0 0;font-size:12.5px;color:#475569;">${
+              isJlptKanjiView
+                ? en
+                  ? 'Track JLPT N5–N2 mastery across On-yomi, Kun-yomi, and Writing (mastered kanji automatically sync with MEXT grades).'
+                  : 'JLPT N5〜N2 の出題進捗・音読み／訓読み／書き別の習得状況を確認できます（小学校コースと習得状況は自動共有されます）。'
+                : en
+                  ? 'Track all 1,026 official MEXT elementary kanji across On-yomi, Kun-yomi, and Writing — with Needs Review, In Progress, and Fully Mastered categories plus English meanings.'
+                  : '文部科学省2020年度版 全1,026字の出題進捗・音読み／訓読み／書き別の習得途中・完全習得・にがて状況を確認できます。'
+            }</p>
+          </div>
+          <button type="button"
+            class="mini-btn pk-track-peek-btn"
+            data-action="pp-switch-kanji-track"
+            data-track-id="${otherTrackId}"
+            data-testid="pp-kanji-track-toggle">
+            ${
+              isJlptKanjiView
+                ? en
+                  ? '🇯🇵 View MEXT Grades ⇄'
+                  : '🇯🇵 小学校コースを見る ⇄'
+                : en
+                  ? '🌍 View JLPT N5–N2 ⇄'
+                  : '🌍 JLPTコースを見る ⇄'
+            }
+          </button>
         </div>
-        ${renderParentKanjiCoverageView(cov, {
+        ${renderParentKanjiCoverageView(activeCoverage, {
           activeGrade: kanjiGrade,
+          activeLevel: kanjiViewLevel,
           filter: kanjiFilter,
           searchQuery: kanjiSearchQuery,
           layout: DEFAULT_PARENT_KANJI_LAYOUT,
@@ -1730,13 +1934,25 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
       </div>
     </header>`;
 
+  const isJlptNav = payload.preferences?.learningTrack === 'jlpt';
+  const navTrackBadgeEn = isJlptNav
+    ? `JLPT ${payload.preferences?.trackLevel || 'N5'}`
+    : formatGradeShort(payload.preferences?.grade || 1, 'en');
+  const navTrackBadgeJa = isJlptNav
+    ? `JLPT ${payload.preferences?.trackLevel || 'N5'}`
+    : `小${payload.preferences?.grade || 1}`;
+  const navWeakCount =
+    isJlptNav && payload.trackKanjiCoverage?.jlpt
+      ? payload.trackKanjiCoverage.jlpt.totals.weakCount
+      : cov.totals.weakCount;
+
   rootEl.innerHTML = `
     ${headerHtml}
 
     <nav class="pp-nav-tabs" role="tablist" aria-label="${en ? 'Parent Portal Menu' : '保護者専用ポータルメニュー'}">
       <button type="button" role="tab" tabindex="${activeTab === 'settings' ? '0' : '-1'}" aria-selected="${activeTab === 'settings' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'settings' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="settings" data-testid="pp-tab-settings">
-        <span>${renderAppIcon('settings', { size: 18 })} ${en ? 'Grade & Settings' : '学年・設定'}</span>
-        <small>${en ? `${formatGradeShort(payload.preferences?.grade || 1, 'en')} · Preferences` : `小${payload.preferences?.grade || 1}・環境設定`}</small>
+        <span>${renderAppIcon('settings', { size: 18 })} ${en ? (isJlptNav ? 'Course & Settings' : 'Grade & Settings') : isJlptNav ? 'コース・設定' : '学年・設定'}</span>
+        <small>${escapeHtml(en ? `${navTrackBadgeEn} · Preferences` : `${navTrackBadgeJa}・環境設定`)}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'progress' ? '0' : '-1'}" aria-selected="${activeTab === 'progress' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="progress" data-testid="pp-tab-progress">
         <span>${renderAppIcon('chart', { size: 18 })} ${en ? 'Progress' : '学習進捗'}</span>
@@ -1744,7 +1960,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'kanji' ? '0' : '-1'}" aria-selected="${activeTab === 'kanji' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'kanji' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="kanji" data-testid="pp-tab-kanji">
         <span>${renderAppIcon('book', { size: 18 })} ${en ? 'Kanji List' : '漢字リスト'}</span>
-        <small>${en ? `Weak ${cov.totals.weakCount} / 1,026` : `にがて ${cov.totals.weakCount}字 / 全1,026字`}</small>
+        <small>${en ? `Weak ${navWeakCount} / 1,026` : `にがて ${navWeakCount}字 / 全1,026字`}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'rewards' ? '0' : '-1'}" aria-selected="${activeTab === 'rewards' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'rewards' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="rewards" data-testid="pp-tab-rewards">
         <span>${renderAppIcon('gift', { size: 18 })} ${en ? 'Rewards' : 'ごほうび交換'}</span>
@@ -1843,7 +2059,12 @@ function updateKanjiGridInPlace() {
   const gridEl = rootEl?.querySelector('[data-testid="pk-kanji-grid"]');
   if (!gridEl || !stateStore) return;
   const payload = buildSduiPayload(stateStore.getState(), { includeKanjiCoverage: true });
-  const gradeData = payload.kanjiCoverage?.byGrade?.[kanjiGrade] || payload.kanjiCoverage?.byGrade?.[1];
+  const activeKanjiTrack = kanjiViewTrack || payload.preferences?.learningTrack || 'mext-elem';
+  const gradeData =
+    activeKanjiTrack === 'jlpt' && payload.trackKanjiCoverage?.jlpt
+      ? payload.trackKanjiCoverage.jlpt.byLevel?.[kanjiViewLevel] ||
+        payload.trackKanjiCoverage.jlpt.byLevel?.N5
+      : payload.kanjiCoverage?.byGrade?.[kanjiGrade] || payload.kanjiCoverage?.byGrade?.[1];
   if (!gradeData) return;
   gridEl.innerHTML = renderKanjiTileGridInner(gradeData, {
     filter: kanjiFilter,
@@ -1946,7 +2167,21 @@ function wireEvents() {
 
   rootEl.querySelectorAll('[data-action="jump-kanji-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      kanjiViewTrack = 'mext-elem';
       kanjiGrade = Number(btn.dataset.grade) || 1;
+      kanjiFilter = 'all';
+      kanjiSearchQuery = '';
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
+      activeTab = 'kanji';
+      render({ preserveScroll: false });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="jump-kanji-level"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      kanjiViewTrack = 'jlpt';
+      kanjiViewLevel = btn.dataset.level || 'N5';
       kanjiFilter = 'all';
       kanjiSearchQuery = '';
       selectedKanjiChar = null;
@@ -1958,7 +2193,13 @@ function wireEvents() {
 
   rootEl.querySelectorAll('[data-action="jump-kanji-char"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      kanjiGrade = Number(btn.dataset.grade) || 1;
+      const tr = btn.dataset.trackId === 'jlpt' ? 'jlpt' : 'mext-elem';
+      kanjiViewTrack = tr;
+      if (tr === 'jlpt') {
+        kanjiViewLevel = btn.dataset.level || kanjiViewLevel || 'N5';
+      } else {
+        kanjiGrade = Number(btn.dataset.grade) || 1;
+      }
       kanjiFilter = 'weak';
       kanjiSearchQuery = '';
       selectedKanjiChar = btn.dataset.char || null;
@@ -1971,12 +2212,33 @@ function wireEvents() {
 
   rootEl.querySelectorAll('[data-action="pk-select-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      kanjiViewTrack = 'mext-elem';
       kanjiGrade = Number(btn.dataset.grade) || 1;
       kanjiSearchQuery = '';
       selectedKanjiChar = null;
       selectedKanjiSection = null;
       render();
     });
+  });
+
+  rootEl.querySelectorAll('[data-action="pk-select-level"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      kanjiViewTrack = 'jlpt';
+      kanjiViewLevel = btn.dataset.level || 'N5';
+      kanjiSearchQuery = '';
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
+      render();
+    });
+  });
+
+  rootEl.querySelector('[data-action="pp-switch-kanji-track"]')?.addEventListener('click', (e) => {
+    const nextTrack = e.currentTarget.dataset.trackId === 'jlpt' ? 'jlpt' : 'mext-elem';
+    kanjiViewTrack = nextTrack;
+    kanjiSearchQuery = '';
+    selectedKanjiChar = null;
+    selectedKanjiSection = null;
+    render();
   });
 
   rootEl.querySelectorAll('[data-action="pk-filter"]').forEach((btn) => {
@@ -2117,9 +2379,74 @@ function wireEvents() {
     render();
   });
 
+  rootEl.querySelectorAll('[data-action="pp-select-track"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const trackId = btn.dataset.trackId === 'jlpt' ? 'jlpt' : 'mext-elem';
+      const curState = stateStore.getState();
+      const targetLevel =
+        trackId === 'jlpt'
+          ? curState?.learningTrack === 'jlpt' && curState?.trackLevel
+            ? curState.trackLevel
+            : kanjiViewLevel || 'N5'
+          : String(curState?.grade || kanjiGrade || 1);
+      kanjiViewTrack = trackId;
+      if (trackId === 'jlpt') kanjiViewLevel = targetLevel;
+      else kanjiGrade = Number(targetLevel) || 1;
+      kanjiSearchQuery = '';
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
+      dispatchParentCommand(
+        'select_learning_track',
+        { trackId, level: targetLevel },
+        isEn()
+          ? trackId === 'jlpt'
+            ? `Switched to JLPT ${targetLevel} Track (synced to Kid's Study App).`
+            : `Switched to MEXT Grade ${targetLevel} (synced to Kid's Study App).`
+          : trackId === 'jlpt'
+            ? `JLPT ${targetLevel} コースに切り替えました（学習画面に反映済み）。`
+            : `日本の小学校（小学${targetLevel}年生）に切り替えました（学習画面に反映済み）。`
+      );
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pp-select-track-level"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const trackId = btn.dataset.trackId === 'jlpt' ? 'jlpt' : 'mext-elem';
+      const lv = btn.dataset.level || 'N5';
+      kanjiViewTrack = trackId;
+      kanjiViewLevel = lv;
+      kanjiSearchQuery = '';
+      selectedKanjiChar = null;
+      selectedKanjiSection = null;
+      dispatchParentCommand(
+        'select_learning_track',
+        { trackId, level: lv },
+        isEn()
+          ? `Switched to JLPT ${lv} (synced to Kid's Study App).`
+          : `JLPT ${lv} に変更しました（学習画面に反映済み）。`
+      );
+    });
+  });
+
+  rootEl.querySelector('[data-action="pp-toggle-en-card-hint"]')?.addEventListener('click', () => {
+    const cur = Boolean(stateStore.getState()?.showEnglishHintOnCard);
+    dispatchParentCommand(
+      'set_english_card_hint',
+      { enabled: !cur },
+      isEn()
+        ? !cur
+          ? 'English meaning gloss turned ON for Kid cards.'
+          : 'English meaning gloss turned OFF for Kid cards.'
+        : !cur
+          ? '問題カードの英語ヒント常時表示をオンにしました。'
+          : '問題カードの英語ヒント常時表示をオフにしました。'
+    );
+  });
+
   rootEl.querySelectorAll('[data-action="pp-select-grade"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const g = Number(btn.dataset.grade);
+      kanjiViewTrack = 'mext-elem';
       kanjiGrade = g;
       kanjiSearchQuery = '';
       selectedKanjiChar = null;
@@ -2344,9 +2671,16 @@ async function initAuthorizedPortal() {
       syncUpdatedAtIso = updatedAt || new Date().toISOString();
     },
   });
-  kanjiGrade = stateStore.getState()?.grade || 1;
+  const syncKanjiCursorFromState = () => {
+    const st = stateStore.getState();
+    kanjiGrade = st?.grade || 1;
+    if (st?.learningTrack === 'jlpt' && st?.trackLevel) {
+      kanjiViewLevel = st.trackLevel;
+    }
+  };
+  syncKanjiCursorFromState();
   await Promise.all([pullSharedLearnerSync(), fetchUiPreferences()]);
-  kanjiGrade = stateStore.getState()?.grade || 1;
+  syncKanjiCursorFromState();
   render();
 
   if (!listenersBound) {

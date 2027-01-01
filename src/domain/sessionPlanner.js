@@ -13,6 +13,14 @@
 
 import { clampElementaryGrade, getItemById, getItemsForGrade } from './curriculum.js';
 import {
+  DEFAULT_LEARNING_TRACK,
+  getEffectiveFuriganaGradeForTrack,
+  getItemsForTrackLevel,
+  getPriorTrackLevels,
+  sanitizeLearningTrack,
+  sanitizeTrackLevel,
+} from './learningTracks.js';
+import {
   buildSessionSequenceSignature,
   buildSessionSignature,
   ensureDailyProgressForDate,
@@ -157,23 +165,14 @@ function orderComponentsForVariant(components, variantBase) {
   return rotated;
 }
 
-/**
- * Deterministically partitions a grade's curriculum items into two balanced halves
- * (`setA` and `setB`) that share ZERO target kanji characters for the given `variant`.
- *
- * Variant 0 = standard A/B, Variant 1 = flipped B/A (0 step-key overlap with Variant 0),
- * Variant 2 = mixed C/D, Variant 3 = flipped D/C (0 step-key overlap with Variant 2).
- */
-export function partitionGradeItemsVariant(
-  grade,
+function partitionItemPoolVariant(
+  items,
   { variant = 0, splitFlipped = false, poolStep = null } = {}
 ) {
-  const safeGrade = clampElementaryGrade(grade);
   const safeVariant = Number.isInteger(variant) && variant >= 0 ? variant : 0;
   const variantBase = Math.floor(safeVariant / 2);
   const effectiveFlipped = safeVariant % 2 === 1 ? !splitFlipped : Boolean(splitFlipped);
 
-  const items = getItemsForGrade(safeGrade);
   const n = items.length;
   let setA = [];
   let setB = [];
@@ -216,9 +215,7 @@ export function partitionGradeItemsVariant(
     setA = setAIndices.map((i) => core[i]);
     setB = setBIndices.map((i) => core[i]);
   } else {
-    // Variant 2+ rotates cleanly across the full expanded grade pool (6 + 6 = 12, 0 cross-half kanji overlap).
-    // Pass 1 avoids repeating kanji within the SAME half too (no 5x 月 clustering);
-    // Pass 2 only allows same-half reuse if needed to fill both halves to 6 items.
+    // Variant 2+ rotates cleanly across the full expanded pool (6 + 6 = 12, 0 cross-half kanji overlap).
     const step =
       Number.isInteger(poolStep) && poolStep > 0 ? poolStep : MAX_ITEMS_PER_HALF * 2;
     const startOffset = (variantBase * step) % n;
@@ -274,9 +271,157 @@ export function partitionGradeItemsVariant(
   const overlapKanji = [...readingKanjiSet].filter((ch) => writingKanjiSet.has(ch));
 
   return {
-    grade: safeGrade,
     variant: safeVariant,
     splitFlipped: effectiveFlipped,
+    readingItems,
+    writingItems,
+    readingKanji: [...readingKanjiSet],
+    writingKanji: [...writingKanjiSet],
+    overlapKanji,
+  };
+}
+
+/**
+ * Deterministically partitions a grade's curriculum items into two balanced halves
+ * (`setA` and `setB`) that share ZERO target kanji characters for the given `variant`.
+ */
+export function partitionGradeItemsVariant(
+  grade,
+  { variant = 0, splitFlipped = false, poolStep = null } = {}
+) {
+  const safeGrade = clampElementaryGrade(grade);
+  const res = partitionItemPoolVariant(getItemsForGrade(safeGrade), {
+    variant,
+    splitFlipped,
+    poolStep,
+  });
+  return {
+    grade: safeGrade,
+    ...res,
+  };
+}
+
+/**
+ * Track-aware zero-overlap session partitioner (supports both `mext-elem` and `jlpt`).
+ * Delegates directly to `partitionCumulativeGradeItemsVariant` for `mext-elem` so existing
+ * MEXT elementary behavior is 100% unchanged.
+ */
+export function partitionTrackItemsVariant({
+  trackId = DEFAULT_LEARNING_TRACK,
+  level = '1',
+  variant = 0,
+  splitFlipped = false,
+  includeLowerGrades = true,
+} = {}) {
+  const safeTrack = sanitizeLearningTrack(trackId);
+  const safeLevel = sanitizeTrackLevel(safeTrack, level);
+  if (safeTrack === 'mext-elem') {
+    const res = partitionCumulativeGradeItemsVariant(Number(safeLevel), {
+      variant,
+      splitFlipped,
+      includeLowerGrades,
+    });
+    return { trackId: 'mext-elem', level: safeLevel, ...res };
+  }
+
+  const safeVariant = Number.isInteger(variant) && variant >= 0 ? variant : 0;
+  const currentItems = getItemsForTrackLevel('jlpt', safeLevel);
+  const priorLevels = includeLowerGrades ? getPriorTrackLevels('jlpt', safeLevel) : [];
+
+  if (priorLevels.length === 0) {
+    const res = partitionItemPoolVariant(currentItems, { variant: safeVariant, splitFlipped });
+    return {
+      trackId: 'jlpt',
+      level: safeLevel,
+      grade: getEffectiveFuriganaGradeForTrack('jlpt', safeLevel),
+      includeLowerGrades: false,
+      ...res,
+    };
+  }
+
+  const variantBase = Math.floor(safeVariant / 2);
+  const effectiveFlipped = safeVariant % 2 === 1 ? !splitFlipped : Boolean(splitFlipped);
+  const lowerPerHalf = priorLevels.length >= 2 ? 3 : 2;
+  const curPerHalf = Math.max(1, MAX_ITEMS_PER_HALF - lowerPerHalf);
+  const baseSplit = partitionItemPoolVariant(currentItems, {
+    variant: variantBase * 2,
+    splitFlipped: false,
+    poolStep: currentItems.length > MAX_ITEMS_PER_HALF * 2 ? curPerHalf * 2 : null,
+  });
+
+  const setA = baseSplit.readingItems.slice(0, curPerHalf);
+  const setB = baseSplit.writingItems.slice(0, curPerHalf);
+  const usedIds = new Set([...setA, ...setB].map((it) => it.id));
+  const setAKanji = new Set();
+  const setBKanji = new Set();
+  for (const it of setA) for (const ch of getItemAllTargetKanji(it)) setAKanji.add(ch);
+  for (const it of setB) for (const ch of getItemAllTargetKanji(it)) setBKanji.add(ch);
+
+  const pickDisjointFromPrior = (priorLv, oppositeKanjiSet, slotOffset) => {
+    const pool = getItemsForTrackLevel('jlpt', priorLv);
+    if (pool.length === 0) return null;
+    const start = ((slotOffset % pool.length) + pool.length) % pool.length;
+    for (let i = 0; i < pool.length; i += 1) {
+      const cand = pool[(start + i) % pool.length];
+      if (usedIds.has(cand.id)) continue;
+      if (getItemAllTargetKanji(cand).some((ch) => oppositeKanjiSet.has(ch))) continue;
+      return cand;
+    }
+    return null;
+  };
+
+  for (let slot = 0; slot < lowerPerHalf; slot += 1) {
+    const lvA = priorLevels[(slot + variantBase) % priorLevels.length];
+    const candA =
+      pickDisjointFromPrior(lvA, setBKanji, variantBase * 3 + slot * 2) ||
+      priorLevels.map((lv) => pickDisjointFromPrior(lv, setBKanji, variantBase * 3 + slot * 2)).find(Boolean);
+    if (candA) {
+      setA.push(candA);
+      usedIds.add(candA.id);
+      for (const ch of getItemAllTargetKanji(candA)) setAKanji.add(ch);
+    }
+
+    const lvB = priorLevels[(slot + variantBase) % priorLevels.length];
+    const candB =
+      pickDisjointFromPrior(lvB, setAKanji, variantBase * 3 + slot * 2 + 1) ||
+      priorLevels.map((lv) => pickDisjointFromPrior(lv, setAKanji, variantBase * 3 + slot * 2 + 1)).find(Boolean);
+    if (candB) {
+      setB.push(candB);
+      usedIds.add(candB.id);
+      for (const ch of getItemAllTargetKanji(candB)) setBKanji.add(ch);
+    }
+  }
+
+  for (const it of baseSplit.readingItems) {
+    if (setA.length >= MAX_ITEMS_PER_HALF) break;
+    if (usedIds.has(it.id)) continue;
+    if (getItemAllTargetKanji(it).some((ch) => setBKanji.has(ch))) continue;
+    setA.push(it);
+    usedIds.add(it.id);
+    for (const ch of getItemAllTargetKanji(it)) setAKanji.add(ch);
+  }
+  for (const it of baseSplit.writingItems) {
+    if (setB.length >= MAX_ITEMS_PER_HALF) break;
+    if (usedIds.has(it.id)) continue;
+    if (getItemAllTargetKanji(it).some((ch) => setAKanji.has(ch))) continue;
+    setB.push(it);
+    usedIds.add(it.id);
+    for (const ch of getItemAllTargetKanji(it)) setBKanji.add(ch);
+  }
+
+  const readingItems = effectiveFlipped ? setB : setA;
+  const writingItems = effectiveFlipped ? setA : setB;
+  const readingKanjiSet = effectiveFlipped ? setBKanji : setAKanji;
+  const writingKanjiSet = effectiveFlipped ? setAKanji : setBKanji;
+  const overlapKanji = [...readingKanjiSet].filter((ch) => writingKanjiSet.has(ch));
+
+  return {
+    trackId: 'jlpt',
+    level: safeLevel,
+    grade: getEffectiveFuriganaGradeForTrack('jlpt', safeLevel),
+    variant: safeVariant,
+    splitFlipped: effectiveFlipped,
+    includeLowerGrades: true,
     readingItems,
     writingItems,
     readingKanji: [...readingKanjiSet],
@@ -691,6 +836,8 @@ export function buildCurriculumSessionSteps({
  */
 export function selectFreshCurriculumPlan({
   grade,
+  learningTrack = DEFAULT_LEARNING_TRACK,
+  trackLevel = null,
   sessionOrder = DEFAULT_CHAINED_SESSION_ORDER,
   splitFlipped = false,
   includeLowerGrades = true,
@@ -705,6 +852,9 @@ export function selectFreshCurriculumPlan({
   shuffleSeed = '',
 } = {}) {
   const safeGrade = clampElementaryGrade(grade);
+  const safeTrack = sanitizeLearningTrack(learningTrack);
+  const safeLevel = sanitizeTrackLevel(safeTrack, trackLevel ?? String(safeGrade), safeGrade);
+  const seedScope = safeTrack === 'mext-elem' ? String(safeGrade) : `${safeTrack}:${safeLevel}`;
   const safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
   const daily = ensureDailyProgressForDate(dailyProgress, todayDateKey);
   const blockedSigSet = new Set([
@@ -722,9 +872,19 @@ export function selectFreshCurriculumPlan({
     Array.isArray(historicalStepKeys) ? historicalStepKeys.filter((k) => typeof k === 'string' && k) : []
   );
 
+  const trackPoolItems = getItemsForTrackLevel(safeTrack, safeLevel);
+  const makeSplit = (variant) =>
+    partitionTrackItemsVariant({
+      trackId: safeTrack,
+      level: safeLevel,
+      variant,
+      splitFlipped: false,
+      includeLowerGrades,
+    });
+
   if (safeOrder === 'reading_only' || safeOrder === 'writing_only') {
     const mode = safeOrder === 'writing_only' ? 'writing' : 'reading';
-    const items = getItemsForGrade(safeGrade);
+    const items = trackPoolItems;
     const shouldRotateSingle = Boolean(forceRefresh || blockedSigSet.size > 0);
     const hasCompletedPriorSingleSession =
       historicalStepSet.size >= Math.min(DEFAULT_STANDALONE_SESSION_SIZE, items.length);
@@ -757,20 +917,16 @@ export function selectFreshCurriculumPlan({
 
   // Prefer deterministic exact variant when no refresh requested, nothing completed/excluded today,
   // and no prior-day studied steps exist yet (fresh learner always starts on Set 1 / Variant 0).
-  const poolSize = getItemsForGrade(safeGrade).length;
+  const poolSize = trackPoolItems.length;
   const hasUnseenExpansion = poolSize > MAX_ITEMS_PER_HALF * 2 && historicalStepSet.size > 0;
   if (!forceRefresh && blockedSigSet.size === 0 && !hasUnseenExpansion) {
     const variant = splitFlipped ? 1 : 0;
-    const split = partitionCumulativeGradeItemsVariant(safeGrade, {
-      variant,
-      splitFlipped: false,
-      includeLowerGrades,
-    });
+    const split = makeSplit(variant);
     let readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
     let writingSteps = split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
     if (shuffle) {
-      readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:${variant}:${shuffleSeed}`);
-      writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:${variant}:${shuffleSeed}`);
+      readingSteps = seededShuffleList(readingSteps, `${seedScope}:cr:${variant}:${shuffleSeed}`);
+      writingSteps = seededShuffleList(writingSteps, `${seedScope}:cw:${variant}:${shuffleSeed}`);
     }
     const queueSteps = chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
     return {
@@ -793,11 +949,7 @@ export function selectFreshCurriculumPlan({
   const seenLocal = new Set();
 
   for (let v = 0; v < MAX_VARIANTS; v += 1) {
-    const split = partitionCumulativeGradeItemsVariant(safeGrade, {
-      variant: v,
-      splitFlipped: false,
-      includeLowerGrades,
-    });
+    const split = makeSplit(v);
     const rawSteps = [
       ...split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' })),
       ...split.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' })),
@@ -840,25 +992,19 @@ export function selectFreshCurriculumPlan({
   }
 
   const chosenVariant = best ? best.variant : daily.setIndex % MAX_VARIANTS;
-  const chosenSplit = best
-    ? best.split
-    : partitionCumulativeGradeItemsVariant(safeGrade, {
-        variant: chosenVariant,
-        splitFlipped: false,
-        includeLowerGrades,
-      });
+  const chosenSplit = best ? best.split : makeSplit(chosenVariant);
   let readingSteps = chosenSplit.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
   let writingSteps = chosenSplit.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
 
   if (shuffle) {
-    readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:${chosenVariant}:${shuffleSeed}`);
-    writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:${chosenVariant}:${shuffleSeed}`);
+    readingSteps = seededShuffleList(readingSteps, `${seedScope}:cr:${chosenVariant}:${shuffleSeed}`);
+    writingSteps = seededShuffleList(writingSteps, `${seedScope}:cw:${chosenVariant}:${shuffleSeed}`);
   }
   let queueSteps = chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
   let seqSig = buildSessionSequenceSignature(queueSteps);
   if (!best && blockedSeqSigSet.has(seqSig)) {
-    readingSteps = seededShuffleList(readingSteps, `${safeGrade}:cr:fb:${daily.setIndex}:${shuffleSeed}`);
-    writingSteps = seededShuffleList(writingSteps, `${safeGrade}:cw:fb:${daily.setIndex}:${shuffleSeed}`);
+    readingSteps = seededShuffleList(readingSteps, `${seedScope}:cr:fb:${daily.setIndex}:${shuffleSeed}`);
+    writingSteps = seededShuffleList(writingSteps, `${seedScope}:cw:fb:${daily.setIndex}:${shuffleSeed}`);
     queueSteps = chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
     seqSig = buildSessionSequenceSignature(queueSteps);
   }

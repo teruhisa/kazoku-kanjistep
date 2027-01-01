@@ -23,7 +23,17 @@ import {
 } from './sessionEngine.js';
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
 import { buildCompanionPayload, resolveCompletionTier } from './companionPresenter.js';
-import { buildKanjiCoverage } from './kanjiCoverage.js';
+import { buildKanjiCoverage, buildTrackKanjiCoverage } from './kanjiCoverage.js';
+import {
+  formatTrackLevelBadge,
+  getAllLearningTracks,
+  getAllTrackLevelSummaries,
+  getEffectiveFuriganaGradeForTrack,
+  getTrackDefinition,
+  getTrackLevelSummary,
+  sanitizeLearningTrack,
+  sanitizeTrackLevel,
+} from './learningTracks.js';
 import { stripFuriganaAnnotations, toPureKanaReading } from './uiFurigana.js';
 import {
   AVAILABLE_SESSION_ORDERS,
@@ -32,6 +42,7 @@ import {
   isChainedSessionOrder,
   partitionCumulativeGradeItemsVariant,
   partitionGradeItemsDisjoint,
+  partitionTrackItemsVariant,
   selectFreshCurriculumPlan,
 } from './sessionPlanner.js';
 import {
@@ -68,6 +79,17 @@ export function buildSduiPayload(
   state,
   { todayDateKey = toLocalDateKey(), calendarYear = null, calendarMonth = null, includeKanjiCoverage = false } = {}
 ) {
+  const activeLearningTrack = sanitizeLearningTrack(state.learningTrack);
+  const activeTrackLevel = sanitizeTrackLevel(activeLearningTrack, state.trackLevel, state.grade);
+  const activeTrackDef = getTrackDefinition(activeLearningTrack);
+  const activeTrackLevelMeta = getTrackLevelSummary(activeLearningTrack, activeTrackLevel);
+  const showEnglishHintOnCard = Boolean(state.showEnglishHintOnCard);
+  const learningTracksCatalog = getAllLearningTracks().map((track) => ({
+    ...track,
+    active: track.id === activeLearningTrack,
+    levelSummaries: getAllTrackLevelSummaries(track.id),
+  }));
+
   const gradeMeta = getGradeSummary(state.grade);
   const allGrades = getAllGradeSummaries().map((g) => {
     const gradeBank = summarizeLearningBank(state.learningBank, g.grade);
@@ -107,7 +129,9 @@ export function buildSduiPayload(
     const effectiveGrade =
       session.source === 'reinforcement' || session.source === 'previous_review'
         ? item.grade
-        : state.grade;
+        : activeLearningTrack === 'jlpt'
+          ? getEffectiveFuriganaGradeForTrack(activeLearningTrack, activeTrackLevel)
+          : state.grade;
 
     const tokenized = tokenizeSentenceForGrade(sentenceRaw, {
       learnerGrade: effectiveGrade,
@@ -143,6 +167,7 @@ export function buildSduiPayload(
       vocab: item.vocab,
       reading: item.reading,
       vocabMeaningEn: item.vocabMeaningEn,
+      showEnglishHintOnCard,
       targetSurface: activeTarget.targetSurface,
       targetReading: activeTarget.targetReading,
       targetMeaningEn: activeTarget.targetMeaningEn,
@@ -288,7 +313,9 @@ export function buildSduiPayload(
   }));
 
   const includeLowerGrades = state.includeLowerGrades !== false;
-  const splitMeta = partitionCumulativeGradeItemsVariant(state.grade, {
+  const splitMeta = partitionTrackItemsVariant({
+    trackId: activeLearningTrack,
+    level: activeTrackLevel,
     variant: splitFlipped ? 1 : 0,
     splitFlipped: false,
     includeLowerGrades,
@@ -340,6 +367,8 @@ export function buildSduiPayload(
     : [];
   const nextCurriculumPlan = selectFreshCurriculumPlan({
     grade: state.grade,
+    learningTrack: activeLearningTrack,
+    trackLevel: activeTrackLevel,
     sessionOrder: DEFAULT_CHAINED_SESSION_ORDER,
     splitFlipped: state.splitFlipped,
     includeLowerGrades,
@@ -406,12 +435,28 @@ export function buildSduiPayload(
     ctaLabelEn = `Start Session (${dailySessions.nextSetLabelJa})`;
   }
 
-  const lowerGradeRangeJa =
-    state.grade === 2 ? '小1' : state.grade >= 3 ? `小1〜${state.grade - 1}` : '';
-  const modeNoteJaAnnotated =
-    includeLowerGrades && lowerGradeRangeJa
-      ? `小${state.grade}＋${lowerGradeRangeJa}の ふくしゅうを {読|よ}みと{書|か}きで こうごに れんしゅうするよ！`
-      : '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）';
+  let modeNoteJaAnnotated;
+  if (activeLearningTrack === 'jlpt') {
+    const priorJlptRangeJa =
+      activeTrackLevel === 'N4'
+        ? 'N5'
+        : activeTrackLevel === 'N3'
+          ? 'N5〜N4'
+          : activeTrackLevel === 'N2'
+            ? 'N5〜N3'
+            : '';
+    modeNoteJaAnnotated =
+      includeLowerGrades && priorJlptRangeJa
+        ? `JLPT ${activeTrackLevel}＋${priorJlptRangeJa}の ふくしゅうを {読|よ}みと{書|か}きで こうごに れんしゅうするよ！`
+        : `JLPT ${activeTrackLevel} の {読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）`;
+  } else {
+    const lowerGradeRangeJa =
+      state.grade === 2 ? '小1' : state.grade >= 3 ? `小1〜${state.grade - 1}` : '';
+    modeNoteJaAnnotated =
+      includeLowerGrades && lowerGradeRangeJa
+        ? `小${state.grade}＋${lowerGradeRangeJa}の ふくしゅうを {読|よ}みと{書|か}きで こうごに れんしゅうするよ！`
+        : '{読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）';
+  }
   const homeScreen = {
     active: activeView === 'home',
     includeLowerGrades,
@@ -469,24 +514,40 @@ export function buildSduiPayload(
           ? `れんしゅうリスト {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん）かんりょう！`
           : `れんしゅうリスト（${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}）{全|ぜん}${queueSteps.length}もん かんりょう！`;
     } else if (isChained && readingTotal > 0 && writingTotal > 0) {
-      const finishedGradeMeta =
-        session.source === 'curriculum' && Number.isInteger(session.grade)
-          ? getGradeSummary(session.grade)
-          : gradeMeta;
+      const finishedTrack = sanitizeLearningTrack(session.learningTrack ?? activeLearningTrack);
+      const finishedLevel = sanitizeTrackLevel(
+        finishedTrack,
+        session.trackLevel ?? activeTrackLevel,
+        session.grade ?? state.grade
+      );
+      const finishedMeta = getTrackLevelSummary(finishedTrack, finishedLevel);
       const finishedSplitMeta =
-        finishedGradeMeta.grade === splitMeta.grade
+        finishedTrack === activeLearningTrack && finishedLevel === activeTrackLevel
           ? splitMeta
-          : partitionGradeItemsDisjoint(finishedGradeMeta.grade, { splitFlipped });
+          : partitionTrackItemsVariant({
+              trackId: finishedTrack,
+              level: finishedLevel,
+              variant: splitFlipped ? 1 : 0,
+              splitFlipped: false,
+              includeLowerGrades,
+            });
       const overlapCount = finishedSplitMeta.overlapKanji.length;
-      completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, ${overlapCount} kanji overlap) for ${finishedGradeMeta.labelEn}.`;
-      completionSummaryJaAnnotated = `${finishedGradeMeta.grade}年生のもんだい {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん・かんじ かさなり ${overlapCount}{字|じ}）かんりょう！`;
+      const scopeEn = finishedTrack === 'jlpt' ? finishedMeta.labelEn : getGradeSummary(finishedMeta.grade).labelEn;
+      const scopeJa = finishedTrack === 'jlpt' ? `JLPT ${finishedLevel}` : `${finishedMeta.grade}年生`;
+      completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, ${overlapCount} kanji overlap) for ${scopeEn}.`;
+      completionSummaryJaAnnotated = `${scopeJa}のもんだい {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん・かんじ かさなり ${overlapCount}{字|じ}）かんりょう！`;
     } else {
-      const finishedGradeMeta =
-        session.source === 'curriculum' && Number.isInteger(session.grade)
-          ? getGradeSummary(session.grade)
-          : gradeMeta;
-      completionSummaryEn = `Finished ${queueSteps.length} ${activeMode} items for ${finishedGradeMeta.labelEn}.`;
-      completionSummaryJaAnnotated = `${finishedGradeMeta.grade}年生の${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${queueSteps.length}もん かんりょう！`;
+      const finishedTrack = sanitizeLearningTrack(session.learningTrack ?? activeLearningTrack);
+      const finishedLevel = sanitizeTrackLevel(
+        finishedTrack,
+        session.trackLevel ?? activeTrackLevel,
+        session.grade ?? state.grade
+      );
+      const finishedMeta = getTrackLevelSummary(finishedTrack, finishedLevel);
+      const scopeEn = finishedTrack === 'jlpt' ? finishedMeta.labelEn : getGradeSummary(finishedMeta.grade).labelEn;
+      const scopeJa = finishedTrack === 'jlpt' ? `JLPT ${finishedLevel}` : `${finishedMeta.grade}年生`;
+      completionSummaryEn = `Finished ${queueSteps.length} ${activeMode} items for ${scopeEn}.`;
+      completionSummaryJaAnnotated = `${scopeJa}の${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${queueSteps.length}もん かんりょう！`;
     }
   }
   const completionSummaryJa = stripFuriganaAnnotations(completionSummaryJaAnnotated);
@@ -515,6 +576,9 @@ export function buildSduiPayload(
     datasetMeta: getMextDatasetMeta(),
     preferences: {
       grade: state.grade,
+      learningTrack: activeLearningTrack,
+      trackLevel: activeTrackLevel,
+      showEnglishHintOnCard,
       mode: activeMode,
       sessionOrder,
       isChained,
@@ -524,6 +588,22 @@ export function buildSduiPayload(
       pencilOnly: state.pencilOnly,
       includeLowerGrades,
       companionMode: companion.mode,
+    },
+    learningTracks: learningTracksCatalog,
+    activeTrack: {
+      id: activeLearningTrack,
+      level: activeTrackLevel,
+      badgeEmoji: activeTrackDef.badgeEmoji,
+      nameJa: activeTrackDef.nameJa,
+      nameEn: activeTrackDef.nameEn,
+      shortJa: activeTrackDef.shortJa,
+      shortEn: activeTrackDef.shortEn,
+      levelLabelJa: activeTrackLevelMeta.labelJa,
+      levelLabelEn: activeTrackLevelMeta.labelEn,
+      levelShortJa: activeTrackLevelMeta.shortJa,
+      levelShortEn: activeTrackLevelMeta.shortEn,
+      badgeTextJa: formatTrackLevelBadge(activeLearningTrack, activeTrackLevel, 'ja'),
+      badgeTextEn: formatTrackLevelBadge(activeLearningTrack, activeTrackLevel, 'en'),
     },
     splitInfo: {
       grade: splitMeta.grade,
@@ -595,7 +675,14 @@ export function buildSduiPayload(
       currentMonth,
       studyHistory,
     },
-    ...(includeKanjiCoverage ? { kanjiCoverage: buildKanjiCoverage(state) } : {}),
+    ...(includeKanjiCoverage
+      ? {
+          kanjiCoverage: buildKanjiCoverage(state),
+          trackKanjiCoverage: {
+            jlpt: buildTrackKanjiCoverage(state, { trackId: 'jlpt' }),
+          },
+        }
+      : {}),
     learningBank: {
       currentGrade: {
         activeCount: bankSummaryGrade.activeCount,

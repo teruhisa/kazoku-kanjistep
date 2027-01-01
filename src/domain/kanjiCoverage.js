@@ -13,11 +13,18 @@ import {
   VALID_GRADES,
   getAllCurriculumItems,
   getGradeSummary,
+  getKanjiMextGrade,
   getMextKanjiForGrade,
   getReadingPromptForItem,
   getWritingTargetsForItem,
   isKanjiCharacter,
 } from './curriculum.js';
+import {
+  getKanjiCharsForTrackLevel,
+  getTrackLevelSummary,
+  getTrackLevels,
+  sanitizeLearningTrack,
+} from './learningTracks.js';
 import { makeBankKey } from './reinforcementEngine.js';
 
 /**
@@ -201,10 +208,21 @@ function summarizeModeForChar(
   };
 }
 
-function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
-  const mextChars = getMextKanjiForGrade(grade);
-  const meta = getGradeSummary(grade);
-
+function buildCharGroupCoverage(
+  chars,
+  {
+    grade = null,
+    level = null,
+    shortJa,
+    shortEn = null,
+    labelJa,
+    labelEn = null,
+    studiedSet,
+    masteredIds,
+    learningBank,
+    filterByGrade = false,
+  }
+) {
   const kanji = [];
   let studiedCount = 0;
   let masteredCount = 0;
@@ -215,9 +233,10 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
   const onyomiSummary = { inPool: 0, studied: 0, mastered: 0, weak: 0 };
   const kunyomiSummary = { inPool: 0, studied: 0, mastered: 0, weak: 0 };
 
-  for (const ch of mextChars) {
+  for (const ch of chars) {
     const refs = CHAR_TO_ITEMS_INDEX.get(ch) || [];
-    const gradeRefs = refs.filter((r) => r.item.grade === grade);
+    const effectiveCharGrade = grade ?? getKanjiMextGrade(ch) ?? 1;
+    const gradeRefs = filterByGrade ? refs.filter((r) => r.item.grade === effectiveCharGrade) : refs;
     const activeRefs = gradeRefs.length > 0 ? gradeRefs : refs;
     const inCurriculum = activeRefs.length > 0;
     if (inCurriculum) inCurriculumCount += 1;
@@ -262,7 +281,7 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
       writing.status === 'weak';
 
     // A kanji is fully `mastered` (できた) ONLY when EVERY applicable dimension
-    // (On-yomi if available, Kun-yomi if available, and Writing if in curriculum) is mastered.
+    // (On-yomi if available, Kun-yomi if available, and Writing if available) is mastered.
     // Otherwise, if any dimension has been studied/mastered without being weak, it is `studied` (習得途中).
     const requiredDimensions = [];
     if (onyomi.hasItems) requiredDimensions.push(onyomi.status);
@@ -316,7 +335,8 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
 
     kanji.push({
       char: ch,
-      grade,
+      grade: effectiveCharGrade,
+      level: level || String(effectiveCharGrade),
       status,
       inCurriculum,
       readingStatus: reading.status,
@@ -358,10 +378,13 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
   const masteredKanji = kanji.filter((k) => k.status === 'mastered');
 
   return {
-    grade,
-    shortJa: meta.shortJa,
-    labelJa: meta.labelJa,
-    mextTotal: mextChars.length,
+    grade: grade ?? null,
+    level: level || String(grade ?? ''),
+    shortJa,
+    shortEn: shortEn || shortJa,
+    labelJa,
+    labelEn: labelEn || labelJa,
+    mextTotal: chars.length,
     inCurriculumCount,
     studiedCount,
     inProgressCount: inProgressKanji.length,
@@ -375,6 +398,23 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
     masteredKanji,
     kanji,
   };
+}
+
+function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
+  const mextChars = getMextKanjiForGrade(grade);
+  const meta = getGradeSummary(grade);
+  return buildCharGroupCoverage(mextChars, {
+    grade,
+    level: String(grade),
+    shortJa: meta.shortJa,
+    shortEn: `G${grade}`,
+    labelJa: meta.labelJa,
+    labelEn: `Grade ${grade}`,
+    studiedSet,
+    masteredIds,
+    learningBank,
+    filterByGrade: true,
+  });
 }
 
 /**
@@ -425,5 +465,90 @@ export function buildKanjiCoverage(state) {
       kunyomi: totalKunyomi,
     },
     byGrade,
+  };
+}
+
+/**
+ * Computes kanji mastery & weak-kanji coverage for any registered learning track
+ * (`mext-elem` -> levels '1'..'6', `jlpt` -> levels 'N5'..'N2').
+ * Mastery is automatically shared across tracks via character-level item keys.
+ */
+export function buildTrackKanjiCoverage(state, { trackId = 'jlpt' } = {}) {
+  const safeTrack = sanitizeLearningTrack(trackId);
+  if (safeTrack === 'mext-elem') {
+    const mext = buildKanjiCoverage(state);
+    const byLevel = {};
+    for (const g of VALID_GRADES) {
+      byLevel[String(g)] = mext.byGrade[g];
+    }
+    return {
+      trackId: 'mext-elem',
+      levels: VALID_GRADES.map(String),
+      totals: mext.totals,
+      byLevel,
+      byGrade: mext.byGrade,
+    };
+  }
+
+  const studiedSet = collectStudiedStepSet(state);
+  const masteredIds = state?.masteredIds || {};
+  const learningBank = state?.learningBank || {};
+  const levels = getTrackLevels(safeTrack);
+  const byLevel = {};
+
+  let totalKanji = 0;
+  let totalStudied = 0;
+  let totalInProgress = 0;
+  let totalMastered = 0;
+  let totalWeak = 0;
+  let totalInCurriculum = 0;
+  const totalOnyomi = { studied: 0, mastered: 0, weak: 0 };
+  const totalKunyomi = { studied: 0, mastered: 0, weak: 0 };
+
+  for (const lv of levels) {
+    const chars = getKanjiCharsForTrackLevel(safeTrack, lv);
+    const meta = getTrackLevelSummary(safeTrack, lv);
+    const summary = buildCharGroupCoverage(chars, {
+      grade: null,
+      level: lv,
+      shortJa: meta.shortJa,
+      shortEn: meta.shortEn,
+      labelJa: meta.labelJa,
+      labelEn: meta.labelEn,
+      studiedSet,
+      masteredIds,
+      learningBank,
+      filterByGrade: false,
+    });
+    byLevel[lv] = summary;
+    totalKanji += summary.mextTotal;
+    totalStudied += summary.studiedCount;
+    totalInProgress += summary.inProgressCount;
+    totalMastered += summary.masteredCount;
+    totalWeak += summary.weakCount;
+    totalInCurriculum += summary.inCurriculumCount;
+    totalOnyomi.studied += summary.onyomiSummary.studied;
+    totalOnyomi.mastered += summary.onyomiSummary.mastered;
+    totalOnyomi.weak += summary.onyomiSummary.weak;
+    totalKunyomi.studied += summary.kunyomiSummary.studied;
+    totalKunyomi.mastered += summary.kunyomiSummary.mastered;
+    totalKunyomi.weak += summary.kunyomiSummary.weak;
+  }
+
+  return {
+    trackId: safeTrack,
+    levels,
+    totals: {
+      mextTotal: totalKanji,
+      inCurriculumCount: totalInCurriculum,
+      studiedCount: totalStudied,
+      inProgressCount: totalInProgress,
+      masteredCount: totalMastered,
+      weakCount: totalWeak,
+      unseenCount: Math.max(0, totalKanji - totalStudied),
+      onyomi: totalOnyomi,
+      kunyomi: totalKunyomi,
+    },
+    byLevel,
   };
 }

@@ -15,6 +15,11 @@
 
 import { DEFAULT_COMPANION_MODE } from './companionPresenter.js';
 import {
+  DEFAULT_LEARNING_TRACK,
+  sanitizeLearningTrack,
+  sanitizeTrackLevel,
+} from './learningTracks.js';
+import {
   createEmptyDailyProgress,
   isDateKeyWithinUtcWindow,
   resolvePreservedDailyDateKey,
@@ -45,6 +50,13 @@ export function enforceLearnerSyncAuthority({
   }
 
   const lockedGrade = existingState ? existingState.grade : 1;
+  const lockedLearningTrack = existingState
+    ? sanitizeLearningTrack(existingState.learningTrack)
+    : DEFAULT_LEARNING_TRACK;
+  const lockedTrackLevel = existingState
+    ? sanitizeTrackLevel(lockedLearningTrack, existingState.trackLevel, lockedGrade)
+    : String(lockedGrade);
+  const lockedShowEnglishHintOnCard = existingState ? Boolean(existingState.showEnglishHintOnCard) : false;
   const lockedCompanionMode = existingState ? existingState.companionMode : DEFAULT_COMPANION_MODE;
   const lockedIncludeLowerGrades = existingState ? existingState.includeLowerGrades !== false : true;
   const lockedDesignCandidate = existingState
@@ -71,10 +83,18 @@ export function enforceLearnerSyncAuthority({
   const coinGain = nextCoins - prevCoins;
   const nextLifetimeCoins = Math.max(prevLifetimeCoins + coinGain, nextCoins + lockedSpentCoins);
 
+  const incomingTrack = sanitizeLearningTrack(incomingState.learningTrack);
+  const incomingTrackLevel = sanitizeTrackLevel(incomingTrack, incomingState.trackLevel, incomingState.grade);
   const sessionGradeMismatch =
-    incomingState.session?.source === 'curriculum' && incomingState.session?.grade !== lockedGrade;
-  const gradeTampered = incomingState.grade !== lockedGrade || sessionGradeMismatch;
+    incomingState.session?.source === 'curriculum' &&
+    ((lockedLearningTrack === 'mext-elem' && incomingState.session?.grade !== lockedGrade) ||
+      (incomingState.session?.learningTrack && incomingState.session.learningTrack !== lockedLearningTrack) ||
+      (incomingState.session?.trackLevel && incomingState.session.trackLevel !== lockedTrackLevel));
+  const trackTampered =
+    incomingTrack !== lockedLearningTrack || incomingTrackLevel !== lockedTrackLevel;
+  const gradeTampered = incomingState.grade !== lockedGrade || trackTampered || sessionGradeMismatch;
   const lowerGradesTampered = incomingState.includeLowerGrades !== lockedIncludeLowerGrades;
+  const englishHintTampered = Boolean(incomingState.showEnglishHintOnCard) !== lockedShowEnglishHintOnCard;
 
   // Protect daily session count & dateKey on unprivileged kid syncs:
   //  - Never allow lowering `sessionsCompleted` on the same local calendar date.
@@ -130,6 +150,7 @@ export function enforceLearnerSyncAuthority({
   let adjusted =
     gradeTampered ||
     lowerGradesTampered ||
+    englishHintTampered ||
     dailyTampered ||
     incomingState.companionMode !== lockedCompanionMode ||
     incomingState.designCandidate !== lockedDesignCandidate ||
@@ -150,6 +171,9 @@ export function enforceLearnerSyncAuthority({
       existingState ||
       createInitialAppState({
         grade: lockedGrade,
+        learningTrack: lockedLearningTrack,
+        trackLevel: lockedTrackLevel,
+        showEnglishHintOnCard: lockedShowEnglishHintOnCard,
         designCandidate: lockedDesignCandidate,
         companionMode: lockedCompanionMode,
       });
@@ -174,6 +198,9 @@ export function enforceLearnerSyncAuthority({
   const candidate = {
     ...incomingState,
     grade: lockedGrade,
+    learningTrack: lockedLearningTrack,
+    trackLevel: lockedTrackLevel,
+    showEnglishHintOnCard: lockedShowEnglishHintOnCard,
     companionMode: lockedCompanionMode,
     includeLowerGrades: lockedIncludeLowerGrades,
     designCandidate: lockedDesignCandidate,

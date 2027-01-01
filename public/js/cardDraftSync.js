@@ -37,6 +37,8 @@ export function buildCardSessionKey(payload) {
   const sessionOrder = sp.sessionOrder ?? payload.preferences?.sessionOrder ?? '';
   const splitFlipped = sp.splitFlipped ?? payload.preferences?.splitFlipped ?? false;
   const grade = payload.preferences?.grade ?? payload.card.itemGrade ?? '';
+  const learningTrack = payload.preferences?.learningTrack ?? 'mext-elem';
+  const trackLevel = payload.preferences?.trackLevel ?? String(grade);
   const mode = payload.card.mode ?? payload.preferences?.mode ?? '';
   const itemId = payload.card.itemId ?? '';
   const currentIndex = Number.isInteger(sp.currentIndex) ? sp.currentIndex : 0;
@@ -49,6 +51,8 @@ export function buildCardSessionKey(payload) {
     source,
     sessionOrder,
     splitFlipped ? 'flipped' : 'std',
+    learningTrack,
+    trackLevel,
     grade,
     mode,
     itemId,

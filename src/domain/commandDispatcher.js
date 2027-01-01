@@ -7,6 +7,12 @@
  */
 
 import { clampElementaryGrade, isValidElementaryGrade } from './curriculum.js';
+import {
+  getEffectiveFuriganaGradeForTrack,
+  isValidLearningTrack,
+  isValidTrackLevel,
+  sanitizeTrackLevel,
+} from './learningTracks.js';
 import { getActiveBankEntries } from './reinforcementEngine.js';
 import {
   activateChoiceHint,
@@ -126,10 +132,14 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
         return {
           ...normalizedState,
           grade: nextGrade,
+          learningTrack: 'mext-elem',
+          trackLevel: String(nextGrade),
         };
       }
       return startSession(normalizedState, {
         grade: nextGrade,
+        learningTrack: 'mext-elem',
+        trackLevel: String(nextGrade),
         mode: normalizedState.mode,
         sessionOrder: normalizedState.sessionOrder,
         splitFlipped: normalizedState.splitFlipped,
@@ -139,6 +149,51 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
         nowIso,
         todayDateKey,
       });
+    }
+    case 'select_learning_track': {
+      if (!isValidLearningTrack(payload.trackId)) {
+        const err = new Error('trackId must be one of: mext-elem, jlpt');
+        err.statusCode = 400;
+        throw err;
+      }
+      const nextTrack = payload.trackId;
+      if (payload.level != null && !isValidTrackLevel(nextTrack, payload.level)) {
+        const err = new Error(`Invalid level for learning track "${nextTrack}".`);
+        err.statusCode = 400;
+        throw err;
+      }
+      const nextLevel = sanitizeTrackLevel(nextTrack, payload.level, normalizedState.grade);
+      const nextGrade =
+        nextTrack === 'mext-elem'
+          ? Number(nextLevel)
+          : getEffectiveFuriganaGradeForTrack(nextTrack, nextLevel);
+      if (isDailyLimitReached(dailyProgress, todayDateKey)) {
+        return {
+          ...normalizedState,
+          grade: nextGrade,
+          learningTrack: nextTrack,
+          trackLevel: nextLevel,
+        };
+      }
+      return startSession(normalizedState, {
+        grade: nextGrade,
+        learningTrack: nextTrack,
+        trackLevel: nextLevel,
+        mode: normalizedState.mode,
+        sessionOrder: normalizedState.sessionOrder,
+        splitFlipped: normalizedState.splitFlipped,
+        source: 'curriculum',
+        preserveProgress: true,
+        activeView: normalizedState.activeView === 'home' ? 'home' : 'study',
+        nowIso,
+        todayDateKey,
+      });
+    }
+    case 'set_english_card_hint': {
+      return {
+        ...normalizedState,
+        showEnglishHintOnCard: Boolean(payload.enabled),
+      };
     }
     case 'set_mode': {
       assertDailySessionAllowed(dailyProgress, { todayDateKey });
@@ -428,6 +483,9 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
     case 'reset_progress':
       return createInitialAppState({
         grade: normalizedState.grade,
+        learningTrack: normalizedState.learningTrack,
+        trackLevel: normalizedState.trackLevel,
+        showEnglishHintOnCard: normalizedState.showEnglishHintOnCard,
         sessionOrder: normalizedState.sessionOrder,
         splitFlipped: false,
         designCandidate: normalizedState.designCandidate,

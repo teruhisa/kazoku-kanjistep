@@ -7,6 +7,14 @@
  */
 
 import { clampElementaryGrade, getItemById } from './curriculum.js';
+import {
+  DEFAULT_LEARNING_TRACK,
+  getEffectiveFuriganaGradeForTrack,
+  getItemsForTrackLevel,
+  getPriorTrackLevels,
+  sanitizeLearningTrack,
+  sanitizeTrackLevel,
+} from './learningTracks.js';
 import { createEmptyLearningBank, makeBankKey } from './reinforcementEngine.js';
 import {
   buildReadingIncorrectFeedback,
@@ -353,13 +361,38 @@ function sanitizeAttempt(rawAttempt) {
 
 function sanitizeQueueSteps(
   rawSession,
-  { sessionSource, grade, fallbackMode, includeLowerGrades = true }
+  {
+    sessionSource,
+    grade,
+    learningTrack = DEFAULT_LEARNING_TRACK,
+    trackLevel = null,
+    fallbackMode,
+    includeLowerGrades = true,
+  }
 ) {
   const seenKeys = new Set();
   const steps = [];
-  const isAllowedGrade = (itemGrade) => {
+  const safeTrack = sanitizeLearningTrack(learningTrack);
+  const safeLevel = sanitizeTrackLevel(safeTrack, trackLevel, grade);
+
+  let allowedJlptItemIds = null;
+  if (sessionSource === 'curriculum' && safeTrack === 'jlpt') {
+    allowedJlptItemIds = new Set(getItemsForTrackLevel('jlpt', safeLevel).map((it) => it.id));
+    if (includeLowerGrades) {
+      for (const priorLv of getPriorTrackLevels('jlpt', safeLevel)) {
+        for (const it of getItemsForTrackLevel('jlpt', priorLv)) {
+          allowedJlptItemIds.add(it.id);
+        }
+      }
+    }
+  }
+
+  const isAllowedItem = (item) => {
     if (sessionSource !== 'curriculum') return true;
-    return includeLowerGrades ? itemGrade <= grade : itemGrade === grade;
+    if (safeTrack === 'jlpt') {
+      return Boolean(allowedJlptItemIds && allowedJlptItemIds.has(item.id));
+    }
+    return includeLowerGrades ? item.grade <= grade : item.grade === grade;
   };
 
   if (Array.isArray(rawSession.queueSteps) && rawSession.queueSteps.length > 0) {
@@ -367,7 +400,7 @@ function sanitizeQueueSteps(
       if (!isPlainObject(rawStep) || typeof rawStep.itemId !== 'string') continue;
       const item = getItemById(rawStep.itemId);
       if (!item) continue;
-      if (!isAllowedGrade(item.grade)) continue;
+      if (!isAllowedItem(item)) continue;
       const stepMode =
         rawStep.mode === 'writing'
           ? 'writing'
@@ -384,7 +417,7 @@ function sanitizeQueueSteps(
       if (typeof id !== 'string') continue;
       const item = getItemById(id);
       if (!item) continue;
-      if (!isAllowedGrade(item.grade)) continue;
+      if (!isAllowedItem(item)) continue;
       const key = `${fallbackMode}:${item.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
@@ -422,15 +455,21 @@ function sanitizeSavedSessions(rawSaved, { includeLowerGrades = true } = {}) {
   const legacyEntries = [];
 
   for (const [key, rawSess] of Object.entries(rawSaved)) {
-    const match = /^([1-6]):([a-z_]+):([AB])$/.exec(key);
-    if (!match || !isPlainObject(rawSess)) continue;
-    const rawOrder = match[2];
+    if (!isPlainObject(rawSess)) continue;
+    const mextMatch = /^([1-6]):([a-z_]+):([AB])$/.exec(key);
+    const jlptMatch = /^(jlpt):(N[2-5]):([a-z_]+):([AB])$/.exec(key);
+    if (!mextMatch && !jlptMatch) continue;
+    const rawOrder = mextMatch ? mextMatch[2] : jlptMatch[3];
     if (!isValidSessionOrder(rawOrder) && !isLegacyChainedSessionOrder(rawOrder)) continue;
-    const grade = clampElementaryGrade(Number(match[1]));
+    const trackId = jlptMatch ? 'jlpt' : 'mext-elem';
+    const level = jlptMatch ? jlptMatch[2] : String(clampElementaryGrade(Number(mextMatch[1])));
+    const grade =
+      trackId === 'mext-elem' ? Number(level) : getEffectiveFuriganaGradeForTrack(trackId, level);
     const order = sanitizeSessionOrder(rawOrder, DEFAULT_CHAINED_SESSION_ORDER);
-    const splitSuffix = match[3];
-    const normalizedKey = `${grade}:${order}:${splitSuffix}`;
-    const entry = { key, normalizedKey, grade, order, splitSuffix, rawSess };
+    const splitSuffix = mextMatch ? mextMatch[3] : jlptMatch[4];
+    const normalizedKey =
+      trackId === 'mext-elem' ? `${grade}:${order}:${splitSuffix}` : `${trackId}:${level}:${order}:${splitSuffix}`;
+    const entry = { key, normalizedKey, trackId, level, grade, order, splitSuffix, rawSess };
     if (normalizedKey === key) {
       canonicalEntries.push(entry);
     } else {
@@ -438,13 +477,15 @@ function sanitizeSavedSessions(rawSaved, { includeLowerGrades = true } = {}) {
     }
   }
 
-  const insertNormalized = ({ normalizedKey, grade, order, splitSuffix, rawSess }) => {
+  const insertNormalized = ({ normalizedKey, trackId, level, grade, order, splitSuffix, rawSess }) => {
     if (Object.keys(out).length >= MAX_SAVED_SESSIONS) return;
     if (Object.prototype.hasOwnProperty.call(out, normalizedKey)) return;
     const fallbackMode = order === 'writing_only' ? 'writing' : 'reading';
     const queueSteps = sanitizeQueueSteps(rawSess, {
       sessionSource: 'curriculum',
       grade,
+      learningTrack: trackId,
+      trackLevel: level,
       fallbackMode,
       includeLowerGrades,
     });
@@ -459,6 +500,8 @@ function sanitizeSavedSessions(rawSaved, { includeLowerGrades = true } = {}) {
     out[normalizedKey] = {
       source: 'curriculum',
       grade,
+      learningTrack: trackId,
+      trackLevel: level,
       sessionOrder: order,
       splitFlipped: resolvedSplitFlipped,
       setVariant,
@@ -506,7 +549,19 @@ export function hydrateLearnerState(
     return createInitialAppState({ designCandidate: resolvedDefaultDesign, todayDateKey });
   }
 
-  const grade = clampElementaryGrade(rawState.grade);
+  const learningTrack = sanitizeLearningTrack(rawState.learningTrack);
+  const grade =
+    learningTrack === 'mext-elem'
+      ? clampElementaryGrade(rawState.grade ?? rawState.trackLevel)
+      : getEffectiveFuriganaGradeForTrack(
+          learningTrack,
+          sanitizeTrackLevel(learningTrack, rawState.trackLevel, rawState.grade)
+        );
+  const trackLevel =
+    learningTrack === 'mext-elem'
+      ? String(grade)
+      : sanitizeTrackLevel(learningTrack, rawState.trackLevel, rawState.grade);
+  const showEnglishHintOnCard = Boolean(rawState.showEnglishHintOnCard);
   const mode = rawState.mode === 'writing' ? 'writing' : 'reading';
   const source = VALID_SOURCES.has(rawState.source) ? rawState.source : 'curriculum';
   const fallbackOrder =
@@ -563,6 +618,9 @@ export function hydrateLearnerState(
 
   const baseState = {
     grade,
+    learningTrack,
+    trackLevel,
+    showEnglishHintOnCard,
     mode,
     sessionOrder,
     splitFlipped,
@@ -601,6 +659,8 @@ export function hydrateLearnerState(
       session: {
         source: resolvedSource,
         grade: resolvedGrade,
+        learningTrack,
+        trackLevel,
         sessionOrder: resolvedOrder,
         splitFlipped: resolvedFlipped,
         setVariant,
@@ -648,13 +708,33 @@ export function hydrateLearnerState(
   const sessionSource = VALID_SOURCES.has(rawState.session.source)
     ? rawState.session.source
     : source;
+  const sessionTrack = sanitizeLearningTrack(rawState.session.learningTrack ?? learningTrack);
   const sessionGrade =
-    sessionSource === 'curriculum' && Number.isInteger(rawState.session.grade)
-      ? clampElementaryGrade(rawState.session.grade)
-      : grade;
+    sessionTrack === 'mext-elem'
+      ? sessionSource === 'curriculum' && Number.isInteger(rawState.session.grade)
+        ? clampElementaryGrade(rawState.session.grade)
+        : grade
+      : getEffectiveFuriganaGradeForTrack(
+          sessionTrack,
+          sanitizeTrackLevel(
+            sessionTrack,
+            rawState.session.trackLevel ?? (sessionTrack === learningTrack ? trackLevel : null),
+            rawState.session.grade ?? grade
+          )
+        );
+  const sessionLevel =
+    sessionTrack === 'mext-elem'
+      ? String(sessionGrade)
+      : sanitizeTrackLevel(
+          sessionTrack,
+          rawState.session.trackLevel ?? (sessionTrack === learningTrack ? trackLevel : null),
+          sessionGrade
+        );
   const queueSteps = sanitizeQueueSteps(rawState.session, {
     sessionSource,
     grade: sessionGrade,
+    learningTrack: sessionTrack,
+    trackLevel: sessionLevel,
     fallbackMode: mode,
     includeLowerGrades,
   });
@@ -767,6 +847,8 @@ export function hydrateLearnerState(
     session: {
       source: sessionSource,
       grade: sessionGrade,
+      learningTrack: sessionTrack,
+      trackLevel: sessionLevel,
       sessionOrder: resolvedSessionOrder,
       splitFlipped: resolvedSplitFlipped,
       setVariant,
