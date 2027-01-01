@@ -1,13 +1,28 @@
 /**
- * Single-responsibility domain module: MEXT Elementary Curriculum (Grades 1–6) Catalog.
- * Strictly scopes MVP to Japanese Elementary School (Kyōiku Kanji, 1,026 characters).
+ * Single-responsibility domain module: MEXT Elementary (Grades 1–6, 1,026 kanji) + Secondary Jōyō (+1,110 kanji = 2,136 total) Catalog.
+ * Keeps `getAllCurriculumItems()` strictly Elementary (1,026 kanji) for backwards compatibility while resolving all 2,136 Jōyō kanji & strokes.
  */
 
 import { CURRICULUM_ITEMS, GRADE_METADATA } from '../data/curriculumItems.js';
+import { SECONDARY_CURRICULUM_ITEMS } from '../data/secondaryJoyoItems.js';
 import mextData from '../data/mextGrades.js';
 import strokeData from '../data/kanjiStrokes.js';
+import secondaryStrokeData from '../data/secondaryKanjiStrokes.js';
 
-const ITEMS_BY_ID = new Map(CURRICULUM_ITEMS.map((item) => [item.id, item]));
+const ITEMS_BY_ID = new Map([
+  ...CURRICULUM_ITEMS.map((item) => [item.id, item]),
+  ...SECONDARY_CURRICULUM_ITEMS.map((item) => [item.id, item]),
+]);
+const SECONDARY_STROKE_CACHE = new Map();
+
+function extractStrokeStartPoint(pathD) {
+  const match = String(pathD || '').match(/^[Mm]\s*(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/);
+  if (!match) return { x: 54.5, y: 54.5 };
+  return {
+    x: Math.round(Number(match[1]) * 10) / 10,
+    y: Math.round(Number(match[2]) * 10) / 10,
+  };
+}
 const ITEMS_BY_GRADE = new Map();
 for (const item of CURRICULUM_ITEMS) {
   if (!ITEMS_BY_GRADE.has(item.grade)) ITEMS_BY_GRADE.set(item.grade, []);
@@ -109,6 +124,14 @@ export function getAllCurriculumItems() {
   return CURRICULUM_ITEMS;
 }
 
+export function getAllSecondaryItems() {
+  return SECONDARY_CURRICULUM_ITEMS;
+}
+
+export function getAllPracticeItems() {
+  return [...CURRICULUM_ITEMS, ...SECONDARY_CURRICULUM_ITEMS];
+}
+
 export function getItemById(itemId) {
   return ITEMS_BY_ID.get(itemId) || null;
 }
@@ -143,19 +166,49 @@ export function getReadingPromptForItem(item) {
 }
 
 export function getStrokeDataForChar(char) {
-  return typeof char === 'string' && Object.hasOwn(strokeData.characters, char)
-    ? strokeData.characters[char]
-    : null;
+  if (typeof char !== 'string' || !char) return null;
+  if (Object.hasOwn(strokeData.characters, char)) {
+    return strokeData.characters[char];
+  }
+  if (SECONDARY_STROKE_CACHE.has(char)) {
+    return SECONDARY_STROKE_CACHE.get(char);
+  }
+  const secPaths = secondaryStrokeData?.paths;
+  if (secPaths && Object.hasOwn(secPaths, char) && Array.isArray(secPaths[char])) {
+    const rawPaths = secPaths[char];
+    const inflated = {
+      char,
+      unicode: char.codePointAt(0).toString(16).padStart(5, '0'),
+      viewBox: '0 0 109 109',
+      strokeCount: rawPaths.length,
+      strokes: rawPaths.map((d, idx) => {
+        const start = extractStrokeStartPoint(d);
+        return {
+          index: idx + 1,
+          d,
+          startX: start.x,
+          startY: start.y,
+        };
+      }),
+    };
+    SECONDARY_STROKE_CACHE.set(char, inflated);
+    return inflated;
+  }
+  return null;
 }
 
 export function getMextDatasetMeta() {
+  const secondaryCount = secondaryStrokeData?.count || 0;
   return {
     schema: mextData.schema,
     source: mextData.source,
     totalElementaryKanji: mextData.total,
+    secondaryKanjiCount: secondaryCount,
+    totalJoyoKanji: mextData.total + secondaryCount,
     countsByGrade: mextData.counts,
     strokeAttribution: strokeData.attribution,
     strokeAttributionJa: '書き順データ：KanjiVG（CC BY-SA 3.0）',
     strokeCharacterCount: strokeData.count,
+    totalStrokeCharacterCount: strokeData.count + secondaryCount,
   };
 }

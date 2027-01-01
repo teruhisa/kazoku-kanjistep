@@ -152,7 +152,7 @@ export function applyCommand(state, command, rawPayload = {}, options = {}) {
     }
     case 'select_learning_track': {
       if (!isValidLearningTrack(payload.trackId)) {
-        const err = new Error('trackId must be one of: mext-elem, jlpt');
+        const err = new Error('trackId must be one of: mext-elem, jlpt, mext-sec');
         err.statusCode = 400;
         throw err;
       }

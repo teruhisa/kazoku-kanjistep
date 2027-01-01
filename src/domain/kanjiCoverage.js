@@ -12,6 +12,7 @@
 import {
   VALID_GRADES,
   getAllCurriculumItems,
+  getAllSecondaryItems,
   getGradeSummary,
   getKanjiMextGrade,
   getMextKanjiForGrade,
@@ -66,7 +67,7 @@ export function getReadingKindForItem(item) {
 
 function buildCharToItemsIndex() {
   const index = new Map();
-  for (const item of getAllCurriculumItems()) {
+  for (const item of [...getAllCurriculumItems(), ...getAllSecondaryItems()]) {
     const readingPrompt = getReadingPromptForItem(item);
     const writingTargets = getWritingTargetsForItem(item);
     const readingKind = getReadingKindForItem(item);
@@ -221,6 +222,8 @@ function buildCharGroupCoverage(
     masteredIds,
     learningBank,
     filterByGrade = false,
+    elemOnly = false,
+    secondaryOnly = false,
   }
 ) {
   const kanji = [];
@@ -234,10 +237,17 @@ function buildCharGroupCoverage(
   const kunyomiSummary = { inPool: 0, studied: 0, mastered: 0, weak: 0 };
 
   for (const ch of chars) {
-    const refs = CHAR_TO_ITEMS_INDEX.get(ch) || [];
-    const effectiveCharGrade = grade ?? getKanjiMextGrade(ch) ?? 1;
-    const gradeRefs = filterByGrade ? refs.filter((r) => r.item.grade === effectiveCharGrade) : refs;
-    const activeRefs = gradeRefs.length > 0 ? gradeRefs : refs;
+    const rawRefs = CHAR_TO_ITEMS_INDEX.get(ch) || [];
+    const scopedRefs = secondaryOnly
+      ? rawRefs.filter((r) => r.item.grade >= 7 && (r.item.targetKanji || []).includes(ch))
+      : elemOnly
+        ? rawRefs.filter((r) => r.item.grade <= 6)
+        : rawRefs;
+    const effectiveCharGrade = grade ?? getKanjiMextGrade(ch) ?? 7;
+    const gradeRefs = filterByGrade
+      ? scopedRefs.filter((r) => r.item.grade === effectiveCharGrade)
+      : scopedRefs;
+    const activeRefs = gradeRefs.length > 0 ? gradeRefs : scopedRefs;
     const inCurriculum = activeRefs.length > 0;
     if (inCurriculum) inCurriculumCount += 1;
 
@@ -414,6 +424,7 @@ function buildGradeCoverage(grade, { studiedSet, masteredIds, learningBank }) {
     masteredIds,
     learningBank,
     filterByGrade: true,
+    elemOnly: true,
   });
 }
 
@@ -519,6 +530,8 @@ export function buildTrackKanjiCoverage(state, { trackId = 'jlpt' } = {}) {
       masteredIds,
       learningBank,
       filterByGrade: false,
+      elemOnly: safeTrack === 'jlpt',
+      secondaryOnly: safeTrack === 'mext-sec',
     });
     byLevel[lv] = summary;
     totalKanji += summary.mextTotal;

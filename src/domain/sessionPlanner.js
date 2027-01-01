@@ -325,15 +325,15 @@ export function partitionTrackItemsVariant({
   }
 
   const safeVariant = Number.isInteger(variant) && variant >= 0 ? variant : 0;
-  const currentItems = getItemsForTrackLevel('jlpt', safeLevel);
-  const priorLevels = includeLowerGrades ? getPriorTrackLevels('jlpt', safeLevel) : [];
+  const currentItems = getItemsForTrackLevel(safeTrack, safeLevel);
+  const priorLevels = includeLowerGrades ? getPriorTrackLevels(safeTrack, safeLevel) : [];
 
   if (priorLevels.length === 0) {
     const res = partitionItemPoolVariant(currentItems, { variant: safeVariant, splitFlipped });
     return {
-      trackId: 'jlpt',
+      trackId: safeTrack,
       level: safeLevel,
-      grade: getEffectiveFuriganaGradeForTrack('jlpt', safeLevel),
+      grade: getEffectiveFuriganaGradeForTrack(safeTrack, safeLevel),
       includeLowerGrades: false,
       ...res,
     };
@@ -358,7 +358,7 @@ export function partitionTrackItemsVariant({
   for (const it of setB) for (const ch of getItemAllTargetKanji(it)) setBKanji.add(ch);
 
   const pickDisjointFromPrior = (priorLv, oppositeKanjiSet, slotOffset) => {
-    const pool = getItemsForTrackLevel('jlpt', priorLv);
+    const pool = getItemsForTrackLevel(safeTrack, priorLv);
     if (pool.length === 0) return null;
     const start = ((slotOffset % pool.length) + pool.length) % pool.length;
     for (let i = 0; i < pool.length; i += 1) {
@@ -416,9 +416,9 @@ export function partitionTrackItemsVariant({
   const overlapKanji = [...readingKanjiSet].filter((ch) => writingKanjiSet.has(ch));
 
   return {
-    trackId: 'jlpt',
+    trackId: safeTrack,
     level: safeLevel,
-    grade: getEffectiveFuriganaGradeForTrack('jlpt', safeLevel),
+    grade: getEffectiveFuriganaGradeForTrack(safeTrack, safeLevel),
     variant: safeVariant,
     splitFlipped: effectiveFlipped,
     includeLowerGrades: true,
