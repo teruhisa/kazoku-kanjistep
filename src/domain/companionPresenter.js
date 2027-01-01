@@ -13,6 +13,7 @@
  */
 
 import { stripFuriganaAnnotations } from './uiFurigana.js';
+import { getEquippedCostumeId } from './mascotWardrobe.js';
 
 export const COMPANION_MODES = Object.freeze(['none', 'cat', 'corgi']);
 export const DEFAULT_COMPANION_MODE = 'cat';
@@ -181,6 +182,7 @@ export function buildCompanionPayload(
   { session = null, card = null, dailyLimitReached = false } = {}
 ) {
   const companionMode = sanitizeCompanionMode(state?.companionMode);
+  const costumeId = getEquippedCostumeId(state?.wardrobe, companionMode);
   const mood = resolveMood({ session, card });
   const homeMood = dailyLimitReached ? 'celebrate' : 'study';
   const studyMode = state?.mode === 'writing' ? 'writing' : 'reading';
@@ -191,6 +193,7 @@ export function buildCompanionPayload(
     const petJa = 'ごろごろ〜♪ がんばってて えらいにゃ！';
     return {
       mode: 'cat',
+      costumeId,
       active: true,
       mood,
       homeMood,
@@ -216,6 +219,7 @@ export function buildCompanionPayload(
     const petJa = 'わふっ♪ なでてくれて うれしいワン！';
     return {
       mode: 'corgi',
+      costumeId,
       active: true,
       mood,
       homeMood,
@@ -237,6 +241,7 @@ export function buildCompanionPayload(
 
   return {
     mode: 'none',
+    costumeId: 'default',
     active: false,
     mood: 'study',
     homeMood: 'study',

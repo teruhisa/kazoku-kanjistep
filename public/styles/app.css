@@ -8103,3 +8103,309 @@ body[data-home-seasonal-event="christmas"] .topbar { border-color: #16A34A; back
   border-color: #C4B5FD;
   color: #5B21B6;
 }
+
+/* ===== Dedicated Kid Wardrobe Page (Layout A: Stage + Collection Shelf) ===== */
+.home-kpi-btn.is-wardrobe {
+  border-color: #C7D2FE;
+  background: linear-gradient(180deg, #FFFFFF 0%, #EEF2FF 100%);
+}
+.home-kpi-btn.is-wardrobe.has-tickets {
+  border-color: #F59E0B;
+  background: linear-gradient(180deg, #FFFBEB 0%, #FEF3C7 100%);
+  box-shadow: 0 3px 10px rgba(245, 158, 11, 0.22);
+}
+
+.student-wardrobe-shortcut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  border: 1.5px solid #C7D2FE;
+  background: linear-gradient(135deg, #EEF2FF 0%, #FFFBEB 100%);
+}
+.student-wardrobe-shortcut-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.student-wardrobe-shortcut-copy strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 900;
+  color: #1E293B;
+}
+.student-wardrobe-shortcut-copy span {
+  font-size: 12.5px;
+  color: #475569;
+  font-weight: 700;
+}
+.student-wardrobe-open-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.wardrobe-page {
+  width: 100%;
+  max-width: 880px;
+  margin: 12px auto 28px;
+  padding: 0 12px;
+  box-sizing: border-box;
+}
+.wardrobe-shell {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 22px;
+}
+.wardrobe-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  background: #FFFFFF;
+  border-bottom: 1px solid #E2E8F0;
+}
+.wardrobe-header-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.wardrobe-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+  color: #0F172A;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.wardrobe-ticket-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: #FFFBEB;
+  border: 1.5px solid #F59E0B;
+  color: #92400E;
+  font-size: 13px;
+  font-weight: 900;
+}
+.wardrobe-status-toast {
+  margin: 12px 16px 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #DCFCE7;
+  border: 1.5px solid #86EFAC;
+  color: #166534;
+  font-size: 13.5px;
+  font-weight: 800;
+  text-align: center;
+}
+.wardrobe-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 20px 16px 18px;
+  background: radial-gradient(circle at 50% 28%, #FFF7ED 0%, #FFFDF8 72%);
+  border-bottom: 1.5px dashed #E2E8F0;
+}
+.wardrobe-stage.is-season-new-year {
+  background: radial-gradient(circle at 50% 28%, #FEF2F2 0%, #FFFBEB 65%, #FFFDF8 100%);
+}
+.wardrobe-stage-season-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  color: #92400E;
+  font-size: 12px;
+  font-weight: 900;
+}
+.wardrobe-stage-avatar .companion-svg {
+  width: 156px;
+  height: 156px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 16px rgba(15, 23, 42, 0.14));
+}
+.wardrobe-stage-speech {
+  background: #FFFFFF;
+  border: 1.5px solid #FDBA74;
+  border-radius: 14px;
+  padding: 7px 14px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #7C2D12;
+  max-width: 460px;
+}
+.wardrobe-mood-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+.wardrobe-mood-chip {
+  border: 1.5px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #334155;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.wardrobe-mood-chip.is-active {
+  border-color: #2563EB;
+  background: #2563EB;
+  color: #FFFFFF;
+}
+.wardrobe-stage-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 20px;
+  font-size: 14px;
+  font-weight: 900;
+}
+.wardrobe-stage-cta.is-ticket-unlock {
+  background: #D97706;
+  border-color: #B45309;
+  color: #FFFFFF;
+}
+.wardrobe-stage-cta.is-need-ticket {
+  background: #FFFBEB;
+  border: 1.5px solid #F59E0B;
+  color: #92400E;
+}
+.wardrobe-shelf-section {
+  padding: 16px 18px 20px;
+  background: #FFFFFF;
+}
+.wardrobe-shelf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.wardrobe-shelf-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 900;
+  color: #0F172A;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.wardrobe-shelf-count {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #475569;
+  background: #F1F5F9;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.wardrobe-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 10px;
+}
+.wardrobe-shelf-card {
+  position: relative;
+  border: 2px solid #E2E8F0;
+  background: #FFFFFF;
+  border-radius: 16px;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.wardrobe-shelf-card:hover:not(:disabled) {
+  border-color: #93C5FD;
+  transform: translateY(-1px);
+}
+.wardrobe-shelf-card.is-equipped {
+  border-color: #16A34A;
+  background: #F0FDF4;
+}
+.wardrobe-shelf-card.is-preview {
+  border-color: #2563EB;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+.wardrobe-shelf-card.is-coming-soon {
+  opacity: 0.65;
+  background: #F8FAFC;
+  cursor: default;
+}
+.wardrobe-season-now-badge {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #DC2626;
+  color: #FFFFFF;
+}
+.wardrobe-card-thumb {
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+}
+.wardrobe-card-placeholder {
+  width: 76px;
+  height: 76px;
+  border-radius: 14px;
+  background: #F1F5F9;
+  display: grid;
+  place-items: center;
+  font-size: 32px;
+}
+.wardrobe-card-name {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #0F172A;
+}
+.wardrobe-card-season {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748B;
+}
+.wardrobe-card-status {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.wardrobe-card-status.is-equipped { background: #DCFCE7; color: #166534; }
+.wardrobe-card-status.is-owned { background: #DBEAFE; color: #1D4ED8; }
+.wardrobe-card-status.is-unlockable { background: #FEF3C7; color: #92400E; }
+.wardrobe-card-status.is-locked { background: #F1F5F9; color: #64748B; }
+.wardrobe-helper-note {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: #64748B;
+  line-height: 1.5;
+}

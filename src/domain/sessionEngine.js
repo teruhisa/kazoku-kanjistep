@@ -60,6 +60,7 @@ import {
   computeEffortCoinAmount,
   createInitialRewardsState,
 } from './rewardEngine.js';
+import { createInitialWardrobeState, sanitizeWardrobeState } from './mascotWardrobe.js';
 import { recordDailyStudyActivity, toLocalDateKey } from './streakCalendar.js';
 
 const HARMLESS_READING_PUNCT_RE = /[!！?？.。、,，・'"「」『』（）()\s]+/g;
@@ -137,6 +138,7 @@ export function createInitialAppState({
   includeLowerGrades = true,
   companionMode = DEFAULT_COMPANION_MODE,
   rewards = createInitialRewardsState(),
+  wardrobe = createInitialWardrobeState(),
   studyHistory = {},
   lastSessionFlagged = null,
   savedSessions = {},
@@ -165,7 +167,8 @@ export function createInitialAppState({
   }
 
   const safeMode = resolvedOrder === 'writing_only' ? 'writing' : 'reading';
-  const safeActiveView = activeView === 'study' ? 'study' : 'home';
+  const safeActiveView =
+    activeView === 'study' || activeView === 'wardrobe' ? activeView : 'home';
   const safeDailyProgress = dailyProgress
     ? sanitizeDailyProgress(dailyProgress, { todayDateKey })
     : createEmptyDailyProgress(todayDateKey);
@@ -189,6 +192,7 @@ export function createInitialAppState({
     masteredIds, // map of `${mode}:${itemId}` -> true
     studiedSteps: studiedSteps && typeof studiedSteps === 'object' ? { ...studiedSteps } : {},
     rewards,
+    wardrobe: sanitizeWardrobeState(wardrobe),
     studyHistory,
     lastSessionFlagged,
     savedSessions: savedSessions && typeof savedSessions === 'object' ? { ...savedSessions } : {},
@@ -360,9 +364,9 @@ export function startSession(
     assertDailySessionAllowed(nextDailyProgress, { todayDateKey });
   }
   const nextActiveView =
-    activeView === 'home' || activeView === 'study'
+    activeView === 'home' || activeView === 'study' || activeView === 'wardrobe'
       ? activeView
-      : state.activeView === 'home' || state.activeView === 'study'
+      : state.activeView === 'home' || state.activeView === 'study' || state.activeView === 'wardrobe'
         ? state.activeView
         : 'study';
 

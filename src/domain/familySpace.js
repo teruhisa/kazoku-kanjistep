@@ -164,7 +164,7 @@ export function sanitizeFamilyName(raw) {
  */
 export function parseFamilyRoute(pathname = '/', search = '') {
   const params = new URLSearchParams(search || '');
-  const pathMatch = String(pathname || '').match(/^\/f\/([a-z0-9]{10,32})(?:\/(kid|parent|design-review))?\/?$/);
+  const pathMatch = String(pathname || '').match(/^\/f\/([a-z0-9]{10,32})(?:\/(kid|wardrobe|parent|design-review))?\/?$/);
   const rawFamilyId = pathMatch ? pathMatch[1] : params.get('family') || '';
   const familyId = isValidFamilyId(rawFamilyId) ? rawFamilyId : null;
   const role = pathMatch ? pathMatch[2] || 'kid' : null;
@@ -214,13 +214,16 @@ export function buildFamilyApiBase(familyId) {
 export function buildFamilyUrls(origin, familyId, parentKey = null) {
   const safeOrigin = String(origin || '').replace(/\/+$/, '');
   const kidPath = `/f/${familyId}/kid`;
+  const wardrobePath = `/f/${familyId}/wardrobe`;
   const parentPath = `/f/${familyId}/parent${parentKey ? `?k=${encodeURIComponent(parentKey)}` : ''}`;
   const designReviewPath = `/f/${familyId}/design-review${parentKey ? `?k=${encodeURIComponent(parentKey)}` : ''}`;
   return {
     kidPath,
+    wardrobePath,
     parentPath,
     designReviewPath,
     kidUrl: `${safeOrigin}${kidPath}`,
+    wardrobeUrl: `${safeOrigin}${wardrobePath}`,
     parentUrl: `${safeOrigin}${parentPath}`,
     designReviewUrl: `${safeOrigin}${designReviewPath}`,
   };

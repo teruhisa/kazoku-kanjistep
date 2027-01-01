@@ -533,7 +533,7 @@ test('Round 8: Per-kanji On-yomi / Kun-yomi split tracking, Layout A % progress 
     const rewardSvg = renderRewardIcon(emoji, { size: 28 });
     assert.ok(rewardSvg.includes('app-icon-badge'), `Reward emoji ${emoji} should upgrade to Option C SVG badge`);
   }
-  assert.equal(Object.keys(REWARD_EMOJI_TO_ICON).length, 12);
+  assert.equal(Object.keys(REWARD_EMOJI_TO_ICON).length, 13);
   const escapedCustom = renderRewardIcon('<script>alert(1)</script>');
   assert.ok(!escapedCustom.includes('<script>'));
   assert.ok(escapedCustom.includes('&lt;script&gt;'));

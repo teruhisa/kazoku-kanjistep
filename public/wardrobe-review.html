@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>こどもきせかえルーム レイアウト3案比較 — かぞく×かんじステップ</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles/app.css" />
+  <style>
+    body.wr-body {
+      background: #F6F7FB;
+      color: #1E293B;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+    }
+    .wr-wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 18px 16px 80px;
+    }
+    .wr-hero {
+      background: linear-gradient(135deg, #FFFBEB 0%, #FFFFFF 55%, #EFF6FF 100%);
+      border: 1.5px solid #E2E8F0;
+      border-radius: 20px;
+      padding: 18px 22px;
+      margin-bottom: 16px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .wr-hero h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 900;
+      color: #0F172A;
+    }
+    .wr-hero p {
+      margin: 5px 0 0;
+      font-size: 13px;
+      color: #475569;
+      line-height: 1.5;
+    }
+    .wr-sim-bar {
+      position: sticky;
+      top: 8px;
+      z-index: 30;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border: 1.5px solid #CBD5E1;
+      border-radius: 16px;
+      padding: 10px 14px;
+      margin-bottom: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+    }
+    .wr-sim-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .wr-sim-label {
+      font-size: 12px;
+      font-weight: 800;
+      color: #64748B;
+      margin-right: 2px;
+    }
+    .wr-chip {
+      border: 1.5px solid #CBD5E1;
+      background: #FFFFFF;
+      color: #334155;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .wr-chip.is-active {
+      border-color: #2563EB;
+      background: #2563EB;
+      color: #FFFFFF;
+    }
+    .wr-chip.is-ticket.is-active {
+      border-color: #D97706;
+      background: #F59E0B;
+      color: #FFFFFF;
+    }
+    .wr-section {
+      background: #FFFFFF;
+      border: 1.5px solid #E2E8F0;
+      border-radius: 20px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 3px 12px rgba(15, 23, 42, 0.04);
+    }
+    .wr-section.is-chosen {
+      border: 2.5px solid #2563EB;
+      box-shadow: 0 8px 26px rgba(37, 99, 235, 0.14);
+    }
+    .wr-cand-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid #F1F5F9;
+    }
+    .wr-cand-title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .wr-pill {
+      font-size: 11.5px;
+      font-weight: 900;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #E2E8F0;
+      color: #334155;
+    }
+    .wr-pill.is-rec { background: #FEF3C7; color: #92400E; }
+    .wr-pill.is-selected { background: #2563EB; color: #FFFFFF; }
+    .wr-cand-head h2 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 900;
+      color: #0F172A;
+    }
+    .wr-cand-desc {
+      margin: 5px 0 0;
+      font-size: 13px;
+      color: #475569;
+    }
+    .wr-cand-strength {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #0369A1;
+    }
+    .wr-device-frame {
+      background: #FFFDF8;
+      border: 2px solid #CBD5E1;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    }
+    .wr-app-topbar {
+      background: #FFFFFF;
+      border-bottom: 1px solid #E2E8F0;
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .wr-back-pill {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #334155;
+      background: #F1F5F9;
+      padding: 5px 11px;
+      border-radius: 999px;
+    }
+    .wr-ticket-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: #FFFBEB;
+      border: 1.5px solid #F59E0B;
+      color: #92400E;
+      font-size: 12.5px;
+      font-weight: 900;
+    }
+    /* Layout A: Stage + Shelf */
+    .wr-a-stage {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 18px 16px 14px;
+      background: radial-gradient(circle at 50% 30%, #FFF7ED 0%, #FFFDF8 72%);
+      border-bottom: 1px dashed #E2E8F0;
+      gap: 8px;
+    }
+    .wr-a-stage.is-ny {
+      background: radial-gradient(circle at 50% 30%, #FEF2F2 0%, #FFFBEB 65%, #FFFDF8 100%);
+    }
+    .wr-mascot-hero {
+      width: 148px;
+      height: 148px;
+      object-fit: contain;
+      filter: drop-shadow(0 8px 14px rgba(15, 23, 42, 0.12));
+      transition: transform 0.18s ease;
+    }
+    .wr-mascot-hero:hover { transform: scale(1.04); }
+    .wr-speech {
+      background: #FFFFFF;
+      border: 1.5px solid #FDBA74;
+      border-radius: 14px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 800;
+      color: #7C2D12;
+      max-width: 440px;
+    }
+    .wr-a-shelf {
+      padding: 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+      gap: 10px;
+    }
+    /* Layout B: Split Closet */
+    .wr-b-split {
+      display: grid;
+      grid-template-columns: minmax(240px, 0.9fr) minmax(0, 1.35fr);
+      min-height: 320px;
+    }
+    @media (max-width: 720px) {
+      .wr-b-split { grid-template-columns: 1fr; }
+    }
+    .wr-b-left {
+      background: radial-gradient(circle at 50% 30%, #FEF2F2 0%, #FFFBEB 75%);
+      border-right: 1px solid #E2E8F0;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 8px;
+    }
+    .wr-b-right {
+      padding: 14px;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      align-content: start;
+    }
+    @media (max-width: 520px) {
+      .wr-b-right { grid-template-columns: 1fr; }
+    }
+    /* Layout C: Seasonal Album */
+    .wr-c-header {
+      padding: 12px 16px;
+      background: #F8FAFC;
+      border-bottom: 1px solid #E2E8F0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .wr-progress-bar {
+      width: 140px;
+      height: 10px;
+      background: #E2E8F0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .wr-progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #F59E0B, #EC4899);
+      border-radius: 999px;
+    }
+    .wr-c-grid {
+      padding: 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+      gap: 10px;
+    }
+    .wr-c-modal-card {
+      margin: 0 14px 14px;
+      border: 2px solid #F59E0B;
+      background: #FFFBEB;
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+    }
+    /* Costume cards shared */
+    .wr-costume-card {
+      border: 1.8px solid #E2E8F0;
+      background: #FFFFFF;
+      border-radius: 14px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .wr-costume-card:hover { border-color: #93C5FD; transform: translateY(-1px); }
+    .wr-costume-card.is-equipped {
+      border-color: #16A34A;
+      background: #F0FDF4;
+    }
+    .wr-costume-card.is-preview {
+      border-color: #2563EB;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+    .wr-costume-card.is-coming {
+      opacity: 0.65;
+      background: #F8FAFC;
+      cursor: default;
+    }
+    .wr-costume-thumb {
+      width: 72px;
+      height: 72px;
+      object-fit: contain;
+    }
+    .wr-costume-name {
+      font-size: 12.5px;
+      font-weight: 900;
+      color: #0F172A;
+    }
+    .wr-status-tag {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .wr-status-tag.equipped { background: #DCFCE7; color: #166534; }
+    .wr-status-tag.owned { background: #DBEAFE; color: #1D4ED8; }
+    .wr-status-tag.unlockable { background: #FEF3C7; color: #92400E; }
+    .wr-status-tag.locked { background: #F1F5F9; color: #64748B; }
+    .wr-action-btn {
+      border: none;
+      border-radius: 12px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 900;
+      cursor: pointer;
+    }
+    .wr-action-btn.primary { background: #2563EB; color: #FFFFFF; }
+    .wr-action-btn.gold { background: #D97706; color: #FFFFFF; }
+    .wr-action-btn.success { background: #16A34A; color: #FFFFFF; }
+    .wr-action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Expression sheet strip */
+    .wr-sprite-strip {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    @media (max-width: 720px) {
+      .wr-sprite-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    .wr-sprite-tile {
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 10px 6px;
+      background: linear-gradient(135deg, #FFF7ED 0%, #FDF2F8 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      font-weight: 800;
+      color: #475569;
+    }
+    .wr-sprite-tile img {
+      width: 80px;
+      height: 80px;
+      object-fit: contain;
+    }
+
+    /* Sticky Submit / Decision Panel */
+    .wr-submit-panel {
+      background: #FFFFFF;
+      border: 2px solid #2563EB;
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 8px 28px rgba(37, 99, 235, 0.14);
+    }
+    .wr-radio-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin: 12px 0;
+    }
+    @media (max-width: 680px) {
+      .wr-radio-row { grid-template-columns: 1fr; }
+    }
+    .wr-radio-card {
+      border: 2px solid #CBD5E1;
+      border-radius: 14px;
+      padding: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      background: #F8FAFC;
+    }
+    .wr-radio-card.is-picked {
+      border-color: #2563EB;
+      background: #EFF6FF;
+    }
+    .wr-note-input {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1.5px solid #CBD5E1;
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 13.5px;
+      font-family: inherit;
+      margin-bottom: 12px;
+    }
+    .wr-toast {
+      margin-top: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #DCFCE7;
+      border: 1.5px solid #86EFAC;
+      color: #166534;
+      font-size: 13.5px;
+      font-weight: 800;
+    }
+  </style>
+</head>
+<body class="wr-body">
+  <div id="wardrobe-review-root" class="wr-wrap"></div>
+  <script type="module" src="/js/wardrobeReviewStudio.js"></script>
+</body>
+</html>

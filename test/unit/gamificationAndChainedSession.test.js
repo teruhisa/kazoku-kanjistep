@@ -622,7 +622,7 @@ test('Positive coin gamification: clean (+10), combo (+5 every 3), effort (+5), 
   assert.equal(removed.rewards.catalog.some((r) => r.id === added.id), false);
 
   const restored = applyCommand(removed, 'reset_parent_rewards');
-  assert.equal(restored.rewards.catalog.length, 4);
+  assert.equal(restored.rewards.catalog.length, 5);
   assert.equal(restored.rewards.coins, 10, 'Resetting reward catalog preserves coin balance');
 });
 
@@ -734,7 +734,7 @@ test('Learning Streak & Parent Calendar accurately tracks streaks, skipped days,
   assert.equal(hydrated.sessionOrder, 'interleaved');
   assert.equal(hydrated.splitFlipped, true);
   assert.equal(hydrated.rewards.coins, 0);
-  assert.equal(hydrated.rewards.catalog.length, 4);
+  assert.equal(hydrated.rewards.catalog.length, 5);
   assert.equal(Object.keys(hydrated.studyHistory).length, 1);
   assert.equal(hydrated.lastSessionFlagged.steps.length, 1);
   assert.equal(hydrated.lastSessionFlagged.steps[0].itemId, 'g2-01');

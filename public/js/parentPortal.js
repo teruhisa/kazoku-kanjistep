@@ -67,7 +67,7 @@ import {
 } from './i18n.js';
 
 const rootEl = document.getElementById('parent-portal-root');
-const REWARD_ICON_OPTIONS = Object.freeze(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬']);
+const REWARD_ICON_OPTIONS = Object.freeze(['📺', '🎮', '🍨', '📚', '🎁', '⭐', '🎨', '🚲', '🍕', '🎬', '🎟️']);
 
 const FAMILY_ROUTE = parseFamilyRoute(window.location.pathname, window.location.search);
 const FAMILY_ID = FAMILY_ROUTE.familyId;
@@ -833,6 +833,14 @@ function renderRewardsTab(payload) {
   const coins = rewards.coins || 0;
   const coinIcon = renderCoinIconMarkup(uiPrefs.coinIconStyle || DEFAULT_COIN_ICON_STYLE, { size: 18 });
 
+  const wardrobe = payload.wardrobe || {};
+  const wardrobeTickets = Number.isInteger(wardrobe.tickets) ? wardrobe.tickets : 0;
+  const ticketCost = wardrobe.defaultTicketCost || 1500;
+  const hasTicketInCatalog = Array.isArray(rewards.catalog)
+    ? rewards.catalog.some((r) => r.kind === 'wardrobe_ticket' || r.id === 'wardrobe-ticket')
+    : false;
+  const canAffordStandaloneTicket = coins >= ticketCost;
+
   return `
     <div class="pp-card" data-testid="pp-rewards-panel">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
@@ -844,10 +852,38 @@ function renderRewardsTab(payload) {
               : '保護者専用ポータルのため、確認なしでそのまま承認・編集できます。'
           }</p>
         </div>
-        <div style="font-size:20px;font-weight:900;display:flex;align-items:center;gap:6px;background:#FEF9C3;border:1.5px solid #F59E0B;border-radius:12px;padding:8px 14px;">
-          ${coinIcon} <span>${coins} ${en ? 'Coins' : 'コイン'}</span>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="font-size:14px;font-weight:800;display:flex;align-items:center;gap:5px;background:#EFF6FF;border:1.5px solid #93C5FD;border-radius:12px;padding:8px 12px;color:#1E3A8A;" data-testid="pp-wardrobe-ticket-count">
+            ${renderAppIcon('ticket', { size: 18 })} <span>${en ? `Mascot Dress-Up Tickets: ${wardrobeTickets}` : `マスコットきせかえチケット：${wardrobeTickets}まい`}</span>
+          </div>
+          <div style="font-size:20px;font-weight:900;display:flex;align-items:center;gap:6px;background:#FEF9C3;border:1.5px solid #F59E0B;border-radius:12px;padding:8px 14px;">
+            ${coinIcon} <span>${coins} ${en ? 'Coins' : 'コイン'}</span>
+          </div>
         </div>
       </div>
+
+      ${
+        !hasTicketInCatalog
+          ? `<div class="reward-card ${canAffordStandaloneTicket ? 'affordable' : ''}" data-testid="pp-standalone-ticket-card" style="margin-bottom:12px;background:#FFFBEB;border-color:#F59E0B;">
+               <div class="reward-card-left">
+                 <span class="reward-icon" aria-hidden="true">${renderAppIcon('ticket', { size: 32 })}</span>
+                 <div>
+                   <div class="reward-title-ja">${en ? '1 Mascot Dress-Up Ticket' : 'マスコットきせかえチケット 1まい'}</div>
+                   <div class="reward-cost-pill">${coinIcon} ${ticketCost} ${en ? 'Coins' : 'コイン'}</div>
+                 </div>
+               </div>
+               <div class="reward-card-actions">
+                 <button type="button"
+                   class="btn ${canAffordStandaloneTicket ? 'btn-success' : ''}"
+                   data-action="pp-redeem-wardrobe-ticket"
+                   data-testid="pp-redeem-wardrobe-ticket-btn"
+                   ${canAffordStandaloneTicket ? '' : 'disabled'}>
+                   ${canAffordStandaloneTicket ? `${renderAppIcon('ticket', { size: 17 })} ${en ? 'Issue Ticket' : 'チケット発行'}` : en ? `Need ${ticketCost - coins}` : `あと ${ticketCost - coins}`}
+                 </button>
+               </div>
+             </div>`
+          : ''
+      }
 
       <div class="reward-catalog-grid">
         ${rewards.catalog
@@ -1200,7 +1236,7 @@ function renderSettingsTab(payload) {
     </div>
 
     <div class="pp-card" data-testid="pp-companion-settings">
-      <h2>${renderAppIcon('paw', { size: 22 })} ${en ? 'Study Mascot Companion' : 'なかまマスコット設定'}</h2>
+      <h2>${renderAppIcon('paw', { size: 22 })} ${en ? 'Study Mascot Settings' : 'マスコット設定'}</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#475569;">
         ${
           en
@@ -2445,6 +2481,16 @@ function wireEvents() {
         'redeem_reward',
         { rewardId: btn.dataset.rewardId },
         isEn() ? 'Reward redeemed!' : 'ごほうびと交換しました！'
+      );
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pp-redeem-wardrobe-ticket"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dispatchParentCommand(
+        'redeem_wardrobe_ticket',
+        {},
+        isEn() ? 'Issued 1 Mascot Dress-Up Ticket!' : 'マスコットきせかえチケットを1まい発行しました！'
       );
     });
   });

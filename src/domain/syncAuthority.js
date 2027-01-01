@@ -25,6 +25,11 @@ import {
   resolvePreservedDailyDateKey,
 } from './dailySessionTracker.js';
 import { createDefaultCatalog } from './rewardEngine.js';
+import {
+  DEFAULT_COSTUME_ID,
+  MASCOT_COSTUMES,
+  sanitizeWardrobeState,
+} from './mascotWardrobe.js';
 import { createInitialAppState } from './sessionEngine.js';
 import { hydrateLearnerState } from './stateHydrator.js';
 import { isValidDateKey } from './streakCalendar.js';
@@ -69,6 +74,51 @@ export function enforceLearnerSyncAuthority({
   const lockedSpentCoins = existingRewards ? existingRewards.spentCoins : 0;
   const prevCoins = existingRewards ? existingRewards.coins : 0;
   const prevLifetimeCoins = existingRewards ? existingRewards.lifetimeCoins : 0;
+
+  // Enforce strict ticket authority for Kid Wardrobe:
+  //  - Kids can NEVER mint/increase tickets (parent reward redemption only).
+  //  - Kids CAN spend existing parent-granted tickets (1 ticket = 1 costume) and
+  //    freely equip any unlocked costume without parental approval.
+  const existingWardrobe = sanitizeWardrobeState(existingState?.wardrobe);
+  const incomingWardrobe = sanitizeWardrobeState(incomingState.wardrobe);
+  const existingUnlockedSet = new Set(existingWardrobe.unlockedCostumes);
+  const requestedNewUnlocks = incomingWardrobe.unlockedCostumes.filter(
+    (id) => !existingUnlockedSet.has(id)
+  );
+  const maxSpendableTickets = existingWardrobe.tickets;
+  const kidReportedTicketSpend = Math.max(
+    0,
+    existingWardrobe.tickets - Math.min(existingWardrobe.tickets, incomingWardrobe.tickets)
+  );
+  const allowedNewUnlockCount = Math.min(
+    requestedNewUnlocks.length,
+    kidReportedTicketSpend,
+    maxSpendableTickets
+  );
+  const acceptedNewUnlocks = requestedNewUnlocks.slice(0, allowedNewUnlockCount);
+  const finalUnlockedSet = new Set([...existingWardrobe.unlockedCostumes, ...acceptedNewUnlocks]);
+  const safeUnlockedCostumes = MASCOT_COSTUMES.filter((c) => finalUnlockedSet.has(c.id)).map(
+    (c) => c.id
+  );
+  const safeWardrobeTickets = Math.max(0, existingWardrobe.tickets - acceptedNewUnlocks.length);
+  const safeEquippedByCompanion = {
+    cat: finalUnlockedSet.has(incomingWardrobe.equippedByCompanion.cat)
+      ? incomingWardrobe.equippedByCompanion.cat
+      : existingWardrobe.equippedByCompanion.cat || DEFAULT_COSTUME_ID,
+    corgi: finalUnlockedSet.has(incomingWardrobe.equippedByCompanion.corgi)
+      ? incomingWardrobe.equippedByCompanion.corgi
+      : existingWardrobe.equippedByCompanion.corgi || DEFAULT_COSTUME_ID,
+  };
+  const safeWardrobe = {
+    tickets: safeWardrobeTickets,
+    unlockedCostumes: safeUnlockedCostumes,
+    equippedByCompanion: safeEquippedByCompanion,
+  };
+  const wardrobeTampered =
+    incomingWardrobe.tickets !== safeWardrobe.tickets ||
+    JSON.stringify(incomingWardrobe.unlockedCostumes) !== JSON.stringify(safeWardrobe.unlockedCostumes) ||
+    JSON.stringify(incomingWardrobe.equippedByCompanion) !==
+      JSON.stringify(safeWardrobe.equippedByCompanion);
 
   const safeDailyUsed =
     Number.isInteger(dailyKidCoinsUsed) && dailyKidCoinsUsed >= 0 ? dailyKidCoinsUsed : 0;
@@ -156,6 +206,7 @@ export function enforceLearnerSyncAuthority({
     incomingState.designCandidate !== lockedDesignCandidate ||
     incomingCoins !== nextCoins ||
     incomingState.rewards?.spentCoins !== lockedSpentCoins ||
+    wardrobeTampered ||
     JSON.stringify(incomingState.rewards?.catalog || []) !== JSON.stringify(lockedCatalog) ||
     JSON.stringify(incomingState.rewards?.redemptions || []) !== JSON.stringify(lockedRedemptions);
 
@@ -211,6 +262,7 @@ export function enforceLearnerSyncAuthority({
     splitFlipped: safeSplitFlipped,
     dailyProgress: safeDailyProgress,
     session: safeSession,
+    wardrobe: safeWardrobe,
     rewards: {
       ...incomingState.rewards,
       coins: nextCoins,
