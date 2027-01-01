@@ -110,6 +110,114 @@ const PARENT_TURNSTILE_CONTENT_SECURITY_POLICY = [
 const DEFAULT_GITHUB_FEEDBACK_REPO = 'teruhisa/kazoku-kanjistep';
 const MAX_STORED_COMMUNITY_FEEDBACK = 500;
 const ADMIN_VERIFY_MAX_FAILURES = 15;
+const PREVIEW_UNVERIFIED_PARENT_KEY_SENTINEL = '__PREVIEW_UNVERIFIED__';
+
+function resolvePreviewSeedOrigin(env, requestUrl) {
+  const raw = String(env?.PREVIEW_SEED_ORIGIN || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:') return null;
+    if (requestUrl && parsed.origin.toLowerCase() === requestUrl.origin.toLowerCase()) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchJsonWithTimeout(env, targetUrl, init = {}, timeoutMs = 5_000) {
+  try {
+    const useServiceBinding =
+      Boolean(env?.PROD_SEED_SERVICE) && typeof env.PROD_SEED_SERVICE.fetch === 'function';
+    const res = useServiceBinding
+      ? await env.PROD_SEED_SERVICE.fetch(targetUrl, {
+          ...init,
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+      : await fetch(targetUrl, {
+          ...init,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+    if (!res.ok) return { ok: false, status: res.status, data: null };
+    const data = await res.json().catch(() => null);
+    return { ok: true, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+/**
+ * Preview-only read-only snapshot seeder:
+ * When `env.PREVIEW_SEED_ORIGIN` is configured (never set in production), opening an existing
+ * production family ID on a Preview automatically clones its metadata, UI preferences, and
+ * learner state into the Preview's isolated `FamilySpaceDO` without ever writing to production.
+ */
+async function ensurePreviewFamilySeeded(env, requestUrl, familyId, stub) {
+  const seedOrigin = resolvePreviewSeedOrigin(env, requestUrl);
+  if (!seedOrigin) return false;
+  const existing = await stub.getInfo();
+  if (existing?.exists) return false;
+
+  const infoRes = await fetchJsonWithTimeout(env, `${seedOrigin}/api/f/${familyId}/info`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!infoRes.ok || !infoRes.data?.exists) return false;
+
+  const [prefsRes, syncRes] = await Promise.all([
+    fetchJsonWithTimeout(env, `${seedOrigin}/api/f/${familyId}/ui-preferences`, {
+      headers: { Accept: 'application/json' },
+    }),
+    fetchJsonWithTimeout(env, `${seedOrigin}/api/f/${familyId}/learner-sync`, {
+      headers: { Accept: 'application/json' },
+    }),
+  ]);
+
+  const seeded = await stub.seedPreviewFamily({
+    familyId,
+    familyName: typeof infoRes.data.familyName === 'string' ? infoRes.data.familyName : '',
+    createdAt: typeof infoRes.data.createdAt === 'string' ? infoRes.data.createdAt : new Date().toISOString(),
+    preferences: prefsRes.ok && isPlainObject(prefsRes.data?.preferences) ? prefsRes.data.preferences : null,
+    learnerState: syncRes.ok && syncRes.data?.hasData && isPlainObject(syncRes.data?.state) ? syncRes.data.state : null,
+    nowIso: new Date().toISOString(),
+  });
+  return Boolean(seeded?.seeded);
+}
+
+async function verifyParentKeyWithPreviewSupport(
+  env,
+  requestUrl,
+  familyId,
+  stub,
+  candidateKey,
+  { clientIp = 'unknown', countFailure = true } = {}
+) {
+  const result = await stub.verifyParentKey(candidateKey, { clientIp, countFailure });
+  if (!result?.needsPreviewUpstreamVerify) return result;
+
+  const seedOrigin = resolvePreviewSeedOrigin(env, requestUrl);
+  if (!seedOrigin || !isValidParentKey(candidateKey)) {
+    if (countFailure) await stub.recordParentVerifyFailure({ clientIp });
+    return { exists: true, verified: false, rateLimited: false };
+  }
+
+  const upstream = await fetchJsonWithTimeout(env, `${seedOrigin}/api/f/${familyId}/verify-parent`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: seedOrigin,
+    },
+    body: JSON.stringify({ parentKey: candidateKey }),
+  });
+
+  if (upstream.ok && upstream.data?.verified === true) {
+    const hash = await sha256Hex(candidateKey);
+    await stub.bindPreviewParentKeyHash(hash);
+    return { exists: true, verified: true, rateLimited: false };
+  }
+
+  if (countFailure) await stub.recordParentVerifyFailure({ clientIp });
+  return { exists: true, verified: false, rateLimited: false };
+}
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -423,6 +531,73 @@ export class FamilySpaceDO extends DurableObject {
     });
   }
 
+  async seedPreviewFamily({
+    familyId,
+    familyName = '',
+    createdAt = new Date().toISOString(),
+    preferences = null,
+    learnerState = null,
+    nowIso = new Date().toISOString(),
+  }) {
+    return this.ctx.storage.transactionSync(() => {
+      const existing = this._getMetaRow();
+      if (existing) return { seeded: false, alreadyExists: true };
+
+      const cleanName = sanitizeFamilyName(familyName);
+      const cleanPrefs = sanitizeUiPreferences({
+        ...(isPlainObject(preferences) ? preferences : {}),
+        updatedAt: nowIso,
+      });
+      this.ctx.storage.sql.exec(
+        'INSERT INTO family_meta (id, family_id, family_name, parent_key_hash, created_at) VALUES (1, ?, ?, ?, ?)',
+        familyId,
+        cleanName,
+        PREVIEW_UNVERIFIED_PARENT_KEY_SENTINEL,
+        createdAt
+      );
+      this.ctx.storage.sql.exec(
+        'INSERT OR REPLACE INTO family_ui_prefs (id, prefs_json, updated_at) VALUES (1, ?, ?)',
+        JSON.stringify(cleanPrefs),
+        nowIso
+      );
+      if (isPlainObject(learnerState)) {
+        const hydrated = hydrateLearnerState(learnerState, {
+          defaultDesignCandidate: DEFAULT_DESIGN_CANDIDATE_SLUG,
+          todayDateKey: resolvePreservedDailyDateKey(learnerState, String(nowIso).slice(0, 10)),
+        });
+        this.ctx.storage.sql.exec(
+          'INSERT OR REPLACE INTO family_sync (id, revision, updated_at, state_json) VALUES (1, 1, ?, ?)',
+          nowIso,
+          JSON.stringify(hydrated)
+        );
+      }
+      return { seeded: true, familyId, familyName: cleanName, createdAt };
+    });
+  }
+
+  async bindPreviewParentKeyHash(parentKeyHash) {
+    if (typeof parentKeyHash !== 'string' || !/^[0-9a-f]{64}$/.test(parentKeyHash)) {
+      return { bound: false };
+    }
+    return this.ctx.storage.transactionSync(() => {
+      const meta = this._getMetaRow();
+      if (!meta || meta.parent_key_hash !== PREVIEW_UNVERIFIED_PARENT_KEY_SENTINEL) {
+        return { bound: false };
+      }
+      this.ctx.storage.sql.exec(
+        'UPDATE family_meta SET parent_key_hash = ? WHERE id = 1',
+        parentKeyHash
+      );
+      return { bound: true };
+    });
+  }
+
+  async recordParentVerifyFailure({ clientIp = 'unknown' } = {}) {
+    const ipKey = String(clientIp || 'unknown').slice(0, 64);
+    this._recordVerifyFailure(ipKey, Date.now());
+    return { recorded: true };
+  }
+
   async getInfo() {
     const meta = this._getMetaRow();
     if (!meta) return { exists: false };
@@ -464,6 +639,15 @@ export class FamilySpaceDO extends DurableObject {
 
     if (countFailure && recentFailures.length >= VERIFY_MAX_FAILURES_PER_WINDOW) {
       return { exists: true, verified: false, rateLimited: true };
+    }
+
+    if (meta.parent_key_hash === PREVIEW_UNVERIFIED_PARENT_KEY_SENTINEL) {
+      return {
+        exists: true,
+        verified: false,
+        rateLimited: false,
+        needsPreviewUpstreamVerify: true,
+      };
     }
 
     if (!isValidParentKey(candidateKey) || !meta.parent_key_hash) {
@@ -1270,6 +1454,7 @@ export default {
         const familyId = familyApiMatch[1];
         const resource = familyApiMatch[2];
         const stub = env.FAMILY_SPACE.getByName(familyId);
+        await ensurePreviewFamilySeeded(env, url, familyId, stub);
 
         if (request.method === 'GET' && resource === 'info') {
           const info = await stub.getInfo();
@@ -1290,7 +1475,14 @@ export default {
               : '') ||
             request.headers.get('x-parent-key') ||
             '';
-          const result = await stub.verifyParentKey(candidateKey, { clientIp, countFailure: true });
+          const result = await verifyParentKeyWithPreviewSupport(
+            env,
+            url,
+            familyId,
+            stub,
+            candidateKey,
+            { clientIp, countFailure: true }
+          );
           if (!result.exists) {
             return respondJson({ ok: false, exists: false, error: 'Family not found' }, 404);
           }
@@ -1320,7 +1512,10 @@ export default {
           const csrfErr = assertSameOriginJsonPost(request, url);
           if (csrfErr) return csrfErr;
           const parentKey = request.headers.get('x-parent-key') || '';
-          const auth = await stub.verifyParentKey(parentKey, { clientIp, countFailure: true });
+          const auth = await verifyParentKeyWithPreviewSupport(env, url, familyId, stub, parentKey, {
+            clientIp,
+            countFailure: true,
+          });
           if (!auth.exists) {
             return respondJson({ ok: false, error: 'Family not found' }, 404);
           }
@@ -1348,7 +1543,10 @@ export default {
           const guardErr = assertSameOriginJsonPost(request, url);
           if (guardErr) return guardErr;
           const parentKey = (request.headers.get('x-parent-key') || '').trim();
-          const auth = await stub.verifyParentKey(parentKey, { clientIp, countFailure: true });
+          const auth = await verifyParentKeyWithPreviewSupport(env, url, familyId, stub, parentKey, {
+            clientIp,
+            countFailure: true,
+          });
           if (!auth.exists) return respondJson({ ok: false, error: 'Family not found' }, 404);
           if (auth.rateLimited) {
             return respondJson(
@@ -1449,7 +1647,10 @@ export default {
           const parentKey = (request.headers.get('x-parent-key') || '').trim();
           let isParentAuthorized = false;
           if (parentKey) {
-            const auth = await stub.verifyParentKey(parentKey, { clientIp, countFailure: true });
+            const auth = await verifyParentKeyWithPreviewSupport(env, url, familyId, stub, parentKey, {
+              clientIp,
+              countFailure: true,
+            });
             if (!auth.exists) {
               return respondJson({ ok: false, error: 'Family not found' }, 404);
             }

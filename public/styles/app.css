@@ -6418,7 +6418,13 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 .pk-inspector-vocab {
   color: #334155;
   font-weight: 700;
+  line-height: 1.9;
   overflow-wrap: anywhere;
+}
+
+.pk-inspector-vocab-en {
+  color: #475569;
+  font-weight: 600;
 }
 
 .pk-inspector-modes {
@@ -6806,13 +6812,84 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-inspector-words {
   display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 6px;
-  font-size: 12px;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12.5px;
   color: #334155;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.pk-word-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pk-word-label {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #1E293B;
+}
+
+.pk-word-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pk-word-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  padding: 8px 10px 6px;
+  border-radius: 10px;
+  border: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pk-word-term {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0F172A;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pk-word-ruby {
+  ruby-position: over;
+  ruby-align: center;
+  line-height: 2;
+}
+
+.pk-word-ruby rt {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #475569;
+  line-height: 1.2;
+}
+
+.pk-word-en {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.pk-word-none {
+  font-size: 12px;
+  color: #475569;
 }
 
 .pk-mastered-spotlight-grid {
@@ -7067,7 +7144,7 @@ body.pk-modal-open {
 
 .pk-inspector.is-side .pk-inspector-words {
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
 }
 
 .pk-inline-inspector {

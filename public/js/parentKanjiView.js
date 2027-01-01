@@ -78,11 +78,17 @@ function filterKanjiList(list, filter, searchQuery = '') {
     if (normalizeSearchText(k.readingJa).includes(q)) return true;
     if (normalizeSearchText(k.meaningEn).includes(q)) return true;
     const onHit = (k.onyomiWords || []).some(
-      (w) => normalizeSearchText(w.vocab).includes(q) || normalizeSearchText(w.readingJa).includes(q)
+      (w) =>
+        normalizeSearchText(w.vocab).includes(q) ||
+        normalizeSearchText(w.readingJa).includes(q) ||
+        normalizeSearchText(w.meaningEn).includes(q)
     );
     if (onHit) return true;
     const kunHit = (k.kunyomiWords || []).some(
-      (w) => normalizeSearchText(w.vocab).includes(q) || normalizeSearchText(w.readingJa).includes(q)
+      (w) =>
+        normalizeSearchText(w.vocab).includes(q) ||
+        normalizeSearchText(w.readingJa).includes(q) ||
+        normalizeSearchText(w.meaningEn).includes(q)
     );
     return kunHit;
   });
@@ -149,6 +155,29 @@ function renderGradeProgressCard(gradeData, lang = 'ja') {
     </div>`;
 }
 
+function renderWordRuby(vocab, readingJa) {
+  if (!vocab) return '';
+  if (!readingJa) return escapeHtml(vocab);
+  return `<ruby class="pk-word-ruby">${escapeHtml(vocab)}<rp>(</rp><rt>${escapeHtml(readingJa)}</rt><rp>)</rp></ruby>`;
+}
+
+function renderInspectorWordList(words, lang = 'ja') {
+  const en = lang === 'en';
+  const validWords = Array.isArray(words) ? words.filter((x) => x && String(x.vocab || '').trim()) : [];
+  if (validWords.length === 0) {
+    return `<span class="pk-word-none">${en ? 'Not applicable' : '収録なし'}</span>`;
+  }
+  return `<ul class="pk-word-list">${validWords
+    .map((x) => {
+      const meaningEn = typeof x.meaningEn === 'string' ? x.meaningEn.trim() : '';
+      return `<li class="pk-word-item">
+          <span class="pk-word-term">${renderWordRuby(x.vocab, x.readingJa)}</span>
+          ${meaningEn ? `<span class="pk-word-en">${escapeHtml(meaningEn)}</span>` : ''}
+        </li>`;
+    })
+    .join('')}</ul>`;
+}
+
 function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {}) {
   const en = lang === 'en';
   if (!entry) {
@@ -171,23 +200,13 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
   const w = modeSymbol(entry.writingStatus, entry.inCurriculum, lang);
   const reasons = buildReasonChips(entry, lang);
 
-  const onWordsText =
-    entry.onyomiWords && entry.onyomiWords.length > 0
-      ? entry.onyomiWords.map((x) => `${x.vocab} (${x.readingJa})`).join(en ? ' · ' : '・')
-      : en
-        ? 'Not applicable'
-        : '収録なし';
-  const kunWordsText =
-    entry.kunyomiWords && entry.kunyomiWords.length > 0
-      ? entry.kunyomiWords.map((x) => `${x.vocab} (${x.readingJa})`).join(en ? ' · ' : '・')
-      : en
-        ? 'Not applicable'
-        : '収録なし';
+  const onWordsHtml = renderInspectorWordList(entry.onyomiWords, lang);
+  const kunWordsHtml = renderInspectorWordList(entry.kunyomiWords, lang);
 
   const vocabLine = entry.vocab
     ? en
-      ? `Example: ${escapeHtml(entry.vocab)} (${escapeHtml(entry.readingJa || '')})${entry.meaningEn ? ` — ${escapeHtml(entry.meaningEn)}` : ''}`
-      : `代表語：${escapeHtml(entry.vocab)}（${escapeHtml(entry.readingJa || '')}）${entry.meaningEn ? ` / ${escapeHtml(entry.meaningEn)}` : ''}`
+      ? `Example: ${renderWordRuby(entry.vocab, entry.readingJa)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">— ${escapeHtml(entry.meaningEn)}</span>` : ''}`
+      : `代表語：${renderWordRuby(entry.vocab, entry.readingJa)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">/ ${escapeHtml(entry.meaningEn)}</span>` : ''}`
     : en
       ? 'MEXT Elementary Kanji'
       : '学習データ拡張予定（文科省配当漢字）';
@@ -228,8 +247,14 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
           ${reasons.map((tag) => `<span class="pk-reason-chip">${escapeHtml(tag)}</span>`).join('')}
         </div>
         <div class="pk-inspector-words">
-          <span><strong>${en ? 'On: ' : '音：'}</strong>${escapeHtml(onWordsText)}</span>
-          <span><strong>${en ? 'Kun: ' : '訓：'}</strong>${escapeHtml(kunWordsText)}</span>
+          <div class="pk-word-group" data-testid="pk-inspector-on-words">
+            <strong class="pk-word-label">${en ? 'On-yomi' : '音読み'}</strong>
+            ${onWordsHtml}
+          </div>
+          <div class="pk-word-group" data-testid="pk-inspector-kun-words">
+            <strong class="pk-word-label">${en ? 'Kun-yomi' : '訓読み'}</strong>
+            ${kunWordsHtml}
+          </div>
         </div>
       </div>
     </div>`;
