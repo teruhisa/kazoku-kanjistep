@@ -741,7 +741,7 @@
     .reward-icon-select,
     .add-reward-fields input[type="text"],
     .add-reward-fields input[type="number"] {
-      min-height: 40px;
+      min-height: 44px;
       padding: 6px 10px;
       border-radius: 10px;
       border: 1.5px solid #CBD5E1;
@@ -750,8 +750,19 @@
       font-size: 13.5px;
       font-weight: 600;
     }
+    .add-reward-fields input[type="text"]::placeholder {
+      color: #64748B;
+      opacity: 1;
+    }
+    @media (max-width: 900px) {
+      .reward-icon-select,
+      .add-reward-fields input[type="text"],
+      .add-reward-fields input[type="number"] {
+        font-size: 16px;
+      }
+    }
     .add-reward-fields input[type="text"] {
-      flex: 1 1 200px;
+      flex: 1 1 240px;
     }
     .add-reward-fields input[type="number"] {
       width: 92px;
@@ -915,8 +926,10 @@
       align-items: center;
     }
     .pp-scan-form input[type="text"] {
-      flex: 1 1 240px;
-      min-height: 42px;
+      flex: 1 1 100%;
+      width: 100%;
+      box-sizing: border-box;
+      min-height: 44px;
       padding: 8px 12px;
       border-radius: 10px;
       border: 1.5px solid #CBD5E1;
@@ -924,6 +937,15 @@
       font-weight: 600;
       color: #0F172A;
       background: #FFFFFF;
+    }
+    .pp-scan-form input[type="text"]::placeholder {
+      color: #64748B;
+      opacity: 1;
+    }
+    @media (max-width: 900px) {
+      .pp-scan-form input[type="text"] {
+        font-size: 16px;
+      }
     }
     .pp-lock-card {
       max-width: 560px;
@@ -933,6 +955,11 @@
       border-radius: 20px;
       padding: 24px;
       box-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+    }
+    @media (max-width: 560px) {
+      .pp-lock-card {
+        padding: 18px 14px;
+      }
     }
     .cfb-backdrop {
       position: fixed;

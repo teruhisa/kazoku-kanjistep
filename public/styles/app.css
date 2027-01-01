@@ -6262,7 +6262,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-layout-pill,
 .pk-filter-pill {
-  min-height: 40px;
+  min-height: 44px;
   padding: 7px 13px;
   border-radius: 999px;
   border: 1px solid #CBD5E1;
@@ -6285,10 +6285,9 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-filter-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
   margin-bottom: 10px;
 }
 
@@ -6296,14 +6295,15 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 1 1 220px;
-  max-width: 320px;
+  width: 100%;
+  max-width: 520px;
+  flex: 0 0 auto;
 }
 
 .pk-search-input {
   width: 100%;
-  min-height: 42px;
-  padding: 7px 42px 7px 14px;
+  min-height: 44px;
+  padding: 8px 16px;
   border-radius: 999px;
   border: 1.5px solid #CBD5E1;
   background: #FFFFFF;
@@ -6311,6 +6311,21 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   font-size: 14px;
   font-weight: 600;
   box-sizing: border-box;
+}
+
+.pk-search-wrap.has-query .pk-search-input {
+  padding-right: 50px;
+}
+
+.pk-search-input::-webkit-search-cancel-button,
+.pk-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.pk-search-input::placeholder {
+  color: #64748B;
+  opacity: 1;
 }
 
 @media (max-width: 900px) {
@@ -6327,15 +6342,24 @@ body[data-design="kokugo-notebook"] .home-hero-card {
 
 .pk-search-clear {
   position: absolute;
+  top: 50%;
   right: 2px;
-  min-width: 40px;
-  min-height: 40px;
+  transform: translateY(-50%);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: #64748B;
   font-weight: 800;
   cursor: pointer;
+}
+
+.pk-search-clear[hidden] {
+  display: none;
 }
 
 .pk-empty-filter {
@@ -6722,7 +6746,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.pk-ledger-vocab small { color: #64748B; font-weight: 600; }
+.pk-ledger-vocab small { color: #475569; font-weight: 600; }
 .pk-ledger-note { font-size: 11.5px; color: #475569; font-weight: 600; }
 
 .pk-unseen-details {
@@ -6794,6 +6818,7 @@ body[data-design="kokugo-notebook"] .home-hero-card {
   font-size: 12.5px;
   color: #334155;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .pk-word-group {
