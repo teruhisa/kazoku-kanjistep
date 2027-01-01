@@ -54,5 +54,28 @@
       "tag": "v2",
       "new_sqlite_classes": ["FeedbackInboxDO"]
     }
-  ]
+  ],
+  "previews": {
+    "vars": {
+      "PREVIEW_SEED_ORIGIN": "https://kazoku-kanjistep.kanjistep.workers.dev"
+    },
+    "services": [
+      {
+        "binding": "PROD_SEED_SERVICE",
+        "service": "kazoku-kanjistep"
+      }
+    ],
+    "durable_objects": {
+      "bindings": [
+        {
+          "name": "FAMILY_SPACE",
+          "class_name": "FamilySpaceDO"
+        },
+        {
+          "name": "FEEDBACK_INBOX",
+          "class_name": "FeedbackInboxDO"
+        }
+      ]
+    }
+  }
 }

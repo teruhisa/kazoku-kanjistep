@@ -9,6 +9,10 @@
  */
 
 import { buildFamilyUrls, isValidFamilyId, parseFamilyInput } from '../../src/domain/familySpace.js';
+import {
+  buildPreviewReviewUrl,
+  parseReviewTargetFromSearch,
+} from '../../src/domain/communityFeedback.js';
 import { formatVersionFooterText } from '../../src/data/buildVersion.js';
 import { renderQrCodeSvg } from '../../src/domain/qrCode.js';
 import { DEFAULT_APP_LOGO_STYLE } from '../../src/domain/uiPreferences.js';
@@ -31,6 +35,7 @@ const rootEl = document.getElementById('landing-root');
 const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
 
 const scanner = createQrScannerController();
+const REVIEW_TARGET = parseReviewTargetFromSearch(window.location?.search || '');
 
 let uiLang = detectInitialUiLang({ search: window.location?.search || '' });
 let createdFamily = null; // { familyId, familyName, parentKey, kidUrl, parentUrl, kidPath, parentPath }
@@ -201,13 +206,17 @@ async function navigateFromParsedInput(rawValue) {
       return;
     }
     const info = await res.json().catch(() => null);
+    const targetRole = REVIEW_TARGET.review || parsed.role || 'kid';
     saveLastFamily({
       familyId: parsed.familyId,
       familyName: info?.familyName || '',
       parentKey: null, // Never persist unverified ?k= before parentPortal verifies it
-      role: parsed.role || 'kid',
+      role: targetRole,
     });
-    if (parsed.role === 'parent') {
+    if (targetRole === 'parent') {
+      const destUrl = REVIEW_TARGET.review
+        ? buildPreviewReviewUrl(window.location.origin, REVIEW_TARGET, { familyId: parsed.familyId })
+        : `${window.location.origin}/f/${parsed.familyId}/parent`;
       if (parsed.parentKey) {
         // Hand off candidate key via ephemeral sessionStorage instead of HTTP GET ?k= URL / history
         try {
@@ -216,21 +225,94 @@ async function navigateFromParsedInput(rawValue) {
             parsed.parentKey
           );
         } catch {
-          // fallback if sessionStorage is disabled
-          window.location.assign(`/f/${parsed.familyId}/parent?k=${encodeURIComponent(parsed.parentKey)}`);
+          const fallback = new URL(destUrl);
+          fallback.searchParams.set('k', parsed.parentKey);
+          window.location.assign(fallback.toString());
           return;
         }
       }
-      window.location.assign(`/f/${parsed.familyId}/parent`);
+      window.location.assign(destUrl);
       return;
     }
-    window.location.assign(`/f/${parsed.familyId}/kid`);
+    const kidDest = REVIEW_TARGET.review
+      ? buildPreviewReviewUrl(window.location.origin, REVIEW_TARGET, { familyId: parsed.familyId })
+      : `/f/${parsed.familyId}/kid`;
+    window.location.assign(kidDest);
   } catch {
     errorMessage = isEn()
       ? 'Connection failed. Please check your internet connection and retry.'
       : '接続に失敗しました。ネットワークをご確認のうえ再試行してください。';
     render();
   }
+}
+
+function describeReviewTarget(target, en) {
+  if (!target?.review) return '';
+  const pageLabel =
+    target.review === 'parent'
+      ? en
+        ? 'Parent Portal'
+        : '保護者専用ポータル'
+      : en
+        ? "Kid's Study App"
+        : 'こども学習画面';
+  const tabLabels = {
+    settings: en ? 'Settings' : '学年・設定',
+    progress: en ? 'Progress' : '学習進捗',
+    kanji: en ? 'Kanji List' : '必須漢字一覧',
+    rewards: en ? 'Rewards' : 'ごほうび',
+    calendar: en ? 'Calendar' : 'カレンダー',
+    devices: en ? 'Devices' : '端末連携',
+  };
+  const parts = [pageLabel];
+  if (target.tab && tabLabels[target.tab]) parts.push(tabLabels[target.tab]);
+  if (target.grade) parts.push(en ? `Grade ${target.grade}` : `小${target.grade}`);
+  if (target.kanji) parts.push(`「${target.kanji}」`);
+  return parts.join(' → ');
+}
+
+function renderReviewTargetBanner() {
+  if (!REVIEW_TARGET.review) return '';
+  const en = isEn();
+  const targetLabel = describeReviewTarget(REVIEW_TARGET, en);
+  const last = readLastFamily();
+  const jumpHref = last
+    ? buildPreviewReviewUrl(window.location.origin, REVIEW_TARGET, { familyId: last.familyId })
+    : '';
+  const createdHref = createdFamily
+    ? buildPreviewReviewUrl(window.location.origin, REVIEW_TARGET, { familyId: createdFamily.familyId })
+    : '';
+
+  return `
+    <section class="lp-returning" style="background:#EFF6FF;border-color:#93C5FD;" data-testid="landing-review-banner">
+      <div style="flex:1;min-width:240px;">
+        <strong style="font-size:14.5px;color:#1E3A8A;">
+          ${renderAppIcon('sparkle', { size: 18 })} ${
+            en ? `PR Review Shortcut: ${escapeHtml(targetLabel)}` : `PRプレビュー確認先：${escapeHtml(targetLabel)}`
+          }
+        </strong>
+        <div style="font-size:12.5px;color:#1E40AF;margin-top:3px;">
+          ${
+            en
+              ? 'Paste your existing production Family URL or 16-char code below to auto-clone a safe read-only snapshot (never writes to prod) and jump straight to this page.'
+              : '下の欄に本番の家族URLまたは16文字の家族コードを貼り付けると、本番データの安全なコピーを自動複製し、この画面へ直接移動します（本番データは変更されません）。'
+          }
+        </div>
+      </div>
+      <div class="lp-returning-actions">
+        ${
+          createdHref
+            ? `<a class="btn btn-primary" href="${escapeHtml(createdHref)}" style="text-decoration:none;" data-testid="landing-review-jump-created">${
+                en ? 'Open Review Page →' : '確認画面を直接開く →'
+              }</a>`
+            : jumpHref
+              ? `<a class="btn btn-primary" href="${escapeHtml(jumpHref)}" style="text-decoration:none;" data-testid="landing-review-jump-last">${
+                  en ? 'Jump to Review Page →' : 'この確認画面へ直接移動 →'
+                }</a>`
+              : ''
+        }
+      </div>
+    </section>`;
 }
 
 function renderReturningBanner() {
@@ -561,6 +643,7 @@ function render() {
     ${toastMessage ? `<div class="lp-toast" role="status" data-testid="landing-toast">${escapeHtml(toastMessage)}</div>` : ''}
     ${errorMessage ? `<div class="lp-error" role="alert" data-testid="landing-error">${renderAppIcon('warning', { size: 18 })} ${escapeHtml(errorMessage)}</div>` : ''}
 
+    ${renderReviewTargetBanner()}
     ${renderReturningBanner()}
 
     <section class="lp-card" data-testid="landing-create-section">

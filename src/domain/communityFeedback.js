@@ -23,6 +23,29 @@ export const COMMUNITY_FEEDBACK_STATUSES = Object.freeze([
 
 export const COMMUNITY_FEEDBACK_PRIORITIES = Object.freeze(['P0', 'P1', 'P2']);
 
+export const PARENT_PORTAL_TABS = Object.freeze([
+  'settings',
+  'progress',
+  'kanji',
+  'rewards',
+  'calendar',
+  'devices',
+]);
+
+const PARENT_PORTAL_TAB_SET = new Set(PARENT_PORTAL_TABS);
+
+export function isValidParentPortalTab(raw) {
+  return typeof raw === 'string' && PARENT_PORTAL_TAB_SET.has(raw);
+}
+
+export function sanitizeSingleKanjiParam(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  const chars = Array.from(trimmed);
+  if (chars.length !== 1) return '';
+  return /^[\u3400-\u9fff\uf900-\ufaff々〆〇]$/u.test(chars[0]) ? chars[0] : '';
+}
+
 export const MAX_FEEDBACK_MESSAGE_LENGTH = 500;
 export const MIN_FEEDBACK_MESSAGE_LENGTH = 4;
 export const MAX_IMPLEMENTATION_PLAN_LENGTH = 2000;
@@ -111,20 +134,79 @@ export function scrubPotentialPii(text) {
 
 function sanitizeOptionalContext(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { sourcePage: 'unknown', grade: null, deviceHint: '' };
+    return { sourcePage: 'unknown', tab: '', grade: null, kanji: '', deviceHint: '' };
   }
   const allowedSources = new Set(['parent', 'landing', 'kid', 'unknown']);
   const sourcePage =
     typeof raw.sourcePage === 'string' && allowedSources.has(raw.sourcePage)
       ? raw.sourcePage
       : 'unknown';
+  const tab = sourcePage === 'parent' && isValidParentPortalTab(raw.tab) ? raw.tab : '';
   const gradeNum = Number(raw.grade);
   const grade = Number.isInteger(gradeNum) && gradeNum >= 1 && gradeNum <= 6 ? gradeNum : null;
+  const kanji = sanitizeSingleKanjiParam(raw.kanji);
   const deviceHint =
     typeof raw.deviceHint === 'string'
       ? raw.deviceHint.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 48)
       : '';
-  return { sourcePage, grade, deviceHint };
+  return { sourcePage, tab, grade, kanji, deviceHint };
+}
+
+/**
+ * Safely parses PR preview deep-link query parameters (`?review=parent&tab=kanji&grade=3&kanji=学`).
+ */
+export function parseReviewTargetFromSearch(search = '') {
+  const params = new URLSearchParams(typeof search === 'string' ? search : '');
+  const rawReview = (params.get('review') || '').trim().toLowerCase();
+  const review = rawReview === 'parent' || rawReview === 'kid' ? rawReview : '';
+  const rawTab = (params.get('tab') || '').trim().toLowerCase();
+  const tab = isValidParentPortalTab(rawTab) ? rawTab : '';
+  const gradeNum = Number(params.get('grade'));
+  const grade = Number.isInteger(gradeNum) && gradeNum >= 1 && gradeNum <= 6 ? gradeNum : null;
+  const kanji = sanitizeSingleKanjiParam(params.get('kanji') || '');
+  return { review, tab, grade, kanji };
+}
+
+/**
+ * Builds a direct deep-link URL to the exact page/tab/grade/kanji where feedback was submitted.
+ * When `familyId` is omitted, produces a zero-PII landing review URL safe for public GitHub PRs.
+ */
+export function buildPreviewReviewUrl(previewOrigin, context = {}, { familyId = null } = {}) {
+  const baseOrigin = String(previewOrigin || '').replace(/\/+$/, '');
+  const sourcePage =
+    context?.review === 'parent' || context?.review === 'kid'
+      ? context.review
+      : context?.sourcePage === 'kid'
+        ? 'kid'
+        : context?.sourcePage === 'parent'
+          ? 'parent'
+          : context?.sourcePage === 'landing'
+            ? 'landing'
+            : 'parent';
+  const tab = sourcePage === 'parent' && isValidParentPortalTab(context?.tab) ? context.tab : '';
+  const gradeNum = Number(context?.grade);
+  const grade = Number.isInteger(gradeNum) && gradeNum >= 1 && gradeNum <= 6 ? gradeNum : null;
+  const kanji = sanitizeSingleKanjiParam(context?.kanji);
+
+  if (sourcePage === 'landing') {
+    return `${baseOrigin}/`;
+  }
+
+  const query = new URLSearchParams();
+  if (familyId) {
+    if (tab) query.set('tab', tab);
+    if (grade) query.set('grade', String(grade));
+    if (kanji) query.set('kanji', kanji);
+    const qs = query.toString();
+    const rolePath = sourcePage === 'kid' ? 'kid' : 'parent';
+    return `${baseOrigin}/f/${encodeURIComponent(familyId)}/${rolePath}${qs ? `?${qs}` : ''}`;
+  }
+
+  query.set('review', sourcePage);
+  if (tab) query.set('tab', tab);
+  if (grade) query.set('grade', String(grade));
+  if (kanji) query.set('kanji', kanji);
+  return `${baseOrigin}/?${query.toString()}`;
 }
 
 /**
@@ -159,7 +241,7 @@ export function validateCommunityFeedbackSubmission(raw) {
   const includeContext = raw.includeContext !== false;
   const context = includeContext
     ? sanitizeOptionalContext(raw.context)
-    : { sourcePage: 'omitted', grade: null, deviceHint: '' };
+    : { sourcePage: 'omitted', tab: '', grade: null, kanji: '', deviceHint: '' };
 
   return {
     ok: true,
@@ -271,10 +353,23 @@ export function formatGitHubIssuePayload(item) {
   const ctx = item.context || {};
   const ctxParts = [];
   if (ctx.sourcePage && ctx.sourcePage !== 'omitted' && ctx.sourcePage !== 'unknown') {
-    ctxParts.push(`画面: ${ctx.sourcePage === 'parent' ? '保護者専用ポータル' : ctx.sourcePage === 'landing' ? 'ランディングページ' : ctx.sourcePage}`);
+    const pageLabel =
+      ctx.sourcePage === 'parent'
+        ? '保護者専用ポータル'
+        : ctx.sourcePage === 'landing'
+          ? 'ランディングページ'
+          : ctx.sourcePage === 'kid'
+            ? 'こども学習画面'
+            : ctx.sourcePage;
+    ctxParts.push(`画面: ${pageLabel}${ctx.tab ? ` (${ctx.tab})` : ''}`);
   }
   if (ctx.grade) ctxParts.push(`学年: 小学${ctx.grade}年生`);
+  if (ctx.kanji) ctxParts.push(`漢字: ${ctx.kanji}`);
   if (ctx.deviceHint) ctxParts.push(`端末: ${ctx.deviceHint}`);
+  const reviewQuery =
+    ctx.sourcePage && ctx.sourcePage !== 'omitted' && ctx.sourcePage !== 'unknown'
+      ? buildPreviewReviewUrl('', ctx).replace(/^\//, '')
+      : '';
 
   const body = [
     `## ユーザーフィードバック概要（受理済み・匿名化済み）`,
@@ -282,6 +377,7 @@ export function formatGitHubIssuePayload(item) {
     `- **カテゴリ**: ${cat.labelJa}`,
     `- **優先度**: ${item.priority || 'P1'}`,
     ...(ctxParts.length > 0 ? [`- **環境メタ情報**: ${ctxParts.join(' / ')}`] : []),
+    ...(reviewQuery ? [`- **対象画面パス**: \`/${reviewQuery}\``] : []),
     '',
     '### 要望内容',
     safeSummary,
@@ -310,8 +406,15 @@ export function formatTelegramNotificationText(item, triageUrl = '') {
   const ctx = item.context || {};
   const meta = [
     ctx.grade ? `小${ctx.grade}` : null,
+    ctx.kanji ? `漢字「${ctx.kanji}」` : null,
     ctx.deviceHint || null,
-    ctx.sourcePage === 'parent' ? '保護者ポータル' : ctx.sourcePage === 'landing' ? 'トップ' : null,
+    ctx.sourcePage === 'parent'
+      ? `保護者ポータル${ctx.tab ? `(${ctx.tab})` : ''}`
+      : ctx.sourcePage === 'landing'
+        ? 'トップ'
+        : ctx.sourcePage === 'kid'
+          ? 'こども画面'
+          : null,
   ]
     .filter(Boolean)
     .join(' / ');
