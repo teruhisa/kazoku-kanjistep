@@ -762,9 +762,10 @@ export function createAppServer({
       // Multi-Family Space API (`/api/families`, `/api/f/:familyId/*`)
       if (req.method === 'POST' && pathname === '/api/families') {
         assertLocalJsonFeedbackRequest(req);
-        await readJsonBody(req);
+        const body = await readJsonBody(req);
+        const uiLang = typeof body?.uiLang === 'string' ? body.uiLang : 'ja';
         // Never accept user-supplied personal family names; auto-generate cute anonymous hiragana nickname
-        const created = await store.createFamily();
+        const created = await store.createFamily({ uiLang });
         return sendJson(res, 201, {
           ok: true,
           familyId: created.familyId,

@@ -229,3 +229,16 @@ export function formatTrackLevelBadge(trackId, level, lang = 'ja') {
   }
   return lang === 'en' ? `Grade ${safeLevel}` : `小学${safeLevel}年生`;
 }
+
+/**
+ * Returns the default learning track & level for a fresh user/family based on UI language:
+ *  - English (`en`) -> JLPT N5 (`{ learningTrack: 'jlpt', trackLevel: 'N5' }`)
+ *  - Japanese (`ja`, default) -> MEXT Grade 1 (`{ learningTrack: 'mext-elem', trackLevel: '1' }`)
+ */
+export function getDefaultLearningTrackForUiLang(uiLang = 'ja') {
+  const norm = typeof uiLang === 'string' ? uiLang.trim().toLowerCase() : 'ja';
+  if (norm === 'en' || norm.startsWith('en-') || norm.startsWith('en_')) {
+    return { learningTrack: 'jlpt', trackLevel: DEFAULT_JLPT_LEVEL };
+  }
+  return { learningTrack: DEFAULT_LEARNING_TRACK, trackLevel: '1' };
+}

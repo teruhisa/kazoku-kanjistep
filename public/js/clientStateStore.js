@@ -75,6 +75,8 @@ function sanitizeSelectionRecord(raw) {
 export function createLocalStateStore({
   storage = resolveDefaultStorage(),
   defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG,
+  defaultLearningTrack = 'mext-elem',
+  defaultTrackLevel = null,
   familyId = null,
 } = {}) {
   const validFamilyId = isValidFamilyId(familyId) ? familyId : null;
@@ -95,6 +97,8 @@ export function createLocalStateStore({
   let hasPersisted = initialStateRead.found && isPlainObject(initialStateRead.value);
   let memoryState = hydrateLearnerState(initialStateRead.value, {
     defaultDesignCandidate: effectiveDefaultDesign,
+    defaultLearningTrack,
+    defaultTrackLevel,
   });
 
   function getState() {
@@ -112,6 +116,19 @@ export function createLocalStateStore({
 
   function hasSavedState() {
     return hasPersisted;
+  }
+
+  function resetUnsavedDefaults({
+    defaultLearningTrack: nextTrack = defaultLearningTrack,
+    defaultTrackLevel: nextLevel = defaultTrackLevel,
+  } = {}) {
+    if (hasPersisted) return memoryState;
+    memoryState = hydrateLearnerState(null, {
+      defaultDesignCandidate: memorySelection?.candidateSlug || baseDefaultDesign,
+      defaultLearningTrack: nextTrack,
+      defaultTrackLevel: nextLevel,
+    });
+    return memoryState;
   }
 
   function getDesignSelection() {
@@ -293,6 +310,7 @@ export function createLocalStateStore({
     getState,
     setState,
     hasSavedState,
+    resetUnsavedDefaults,
     getDesignSelection,
     saveDesignSelection,
     subscribeCrossTab,

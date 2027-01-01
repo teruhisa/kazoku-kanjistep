@@ -145,7 +145,7 @@ async function handleCreateFamily(e) {
     const res = await fetch('/api/families', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ uiLang }),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || !data?.ok || !data.familyId || !data.parentKey) {

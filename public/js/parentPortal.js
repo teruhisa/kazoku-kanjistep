@@ -7,6 +7,7 @@
  */
 
 import { applyCommand } from '../../src/domain/commandDispatcher.js';
+import { getDefaultLearningTrackForUiLang } from '../../src/domain/learningTracks.js';
 import {
   buildFamilyApiBase,
   buildFamilyUrls,
@@ -2114,6 +2115,18 @@ function wireEvents() {
       const next = btn.dataset.lang;
       if (!next || next === uiLang) return;
       uiLang = saveUiLang(next);
+      // For a brand-new unsaved local session, align the initial default course with UI language
+      // (English -> JLPT N5, Japanese -> MEXT Grade 1) in-place so cross-tab listeners stay bound.
+      if (stateStore && !stateStore.hasSavedState() && !FAMILY_ID) {
+        const defTrack = getDefaultLearningTrackForUiLang(uiLang);
+        stateStore.resetUnsavedDefaults({
+          defaultLearningTrack: defTrack.learningTrack,
+          defaultTrackLevel: defTrack.trackLevel,
+        });
+        kanjiViewTrack = defTrack.learningTrack;
+        if (defTrack.learningTrack === 'jlpt') kanjiViewLevel = defTrack.trackLevel;
+        else kanjiGrade = Number(defTrack.trackLevel) || 1;
+      }
       clearFeedback();
       render({ preserveScroll: true });
     });
@@ -2493,17 +2506,27 @@ function wireEvents() {
   });
 
   rootEl.querySelector('[data-action="pp-toggle-lower-grades"]')?.addEventListener('click', () => {
-    const cur = stateStore.getState()?.includeLowerGrades !== false;
+    const curState = stateStore.getState();
+    const cur = curState?.includeLowerGrades !== false;
+    const isJlpt = curState?.learningTrack === 'jlpt';
     dispatchParentCommand(
       'set_include_lower_grades',
       { includeLowerGrades: !cur },
       isEn()
         ? !cur
-          ? 'Lower-Grade Review Mix turned ON.'
-          : 'Switched to Selected Grade Only.'
+          ? isJlpt
+            ? 'Prior-Level Review Mix turned ON.'
+            : 'Lower-Grade Review Mix turned ON.'
+          : isJlpt
+            ? 'Switched to Selected Level Only.'
+            : 'Switched to Selected Grade Only.'
         : !cur
-          ? '下の学年の復習ミックスをオンにしました。'
-          : '選択学年のみの出題に切り替えました。'
+          ? isJlpt
+            ? '前レベルの復習ミックスをオンにしました。'
+            : '下の学年の復習ミックスをオンにしました。'
+          : isJlpt
+            ? '選択レベルのみの出題に切り替えました。'
+            : '選択学年のみの出題に切り替えました。'
     );
   });
 
@@ -2628,7 +2651,12 @@ function wireEvents() {
 let listenersBound = false;
 
 async function initAuthorizedPortal() {
-  stateStore = createLocalStateStore({ familyId: FAMILY_ID });
+  const defaultTrack = getDefaultLearningTrackForUiLang(uiLang);
+  stateStore = createLocalStateStore({
+    familyId: FAMILY_ID,
+    defaultLearningTrack: defaultTrack.learningTrack,
+    defaultTrackLevel: defaultTrack.trackLevel,
+  });
   let safeStorage = null;
   try {
     safeStorage = window.localStorage || null;

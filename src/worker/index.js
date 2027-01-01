@@ -28,6 +28,8 @@ import {
   timingSafeEqualHex,
 } from '../domain/familySpace.js';
 import { buildSduiPayload } from '../domain/sduiPresenter.js';
+import { getDefaultLearningTrackForUiLang } from '../domain/learningTracks.js';
+import { createInitialAppState, startSession } from '../domain/sessionEngine.js';
 import {
   MAX_FEEDBACK_SUBMISSIONS_PER_FAMILY_PER_DAY,
   MAX_FEEDBACK_SUBMISSIONS_PER_IP_PER_DAY,
@@ -41,7 +43,6 @@ import {
   validateStatusUpdate,
   validateTriageDecision,
 } from '../domain/communityFeedback.js';
-import { startSession } from '../domain/sessionEngine.js';
 import { resolvePreservedDailyDateKey } from '../domain/dailySessionTracker.js';
 import { hydrateLearnerState } from '../domain/stateHydrator.js';
 import { toLocalDateKey } from '../domain/streakCalendar.js';
@@ -374,7 +375,13 @@ export class FamilySpaceDO extends DurableObject {
     }
   }
 
-  async initFamily({ familyId, familyName = '', parentKeyHash, nowIso = new Date().toISOString() }) {
+  async initFamily({
+    familyId,
+    familyName = '',
+    parentKeyHash,
+    nowIso = new Date().toISOString(),
+    uiLang = 'ja',
+  }) {
     return this.ctx.storage.transactionSync(() => {
       const existing = this._getMetaRow();
       if (existing) {
@@ -394,6 +401,19 @@ export class FamilySpaceDO extends DurableObject {
         JSON.stringify(defaultPrefs),
         nowIso
       );
+      const defaultTrack = getDefaultLearningTrackForUiLang(uiLang);
+      if (defaultTrack.learningTrack === 'jlpt') {
+        const initialState = createInitialAppState({
+          learningTrack: defaultTrack.learningTrack,
+          trackLevel: defaultTrack.trackLevel,
+          todayDateKey: toLocalDateKey(nowIso),
+        });
+        this.ctx.storage.sql.exec(
+          'INSERT OR REPLACE INTO family_sync (id, revision, updated_at, state_json) VALUES (1, 1, ?, ?)',
+          nowIso,
+          JSON.stringify(initialState)
+        );
+      }
       return {
         created: true,
         familyId,
@@ -1100,6 +1120,7 @@ export default {
         // Zero PII: ignore any client-supplied personal name and auto-generate a cute hiragana nickname
         const familyName = generateCuteFamilyNickname();
 
+        const uiLang = typeof parsed.body?.uiLang === 'string' ? parsed.body.uiLang : 'ja';
         const parentKey = generateParentKey();
         const parentKeyHash = await sha256Hex(parentKey);
         const nowIso = new Date().toISOString();
@@ -1107,7 +1128,7 @@ export default {
         for (let attempt = 0; attempt < 5; attempt += 1) {
           const familyId = generateFamilyId();
           const stub = env.FAMILY_SPACE.getByName(familyId);
-          const created = await stub.initFamily({ familyId, familyName, parentKeyHash, nowIso });
+          const created = await stub.initFamily({ familyId, familyName, parentKeyHash, nowIso, uiLang });
           if (created?.created) {
             console.log(JSON.stringify({ level: 'info', event: 'family_created', familyId }));
             return jsonResponse(

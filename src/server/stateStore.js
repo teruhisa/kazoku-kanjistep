@@ -21,6 +21,9 @@ import {
   timingSafeEqualHex,
 } from '../domain/familySpace.js';
 import { sanitizeUiPreferences } from '../domain/uiPreferences.js';
+import { getDefaultLearningTrackForUiLang } from '../domain/learningTracks.js';
+import { createInitialAppState } from '../domain/sessionEngine.js';
+import { toLocalDateKey } from '../domain/streakCalendar.js';
 
 export class FileStateStore {
   constructor(dataDir) {
@@ -207,7 +210,7 @@ export class FileStateStore {
     return record;
   }
 
-  async createFamily({ nowIso = new Date().toISOString() } = {}) {
+  async createFamily({ nowIso = new Date().toISOString(), uiLang = 'ja' } = {}) {
     let familyId = null;
     for (let i = 0; i < 6; i += 1) {
       const candidate = generateFamilyId();
@@ -225,13 +228,26 @@ export class FileStateStore {
     const createdAt = typeof nowIso === 'string' ? nowIso : new Date().toISOString();
     // Always auto-generate an anonymous cute hiragana nickname (zero PII persisted)
     const cleanName = generateCuteFamilyNickname();
+    const defaultTrack = getDefaultLearningTrackForUiLang(uiLang);
+    const initialSharedSync =
+      defaultTrack.learningTrack === 'jlpt'
+        ? {
+            revision: 1,
+            updatedAt: createdAt,
+            state: createInitialAppState({
+              learningTrack: defaultTrack.learningTrack,
+              trackLevel: defaultTrack.trackLevel,
+              todayDateKey: toLocalDateKey(createdAt),
+            }),
+          }
+        : null;
     const record = {
       familyId,
       familyName: cleanName,
       parentKeyHash,
       createdAt,
       uiPreferences: sanitizeUiPreferences(null),
-      sharedSync: null,
+      sharedSync: initialSharedSync,
     };
     this._saveFamilyRecord(record);
     return {

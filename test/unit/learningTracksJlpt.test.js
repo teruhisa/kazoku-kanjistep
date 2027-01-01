@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
   JLPT_KANJI_BY_LEVEL,
@@ -10,6 +13,7 @@ import {
   DEFAULT_LEARNING_TRACK,
   formatTrackLevelBadge,
   getAllLearningTracks,
+  getDefaultLearningTrackForUiLang,
   getEffectiveFuriganaGradeForTrack,
   getItemsForTrackLevel,
   getKanjiCharsForTrackLevel,
@@ -31,6 +35,8 @@ import { buildKanjiCoverage, buildTrackKanjiCoverage } from '../../src/domain/ka
 import { enforceLearnerSyncAuthority } from '../../src/domain/syncAuthority.js';
 import { renderParentKanjiCoverageView } from '../../public/js/parentKanjiView.js';
 import { buildCardSessionKey } from '../../public/js/cardDraftSync.js';
+import { createLocalStateStore } from '../../public/js/clientStateStore.js';
+import { createAppServer } from '../../src/server/createAppServer.js';
 
 test('JLPT Catalog & Track Registry: partitions all 1,026 core kanji & 1,678 items disjointly across N5-N2', () => {
   assert.equal(DEFAULT_LEARNING_TRACK, 'mext-elem');
@@ -243,4 +249,84 @@ test('Shared Mastery & ParentKanjiView: JLPT coverage shares mastery with MEXT a
   });
   assert.ok(htmlJa.includes('JLPT N5（入門）'));
   assert.ok(htmlJa.includes('JLPT 対象漢字'));
+});
+
+test('Language-based Track Defaults: English defaults to JLPT N5, Japanese defaults to MEXT Grade 1 (local + /api/families)', async () => {
+  assert.deepEqual(getDefaultLearningTrackForUiLang('en'), { learningTrack: 'jlpt', trackLevel: 'N5' });
+  assert.deepEqual(getDefaultLearningTrackForUiLang('en-US'), { learningTrack: 'jlpt', trackLevel: 'N5' });
+  assert.deepEqual(getDefaultLearningTrackForUiLang('ja'), { learningTrack: 'mext-elem', trackLevel: '1' });
+  assert.deepEqual(getDefaultLearningTrackForUiLang(''), { learningTrack: 'mext-elem', trackLevel: '1' });
+
+  // Fresh local store honors defaultLearningTrack/defaultTrackLevel, but persisted state wins
+  const map = new Map();
+  const storage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+  };
+  const enFresh = createLocalStateStore({
+    storage,
+    defaultLearningTrack: 'jlpt',
+    defaultTrackLevel: 'N5',
+  });
+  assert.equal(enFresh.getState().learningTrack, 'jlpt');
+  assert.equal(enFresh.getState().trackLevel, 'N5');
+  assert.equal(enFresh.hasSavedState(), false);
+
+  // resetUnsavedDefaults updates unsaved store in-place, and becomes a no-op once state is saved
+  enFresh.resetUnsavedDefaults({ defaultLearningTrack: 'mext-elem', defaultTrackLevel: '1' });
+  assert.equal(enFresh.getState().learningTrack, 'mext-elem');
+  assert.equal(enFresh.getState().grade, 1);
+  enFresh.resetUnsavedDefaults({ defaultLearningTrack: 'jlpt', defaultTrackLevel: 'N5' });
+  assert.equal(enFresh.getState().learningTrack, 'jlpt');
+
+  // Persist an explicit MEXT Grade 3 choice -> resetUnsavedDefaults & reload must preserve MEXT Grade 3
+  enFresh.setState(applyCommand(enFresh.getState(), 'select_grade', { grade: 3 }));
+  enFresh.resetUnsavedDefaults({ defaultLearningTrack: 'jlpt', defaultTrackLevel: 'N5' });
+  assert.equal(enFresh.getState().learningTrack, 'mext-elem');
+  assert.equal(enFresh.getState().grade, 3);
+  const enReloaded = createLocalStateStore({
+    storage,
+    defaultLearningTrack: 'jlpt',
+    defaultTrackLevel: 'N5',
+  });
+  assert.equal(enReloaded.getState().learningTrack, 'mext-elem');
+  assert.equal(enReloaded.getState().grade, 3);
+
+  // HTTP POST /api/families: EN seeds JLPT N5, JA defaults to MEXT
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kanji-track-lang-'));
+  const { server } = createAppServer({ dataDir: tmpDir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    const enRes = await fetch(`${base}/api/families`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uiLang: 'en' }),
+    });
+    assert.equal(enRes.status, 201);
+    const enFam = await enRes.json();
+    const enSyncRes = await fetch(`${base}/api/f/${enFam.familyId}/learner-sync`);
+    assert.equal(enSyncRes.status, 200);
+    const enSync = await enSyncRes.json();
+    assert.equal(enSync.hasData, true);
+    assert.equal(enSync.revision, 1);
+    assert.equal(enSync.state.learningTrack, 'jlpt');
+    assert.equal(enSync.state.trackLevel, 'N5');
+
+    const jaRes = await fetch(`${base}/api/families`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uiLang: 'ja' }),
+    });
+    assert.equal(jaRes.status, 201);
+    const jaFam = await jaRes.json();
+    const jaSyncRes = await fetch(`${base}/api/f/${jaFam.familyId}/learner-sync`);
+    assert.equal(jaSyncRes.status, 200);
+    const jaSync = await jaSyncRes.json();
+    assert.equal(jaSync.hasData, false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

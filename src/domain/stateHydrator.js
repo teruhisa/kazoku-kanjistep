@@ -541,12 +541,24 @@ function sanitizeSavedSessions(rawSaved, { includeLowerGrades = true } = {}) {
  */
 export function hydrateLearnerState(
   rawState,
-  { defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG, todayDateKey = toLocalDateKey() } = {}
+  {
+    defaultDesignCandidate = DEFAULT_DESIGN_CANDIDATE_SLUG,
+    todayDateKey = toLocalDateKey(),
+    defaultLearningTrack = DEFAULT_LEARNING_TRACK,
+    defaultTrackLevel = null,
+  } = {}
 ) {
   const resolvedDefaultDesign = getCandidateBySlug(defaultDesignCandidate).slug;
 
   if (!isPlainObject(rawState)) {
-    return createInitialAppState({ designCandidate: resolvedDefaultDesign, todayDateKey });
+    const safeDefaultTrack = sanitizeLearningTrack(defaultLearningTrack);
+    const safeDefaultLevel = sanitizeTrackLevel(safeDefaultTrack, defaultTrackLevel, 1);
+    return createInitialAppState({
+      learningTrack: safeDefaultTrack,
+      trackLevel: safeDefaultLevel,
+      designCandidate: resolvedDefaultDesign,
+      todayDateKey,
+    });
   }
 
   const learningTrack = sanitizeLearningTrack(rawState.learningTrack);
