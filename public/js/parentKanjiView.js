@@ -201,7 +201,15 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
             <strong>${escapeHtml(
               entry.level && /^N[1-5]$/.test(String(entry.level))
                 ? `JLPT ${entry.level}`
-                : formatGradeLabel(entry.grade, lang)
+                : entry.level && /^(JH[1-3]|HS)$/.test(String(entry.level))
+                  ? en
+                    ? entry.level === 'HS'
+                      ? 'High School'
+                      : entry.level
+                    : entry.level === 'HS'
+                      ? '高校'
+                      : `中${entry.level.slice(2)}`
+                  : formatGradeLabel(entry.grade, lang)
             )}${en ? ' · ' : '・'}${escapeHtml(statusLabel(entry.status, lang))}</strong>
             <button type="button"
               class="pk-inspector-close"
@@ -229,10 +237,22 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
 
 function renderGradeTabs(coverage, activeKey, lang = 'ja') {
   const en = lang === 'en';
-  const isTrackLevels = Boolean(coverage?.byLevel && Array.isArray(coverage?.levels) && coverage?.trackId === 'jlpt');
+  const isTrackLevels = Boolean(
+    coverage?.byLevel &&
+      Array.isArray(coverage?.levels) &&
+      (coverage?.trackId === 'jlpt' || coverage?.trackId === 'mext-sec')
+  );
   if (isTrackLevels) {
+    const ariaText =
+      coverage.trackId === 'mext-sec'
+        ? en
+          ? 'Kanji list by Middle & High School stage'
+          : '中学・高校 ステージ別漢字リスト'
+        : en
+          ? 'Kanji list by JLPT level'
+          : 'JLPTレベル別漢字リスト';
     return `
-      <div class="pk-grade-tabs" role="tablist" aria-label="${en ? 'Kanji list by JLPT level' : 'JLPTレベル別漢字リスト'}">
+      <div class="pk-grade-tabs" role="tablist" aria-label="${ariaText}">
         ${coverage.levels
           .map((lv) => {
             const gd = coverage.byLevel[lv];
@@ -244,6 +264,7 @@ function renderGradeTabs(coverage, activeKey, lang = 'ja') {
                 role="tab"
                 aria-selected="${isActive ? 'true' : 'false'}"
                 data-action="pk-select-level"
+                data-track-id="${escapeHtml(coverage.trackId)}"
                 data-level="${escapeHtml(lv)}"
                 data-testid="pk-level-tab-${escapeHtml(lv)}">
                 <span class="pk-grade-tab-title">${escapeHtml(en ? gd.shortEn || lv : gd.shortJa || lv)}</span>
@@ -707,17 +728,21 @@ export function renderParentKanjiCoverageView(
   const isJlptTrack = Boolean(
     kanjiCoverage && kanjiCoverage.trackId === 'jlpt' && kanjiCoverage.byLevel && Array.isArray(kanjiCoverage.levels)
   );
-  if (!kanjiCoverage || (!kanjiCoverage.byGrade && !isJlptTrack)) return '';
+  const isSecondaryTrack = Boolean(
+    kanjiCoverage && kanjiCoverage.trackId === 'mext-sec' && kanjiCoverage.byLevel && Array.isArray(kanjiCoverage.levels)
+  );
+  const isLevelTrack = isJlptTrack || isSecondaryTrack;
+  if (!kanjiCoverage || (!kanjiCoverage.byGrade && !isLevelTrack)) return '';
   const safeLang = sanitizeUiLang(lang);
   const en = safeLang === 'en';
-  const activeKey = isJlptTrack
+  const activeKey = isLevelTrack
     ? kanjiCoverage.byLevel[activeLevel]
       ? activeLevel
       : kanjiCoverage.levels[0]
     : kanjiCoverage.byGrade[activeGrade]
       ? activeGrade
       : 1;
-  const gradeData = isJlptTrack ? kanjiCoverage.byLevel[activeKey] : kanjiCoverage.byGrade[activeKey];
+  const gradeData = isLevelTrack ? kanjiCoverage.byLevel[activeKey] : kanjiCoverage.byGrade[activeKey];
   if (!gradeData) return '';
   const safeLayout = sanitizeParentKanjiLayout(layout, DEFAULT_PARENT_KANJI_LAYOUT);
   const safeDetailStyle = sanitizeKanjiDetailStyle(detailStyle, DEFAULT_KANJI_DETAIL_STYLE);
@@ -784,11 +809,23 @@ export function renderParentKanjiCoverageView(
     contentHtml = `<div data-testid="pk-detail-inline-section">${fallbackInline}${layoutBodyHtml}</div>`;
   }
 
+  const trackAttr = isSecondaryTrack ? 'mext-sec' : isJlptTrack ? 'jlpt' : 'mext-elem';
+  const totalStatLabel = isSecondaryTrack
+    ? en
+      ? 'Mid & High Jōyō'
+      : '中学・高校 常用漢字'
+    : isJlptTrack
+      ? en
+        ? 'JLPT Track Pool'
+        : 'JLPT 対象漢字'
+      : en
+        ? 'MEXT Elementary'
+        : '小学生 必修漢字';
   return `
-    <div class="pk-root" data-testid="parent-kanji-coverage" data-kanji-detail-style="${escapeHtml(safeDetailStyle)}" data-kanji-track="${isJlptTrack ? 'jlpt' : 'mext-elem'}">
+    <div class="pk-root" data-testid="parent-kanji-coverage" data-kanji-detail-style="${escapeHtml(safeDetailStyle)}" data-kanji-track="${trackAttr}">
       <div class="pk-summary-strip">
         <div class="pk-summary-stat">
-          <span>${isJlptTrack ? (en ? 'JLPT Track Pool' : 'JLPT 対象漢字') : en ? 'MEXT Elementary' : '小学生 必修漢字'}</span>
+          <span>${totalStatLabel}</span>
           <strong>${Number(kanjiCoverage.totals.mextTotal || 0).toLocaleString(en ? 'en-US' : 'ja-JP')}${en ? '' : '字'}</strong>
         </div>
         <div class="pk-summary-stat is-studied">
@@ -811,13 +848,17 @@ export function renderParentKanjiCoverageView(
 
       <p class="pk-footnote">
         ${
-          isJlptTrack
+          isSecondaryTrack
             ? en
-              ? `Showing all ${gradeData.mextTotal} ${escapeHtml(formatGroupHeading(gradeData, 'en'))} kanji (${gradeData.inCurriculumCount} verified with reading, writing & KanjiVG strokes). Mastery is shared automatically with MEXT grades.`
-              : `※ ${escapeHtml(formatGroupHeading(gradeData, 'ja'))}の${gradeData.mextTotal}字を表示しています（全字に読み・書き・書き順データを収録／小学校コースと習得状況は自動共有されます）。`
-            : en
-              ? `Showing all ${gradeData.mextTotal} official MEXT 2020 ${escapeHtml(formatGradeLabel(gradeData.grade, 'en'))} kanji (${gradeData.inCurriculumCount} included in practice exercises). Tap any tile to view On-yomi, Kun-yomi, Writing status, and English meanings.`
-              : `※ ${escapeHtml(gradeData.labelJa)}は文部科学省2020年度配当表の全${gradeData.mextTotal}字を表示しています（現在の問題収録：${gradeData.inCurriculumCount}字／枠線付きタイルが収録済み漢字）。タイルをタップすると音読み・訓読み・書き別の詳細が表示されます。`
+              ? `Showing all ${gradeData.mextTotal} ${escapeHtml(formatGroupHeading(gradeData, 'en'))} kanji (${gradeData.inCurriculumCount} verified with On/Kun reading, writing & KanjiVG strokes — part of all 2,136 official Jōyō kanji).`
+              : `※ ${escapeHtml(formatGroupHeading(gradeData, 'ja'))}の全${gradeData.mextTotal}字を表示しています（小学校1,026字＋中・高1,110字＝常用漢字全2,136字に対応／全字に音訓・書き順データを収録）。`
+            : isJlptTrack
+              ? en
+                ? `Showing all ${gradeData.mextTotal} ${escapeHtml(formatGroupHeading(gradeData, 'en'))} kanji (${gradeData.inCurriculumCount} verified with reading, writing & KanjiVG strokes). Mastery is shared automatically with MEXT grades.`
+                : `※ ${escapeHtml(formatGroupHeading(gradeData, 'ja'))}の${gradeData.mextTotal}字を表示しています（全字に読み・書き・書き順データを収録／小学校コースと習得状況は自動共有されます）。`
+              : en
+                ? `Showing all ${gradeData.mextTotal} official MEXT 2020 ${escapeHtml(formatGradeLabel(gradeData.grade, 'en'))} kanji (${gradeData.inCurriculumCount} included in practice exercises). Tap any tile to view On-yomi, Kun-yomi, Writing status, and English meanings.`
+                : `※ ${escapeHtml(gradeData.labelJa)}は文部科学省2020年度配当表の全${gradeData.mextTotal}字を表示しています（現在の問題収録：${gradeData.inCurriculumCount}字／枠線付きタイルが収録済み漢字）。タイルをタップすると音読み・訓読み・書き別の詳細が表示されます。`
         }
       </p>
     </div>`;

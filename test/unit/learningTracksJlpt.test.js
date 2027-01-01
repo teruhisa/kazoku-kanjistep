@@ -41,7 +41,7 @@ import { createAppServer } from '../../src/server/createAppServer.js';
 test('JLPT Catalog & Track Registry: partitions all 1,026 core kanji & 1,678 items disjointly across N5-N2', () => {
   assert.equal(DEFAULT_LEARNING_TRACK, 'mext-elem');
   assert.deepEqual(JLPT_LEVELS, ['N5', 'N4', 'N3', 'N2']);
-  assert.equal(getAllLearningTracks().length, 2);
+  assert.equal(getAllLearningTracks().length, 3);
 
   const seenKanji = new Set();
   let totalItems = 0;
@@ -145,7 +145,7 @@ test('JLPT Commands, Hydration, Sync Authority & SDUI Contract work end-to-end',
   assert.equal(sdui.preferences.showEnglishHintOnCard, true);
   assert.equal(sdui.activeTrack.id, 'jlpt');
   assert.equal(sdui.activeTrack.level, 'N5');
-  assert.equal(sdui.learningTracks.length, 2);
+  assert.equal(sdui.learningTracks.length, 3);
   assert.equal(sdui.card.showEnglishHintOnCard, true);
   assert.ok(sdui.trackKanjiCoverage?.jlpt?.byLevel?.N5);
 

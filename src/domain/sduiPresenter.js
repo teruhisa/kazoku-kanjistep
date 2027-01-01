@@ -109,7 +109,10 @@ export function buildSduiPayload(
   });
 
   const activeDesign = getCandidateBySlug(state.designCandidate);
-  const bankSummaryGrade = summarizeLearningBank(state.learningBank, state.grade);
+  const bankSummaryGrade = summarizeLearningBank(
+    state.learningBank,
+    activeLearningTrack === 'mext-sec' ? 7 : state.grade
+  );
   const bankSummaryAll = summarizeLearningBank(state.learningBank, null);
   const session = state.session;
   const activeStep = getCurrentSessionStep(state);
@@ -128,8 +131,8 @@ export function buildSduiPayload(
     const sentenceEn = isReading ? item.readingSentenceEn : item.writingSentenceEn;
     const effectiveGrade =
       session.source === 'reinforcement' || session.source === 'previous_review'
-        ? item.grade
-        : activeLearningTrack === 'jlpt'
+        ? Math.min(6, item.grade || 1)
+        : activeLearningTrack !== 'mext-elem'
           ? getEffectiveFuriganaGradeForTrack(activeLearningTrack, activeTrackLevel)
           : state.grade;
 
@@ -160,9 +163,19 @@ export function buildSduiPayload(
         ? attempt.writingFailedAttempts
         : 0;
 
+    const itemGradeLabelJa = item.stage
+      ? item.stage === 'HS'
+        ? '高校・常用'
+        : `中学${item.stage.slice(2)}年`
+      : item.grade >= 7
+        ? '中学・高校'
+        : `小学${item.grade}年`;
+
     card = {
       itemId: item.id,
       itemGrade: item.grade,
+      itemStage: item.stage || null,
+      itemGradeLabelJa,
       mode: activeMode,
       vocab: item.vocab,
       reading: item.reading,
@@ -275,8 +288,18 @@ export function buildSduiPayload(
   const enrichedBankEntries = bankSummaryAll.entries.map((entry) => {
     const it = getItemById(entry.itemId);
     const activeTarget = it ? getActiveTargetForItem(it, entry.mode) : null;
+    const stage = it?.stage || null;
+    const gradeLabelJa = stage
+      ? stage === 'HS'
+        ? '高校'
+        : `中${stage.slice(2)}`
+      : entry.grade >= 7
+        ? '中・高'
+        : `小${entry.grade}`;
     return {
       ...entry,
+      stage,
+      gradeLabelJa,
       vocab: activeTarget?.targetSurface || it?.vocab || entry.itemId,
       reading: activeTarget?.targetReading || it?.reading || '',
       vocabMeaningEn: activeTarget?.targetMeaningEn || it?.vocabMeaningEn || '',
@@ -449,6 +472,20 @@ export function buildSduiPayload(
       includeLowerGrades && priorJlptRangeJa
         ? `JLPT ${activeTrackLevel}＋${priorJlptRangeJa}の ふくしゅうを {読|よ}みと{書|か}きで こうごに れんしゅうするよ！`
         : `JLPT ${activeTrackLevel} の {読|よ}み と {書|か}き を こうご に れんしゅうするよ！（かんじ かさなり 0）`;
+  } else if (activeLearningTrack === 'mext-sec') {
+    const secShort = activeTrackLevelMeta.shortJa || activeTrackLevel;
+    const priorSecRangeJa =
+      activeTrackLevel === 'JH2'
+        ? '中1'
+        : activeTrackLevel === 'JH3'
+          ? '中1〜中2'
+          : activeTrackLevel === 'HS'
+            ? '中1〜中3'
+            : '';
+    modeNoteJaAnnotated =
+      includeLowerGrades && priorSecRangeJa
+        ? `${secShort}＋${priorSecRangeJa}の復習を読みと書きで交互に練習します（漢字かさなり 0）`
+        : `${secShort}（常用漢字）の読みと書きを交互に練習します（漢字かさなり 0）`;
   } else {
     const lowerGradeRangeJa =
       state.grade === 2 ? '小1' : state.grade >= 3 ? `小1〜${state.grade - 1}` : '';
@@ -532,8 +569,14 @@ export function buildSduiPayload(
               includeLowerGrades,
             });
       const overlapCount = finishedSplitMeta.overlapKanji.length;
-      const scopeEn = finishedTrack === 'jlpt' ? finishedMeta.labelEn : getGradeSummary(finishedMeta.grade).labelEn;
-      const scopeJa = finishedTrack === 'jlpt' ? `JLPT ${finishedLevel}` : `${finishedMeta.grade}年生`;
+      const scopeEn =
+        finishedTrack === 'mext-elem' ? getGradeSummary(finishedMeta.grade).labelEn : finishedMeta.labelEn;
+      const scopeJa =
+        finishedTrack === 'jlpt'
+          ? `JLPT ${finishedLevel}`
+          : finishedTrack === 'mext-sec'
+            ? finishedMeta.labelJa
+            : `${finishedMeta.grade}年生`;
       completionSummaryEn = `Finished ${queueSteps.length} chained items (${readingTotal} Reading + ${writingTotal} Writing, ${overlapCount} kanji overlap) for ${scopeEn}.`;
       completionSummaryJaAnnotated = `${scopeJa}のもんだい {全|ぜん}${queueSteps.length}もん（{読|よ}み ${readingTotal}もん ＋ {書|か}き ${writingTotal}もん・かんじ かさなり ${overlapCount}{字|じ}）かんりょう！`;
     } else {
@@ -544,8 +587,14 @@ export function buildSduiPayload(
         session.grade ?? state.grade
       );
       const finishedMeta = getTrackLevelSummary(finishedTrack, finishedLevel);
-      const scopeEn = finishedTrack === 'jlpt' ? finishedMeta.labelEn : getGradeSummary(finishedMeta.grade).labelEn;
-      const scopeJa = finishedTrack === 'jlpt' ? `JLPT ${finishedLevel}` : `${finishedMeta.grade}年生`;
+      const scopeEn =
+        finishedTrack === 'mext-elem' ? getGradeSummary(finishedMeta.grade).labelEn : finishedMeta.labelEn;
+      const scopeJa =
+        finishedTrack === 'jlpt'
+          ? `JLPT ${finishedLevel}`
+          : finishedTrack === 'mext-sec'
+            ? finishedMeta.labelJa
+            : `${finishedMeta.grade}年生`;
       completionSummaryEn = `Finished ${queueSteps.length} ${activeMode} items for ${scopeEn}.`;
       completionSummaryJaAnnotated = `${scopeJa}の${activeMode === 'writing' ? '{書|か}き' : '{読|よ}み'}もんだい {全|ぜん}${queueSteps.length}もん かんりょう！`;
     }
@@ -680,6 +729,7 @@ export function buildSduiPayload(
           kanjiCoverage: buildKanjiCoverage(state),
           trackKanjiCoverage: {
             jlpt: buildTrackKanjiCoverage(state, { trackId: 'jlpt' }),
+            'mext-sec': buildTrackKanjiCoverage(state, { trackId: 'mext-sec' }),
           },
         }
       : {}),

@@ -12,6 +12,7 @@ import {
   getEffectiveFuriganaGradeForTrack,
   getItemsForTrackLevel,
   getPriorTrackLevels,
+  isValidTrackLevel,
   sanitizeLearningTrack,
   sanitizeTrackLevel,
 } from './learningTracks.js';
@@ -375,13 +376,13 @@ function sanitizeQueueSteps(
   const safeTrack = sanitizeLearningTrack(learningTrack);
   const safeLevel = sanitizeTrackLevel(safeTrack, trackLevel, grade);
 
-  let allowedJlptItemIds = null;
-  if (sessionSource === 'curriculum' && safeTrack === 'jlpt') {
-    allowedJlptItemIds = new Set(getItemsForTrackLevel('jlpt', safeLevel).map((it) => it.id));
+  let allowedTrackItemIds = null;
+  if (sessionSource === 'curriculum' && safeTrack !== 'mext-elem') {
+    allowedTrackItemIds = new Set(getItemsForTrackLevel(safeTrack, safeLevel).map((it) => it.id));
     if (includeLowerGrades) {
-      for (const priorLv of getPriorTrackLevels('jlpt', safeLevel)) {
-        for (const it of getItemsForTrackLevel('jlpt', priorLv)) {
-          allowedJlptItemIds.add(it.id);
+      for (const priorLv of getPriorTrackLevels(safeTrack, safeLevel)) {
+        for (const it of getItemsForTrackLevel(safeTrack, priorLv)) {
+          allowedTrackItemIds.add(it.id);
         }
       }
     }
@@ -389,8 +390,8 @@ function sanitizeQueueSteps(
 
   const isAllowedItem = (item) => {
     if (sessionSource !== 'curriculum') return true;
-    if (safeTrack === 'jlpt') {
-      return Boolean(allowedJlptItemIds && allowedJlptItemIds.has(item.id));
+    if (safeTrack !== 'mext-elem') {
+      return Boolean(allowedTrackItemIds && allowedTrackItemIds.has(item.id));
     }
     return includeLowerGrades ? item.grade <= grade : item.grade === grade;
   };
@@ -457,16 +458,17 @@ function sanitizeSavedSessions(rawSaved, { includeLowerGrades = true } = {}) {
   for (const [key, rawSess] of Object.entries(rawSaved)) {
     if (!isPlainObject(rawSess)) continue;
     const mextMatch = /^([1-6]):([a-z_]+):([AB])$/.exec(key);
-    const jlptMatch = /^(jlpt):(N[2-5]):([a-z_]+):([AB])$/.exec(key);
-    if (!mextMatch && !jlptMatch) continue;
-    const rawOrder = mextMatch ? mextMatch[2] : jlptMatch[3];
+    const trackMatch = /^(jlpt|mext-sec):(N[2-5]|JH[1-3]|HS):([a-z_]+):([AB])$/.exec(key);
+    if (!mextMatch && !trackMatch) continue;
+    const rawOrder = mextMatch ? mextMatch[2] : trackMatch[3];
     if (!isValidSessionOrder(rawOrder) && !isLegacyChainedSessionOrder(rawOrder)) continue;
-    const trackId = jlptMatch ? 'jlpt' : 'mext-elem';
-    const level = jlptMatch ? jlptMatch[2] : String(clampElementaryGrade(Number(mextMatch[1])));
+    const trackId = trackMatch ? trackMatch[1] : 'mext-elem';
+    const level = trackMatch ? trackMatch[2] : String(clampElementaryGrade(Number(mextMatch[1])));
+    if (!isValidTrackLevel(trackId, level)) continue;
     const grade =
       trackId === 'mext-elem' ? Number(level) : getEffectiveFuriganaGradeForTrack(trackId, level);
     const order = sanitizeSessionOrder(rawOrder, DEFAULT_CHAINED_SESSION_ORDER);
-    const splitSuffix = mextMatch ? mextMatch[3] : jlptMatch[4];
+    const splitSuffix = mextMatch ? mextMatch[3] : trackMatch[4];
     const normalizedKey =
       trackId === 'mext-elem' ? `${grade}:${order}:${splitSuffix}` : `${trackId}:${level}:${order}:${splitSuffix}`;
     const entry = { key, normalizedKey, trackId, level, grade, order, splitSuffix, rawSess };

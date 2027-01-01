@@ -1298,9 +1298,9 @@ function renderTopbar(payload, designSlug) {
   const coinIconHtml = renderCoin(18, 'coin-wallet-icon');
   const logoHtml = renderAppLogoSvg(uiPrefs.appLogoStyle, { size: 36, className: 'topbar-app-logo' });
 
-  const isJlptActive = payload.activeTrack?.id === 'jlpt';
-  const trackShortText = isJlptActive
-    ? payload.activeTrack.badgeTextJa || `JLPT ${payload.activeTrack.level}`
+  const isCustomTrack = Boolean(payload.activeTrack?.id && payload.activeTrack.id !== 'mext-elem');
+  const trackShortText = isCustomTrack
+    ? payload.activeTrack.badgeTextJa || payload.activeTrack.level
     : activeGradeObj.shortJa;
   const gradeBadgeHtml = BUILDER_MODE
     ? `<button type="button"
@@ -1415,19 +1415,19 @@ function renderTopbar(payload, designSlug) {
 
 function renderCurriculumBar(payload) {
   const activeGradeObj = payload.grades.find((g) => g.active) || payload.grades[0];
-  const isJlptActive = payload.activeTrack?.id === 'jlpt';
-  const trackShortLabel = isJlptActive
-    ? payload.activeTrack.badgeTextJa || `JLPT ${payload.activeTrack.level}`
+  const isCustomTrack = Boolean(payload.activeTrack?.id && payload.activeTrack.id !== 'mext-elem');
+  const trackShortLabel = isCustomTrack
+    ? payload.activeTrack.badgeTextJa || payload.activeTrack.level
     : activeGradeObj.shortJa;
   const progressShort = formatSessionCardPosition(payload);
   const dailyLimitReached = Boolean(payload.dailySessions?.dailyLimitReached);
   const countText = BUILDER_MODE
-    ? isJlptActive
+    ? isCustomTrack
       ? payload.activeTrack.levelLabelJa || trackShortLabel
       : `${activeGradeObj.grade}年 (${activeGradeObj.mextKanjiCount}字)`
     : progressShort;
   const indicatorAriaLabel = BUILDER_MODE
-    ? isJlptActive
+    ? isCustomTrack
       ? `いまのコース：${trackShortLabel}`
       : `いまの学年：${activeGradeObj.shortJa}（${activeGradeObj.labelJa}・漢字${activeGradeObj.mextKanjiCount}字）`
     : `いまのコース：${trackShortLabel}${progressShort ? `・もんだい ${progressShort}` : ''}`;
@@ -1524,18 +1524,18 @@ function renderCurriculumBar(payload) {
 
 function renderGardenRibbon(payload) {
   const g = payload.activeGradeMeta;
-  const isJlptActive = payload.activeTrack?.id === 'jlpt';
+  const isCustomTrack = Boolean(payload.activeTrack?.id && payload.activeTrack.id !== 'mext-elem');
   const activeGradeObj = payload.grades.find((x) => x.active) || payload.grades[0];
   const masteredTotal = (activeGradeObj?.readingMastered || 0) + (activeGradeObj?.writingMastered || 0);
   const maxTotal = (activeGradeObj?.practiceItemCount || 12) * 2;
-  const ribbonTitle = isJlptActive
-    ? `🌍 ${escapeHtml(payload.activeTrack.levelLabelJa || `JLPT ${payload.activeTrack.level}`)}の にわ`
+  const ribbonTitle = isCustomTrack
+    ? `${escapeHtml(payload.activeTrack.badgeEmoji || '🌍')} ${escapeHtml(payload.activeTrack.levelLabelJa || payload.activeTrack.badgeTextJa)}`
     : `🌸 ${escapeHtml(g.labelJa)}の にわ・${escapeHtml(g.motifJa)}`;
   return `
     <div class="garden-ribbon" data-testid="bento-garden-ribbon">
       <div>
         <strong>${ribbonTitle}</strong>
-        ${isJlptActive ? '' : `<span style="color:var(--ink-muted);margin-left:8px;">かんじ ${g.mextKanjiCount}字</span>`}
+        ${isCustomTrack ? '' : `<span style="color:var(--ink-muted);margin-left:8px;">かんじ ${g.mextKanjiCount}字</span>`}
       </div>
       <div>
         <strong>${masteredTotal} / ${maxTotal}</strong> せいかい
@@ -1619,12 +1619,12 @@ function renderSessionStrip(payload) {
   const isReinf = sp.source === 'reinforcement';
   const isPrevReview = sp.source === 'previous_review';
 
-  const isJlptActive = payload.activeTrack?.id === 'jlpt';
-  const activeCourseLabel = isJlptActive
-    ? payload.activeTrack.badgeTextJa || `JLPT ${payload.activeTrack.level}`
+  const isCustomTrack = Boolean(payload.activeTrack?.id && payload.activeTrack.id !== 'mext-elem');
+  const activeCourseLabel = isCustomTrack
+    ? payload.activeTrack.badgeTextJa || payload.activeTrack.level
     : payload.activeGradeMeta.labelJa;
-  const backToCourseLabel = isJlptActive
-    ? `${payload.activeTrack.badgeTextJa || `JLPT ${payload.activeTrack.level}`}に もどる`
+  const backToCourseLabel = isCustomTrack
+    ? `${payload.activeTrack.badgeTextJa || payload.activeTrack.level}に もどる`
     : `${payload.preferences.grade}年生に もどる`;
   let badgeLabel = `${renderAppIcon('book', { size: 17 })} ${escapeHtml(activeCourseLabel)}`;
   let badgeClass = 'session-badge';
@@ -2037,7 +2037,7 @@ function renderMorphemeTiles(card) {
       (n) => `
       <span class="morpheme-chip">
         <span class="morpheme-char">${showChars ? escapeHtml(n.char) : '？'}</span>
-        <span class="morpheme-grade">小${n.grade}</span>
+        <span class="morpheme-grade">${escapeHtml(n.gradeLabelJa || (n.grade >= 7 ? '中・高' : `小${n.grade}`))}</span>
         ${showMeanings ? `<span class="morpheme-meaning">${escapeHtml(n.meaningEn)}</span>` : ''}
       </span>`
     )
@@ -2115,9 +2115,9 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
   const showRomajiPreview = hasReadingInput && containsRomaji(inputValue);
   const romajiPreviewKana = showRomajiPreview ? romajiToHiragana(inputValue) : '';
 
-  const isJlptTrack = payload.activeTrack?.id === 'jlpt';
+  const isCustomTrack = Boolean(payload.activeTrack?.id && payload.activeTrack.id !== 'mext-elem');
   const isLowerGradeReview =
-    !isJlptTrack &&
+    !isCustomTrack &&
     payload.sessionProgress?.source === 'curriculum' &&
     Number.isInteger(card.itemGrade) &&
     card.itemGrade < payload.preferences.grade;
@@ -2133,7 +2133,7 @@ function renderReadingStage(payload, autoAdvanceSnapshot = null) {
          <span class="furigana-rule-pill" data-testid="furigana-rule-badge">
            ✓ ${escapeHtml(card.sentence.furiganaRuleLabelJa || `${card.sentence.effectiveGrade}年生より上の かんじに ふりがなが つくよ`)}（${card.sentence.stats.outOfGradeCount}こ）
          </span>
-         <span class="furigana-rule-pill">たいしょう：小学${card.itemGrade}年・読み</span>
+         <span class="furigana-rule-pill">たいしょう：${escapeHtml(card.itemGradeLabelJa || (card.itemGrade >= 7 ? '中学・高校' : `小学${card.itemGrade}年`))}・読み</span>
          ${reviewPillHtml}
        </div>`
     : reviewPillHtml
@@ -2285,9 +2285,9 @@ function renderWritingStage(payload, designSlug, autoAdvanceSnapshot = null) {
     })
     .join('');
 
-  const isJlptTrack = payload.activeTrack?.id === 'jlpt';
+  const isCustomTrack = Boolean(payload.activeTrack?.id && payload.activeTrack.id !== 'mext-elem');
   const isLowerGradeReview =
-    !isJlptTrack &&
+    !isCustomTrack &&
     payload.sessionProgress?.source === 'curriculum' &&
     Number.isInteger(card.itemGrade) &&
     card.itemGrade < payload.preferences.grade;
@@ -2776,8 +2776,8 @@ function renderHomeScreen(payload) {
     : '';
 
   const activeTrackBadgeHtml =
-    payload.activeTrack?.id === 'jlpt'
-      ? `<span class="kid-track-badge" data-testid="kid-active-track-badge">${escapeHtml(payload.activeTrack.badgeEmoji || '🌍')} ${escapeHtml(payload.activeTrack.badgeTextJa || `JLPT ${payload.activeTrack.level}`)}</span>`
+    payload.activeTrack?.id && payload.activeTrack.id !== 'mext-elem'
+      ? `<span class="kid-track-badge ${payload.activeTrack.id === 'mext-sec' ? 'is-secondary' : ''}" data-testid="kid-active-track-badge">${escapeHtml(payload.activeTrack.badgeEmoji || '🌍')} ${escapeHtml(payload.activeTrack.badgeTextJa || payload.activeTrack.level)}</span>`
       : '';
 
   const brandHeadHtml = `
@@ -3117,7 +3117,7 @@ function renderLearningBankDrawer(payload, { entering = false } = {}) {
                   title="おして「${escapeHtml(e.vocab)}」を れんしゅうする">
                   <div class="bank-item-top">
                     <span class="bank-item-vocab">${escapeHtml(e.vocab)} <small class="bank-item-reading">(${escapeHtml(e.reading)})</small></span>
-                    <span class="bank-tag mode-${e.mode}">${renderUiJa(e.mode === 'reading' ? '{読|よ}み' : '{書|か}き', grade)}・小${e.grade}</span>
+                    <span class="bank-tag mode-${e.mode}">${renderUiJa(e.mode === 'reading' ? '{読|よ}み' : '{書|か}き', grade)}・${escapeHtml(e.gradeLabelJa || (e.grade >= 7 ? '中・高' : `小${e.grade}`))}</span>
                   </div>
                   <div class="bank-item-mid">
                     <span class="bank-stars" aria-label="ほし ${e.cleanStreak}/2">${stars}</span>
@@ -4552,7 +4552,7 @@ function render(
         : !BUILDER_MODE
           ? `<footer class="site-version-footer" data-testid="site-version-footer">${escapeHtml(formatVersionFooterText({ lang: 'ja' }))}</footer>`
           : `<footer class="footer-attribution">
-               文部科学省 2020年度 学年別漢字配当表（小学1〜6年生・1,026字） · ${escapeHtml(payload.datasetMeta.strokeAttributionJa || payload.datasetMeta.strokeAttribution)} · ${escapeHtml(formatVersionFooterText({ lang: 'ja' }))}
+               文部科学省 2020年度 教育漢字（小学1〜6年生・1,026字）＋ 常用漢字（中学・高校 1,110字／全2,136字） · ${escapeHtml(payload.datasetMeta.strokeAttributionJa || payload.datasetMeta.strokeAttribution)} · ${escapeHtml(formatVersionFooterText({ lang: 'ja' }))}
              </footer>`
     }
   `;
