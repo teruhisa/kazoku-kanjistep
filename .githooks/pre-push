@@ -1,0 +1,26 @@
+#!/bin/sh
+# Enforce separate-branch PR workflow: block direct pushes to main/master.
+
+set -eu
+
+if [ "${ALLOW_MAIN_PUSH:-0}" = "1" ]; then
+  exit 0
+fi
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      cat >&2 <<'EOF'
+[branch-isolation] ERROR: Direct pushes to 'main' are blocked.
+Push your dedicated branch instead and open a Pull Request targeting 'main':
+  git push -u origin HEAD
+  gh pr create --base main
+
+(Emergency override only: ALLOW_MAIN_PUSH=1 git push ...)
+EOF
+      exit 1
+      ;;
+  esac
+done
+
+exit 0

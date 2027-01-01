@@ -21,16 +21,22 @@
      ```bash
      ADMIN_TRIAGE_KEY="<your-key>" node scripts/sync-approved-feedback.mjs --sync-issues
      ```
-   - 各受理済みアイテムについて：
-     1. `main` から `feedback/<id>` ブランチを作成
+   - 各受理済みアイテムについて（**1 PR = 1 専用ブランチ＋独立 `git worktree` 厳守**、`main` への直接コミット／プッシュ禁止）：
+     1. `origin/main` から独立 worktree で `feedback/<id>` ブランチを作成（`git worktree add -b feedback/<id> ../jyouyou-kanji-learner-worktrees/<id> origin/main`）
      2. オーナーの `implementationPlan` に沿って実装
      3. `npm run lint:syntax && npm test && node --test test/e2e/multiFamilyE2E.test.js test/e2e/round7FeaturesE2E.test.js` 全合格
      4. `egm-codebase-details` 監査で `VERDICT: PASS` を確認
-     5. `gh pr create` で `Closes #<issueNumber>` 付き GitHub PR を作成（**マージ＆本番デプロイはオーナー確認後**）
-     6. ステータスを `pr_opened` に更新：
+     5. `gh pr create --base main --head feedback/<id>` で `Closes #<issueNumber>` 付き GitHub PR を作成（**マージ＆本番デプロイはオーナー確認後**）
+     6. ステータスを `pr_opened` に更新し、一時 worktree を削除：
         ```bash
         ADMIN_TRIAGE_KEY="<your-key>" node scripts/sync-approved-feedback.mjs --mark-pr <CFB-ID> --pr-url <PR-URL>
         ```
+
+## ブランチ分離の強制（複数ワークフロー衝突防止）
+
+- **ローカル Git フック（`.githooks/pre-commit`, `.githooks/pre-push`）**: `npm run hooks:install`（`git config core.hooksPath .githooks`）で有効化され、`main` への直接コミットおよび直接プッシュをブロックします。
+- **リポジトリルール（`AGENTS.md`）**: 全エージェント／ローカルフィードバックパイプライン（`src/server/feedbackDispatcher.js`）に対し、独立ブランチ＋`git worktree` 経由での PR 作成を必須化しています。
+- **GitHub `main` ルールセット**: `main` への直接プッシュをブロックし、PR 経由でのマージを必須化しています。
 
 ## Cloudflare Workers シークレット設定
 

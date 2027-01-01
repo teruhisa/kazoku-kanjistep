@@ -6,6 +6,8 @@ import path from 'node:path';
 import { FeedbackStore } from '../../src/server/feedbackStore.js';
 import {
   FeedbackDispatcher,
+  buildFeedbackBranchName,
+  buildFeedbackWorktreePath,
   buildFeedbackWorkerPrompt,
 } from '../../src/server/feedbackDispatcher.js';
 import {
@@ -186,7 +188,12 @@ test('FeedbackDispatcher enforces single-flight, isolates untrusted prompt data,
       context: { designCandidate: 'pencil-workbench', grade: 1, mode: 'reading', itemId: 'g1-01', vocab: '学校' },
     });
 
-    // 1. Prompt isolation escapes closing tag and carries worker Bearer token
+    // 1. Prompt isolation escapes closing tag, carries worker Bearer token, and enforces separate branch/worktree per PR
+    assert.equal(buildFeedbackBranchName('FB-001'), 'feedback/fb-001');
+    assert.equal(
+      buildFeedbackWorktreePath('/tmp/workspace/', 'FB-001'),
+      '/tmp/workspace-worktrees/fb-001'
+    );
     const isolatedPrompt = buildFeedbackWorkerPrompt(fb1, {
       appBaseUrl: 'http://127.0.0.1:3456',
       workspaceDir: '/tmp/workspace',
@@ -197,7 +204,10 @@ test('FeedbackDispatcher enforces single-flight, isolates untrusted prompt data,
     assert.match(isolatedPrompt, /Authorization: Bearer tok-abc-999/);
     assert.match(isolatedPrompt, /feedback-implementer/);
     assert.match(isolatedPrompt, /egm-codebase-details/);
-    assert.match(isolatedPrompt, /git status --porcelain/);
+    assert.match(isolatedPrompt, /git worktree add -b feedback\/fb-001 "\/tmp\/workspace-worktrees\/fb-001"/);
+    assert.match(isolatedPrompt, /NEVER commit directly to `main`/);
+    assert.match(isolatedPrompt, /gh pr create --base main --head feedback\/fb-001/);
+    assert.match(isolatedPrompt, /git -C "\/tmp\/workspace" worktree remove --force "\/tmp\/workspace-worktrees\/fb-001"/);
 
     // 2. Unconfigured env leaves queued cleanly with warning
     const unconfigured = new FeedbackDispatcher({

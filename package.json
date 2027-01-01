@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server/main.js",
+    "hooks:install": "git config core.hooksPath .githooks",
     "build:data": "node scripts/build-curriculum-data.mjs",
     "build:audio": "node scripts/build-audio.mjs",
     "build:cf-assets": "node scripts/prepare-cf-assets.mjs",
