@@ -8,6 +8,14 @@ import mextData from '../data/mextGrades.js';
 import strokeData from '../data/kanjiStrokes.js';
 
 const ITEMS_BY_ID = new Map(CURRICULUM_ITEMS.map((item) => [item.id, item]));
+const ITEMS_BY_GRADE = new Map();
+for (const item of CURRICULUM_ITEMS) {
+  if (!ITEMS_BY_GRADE.has(item.grade)) ITEMS_BY_GRADE.set(item.grade, []);
+  ITEMS_BY_GRADE.get(item.grade).push(item);
+}
+for (const [g, list] of ITEMS_BY_GRADE.entries()) {
+  ITEMS_BY_GRADE.set(g, Object.freeze(list));
+}
 
 export const MIN_GRADE = 1;
 export const MAX_GRADE = 6;
@@ -94,7 +102,7 @@ export function getMextKanjiForGrade(grade) {
 
 export function getItemsForGrade(grade) {
   const g = clampElementaryGrade(grade);
-  return CURRICULUM_ITEMS.filter((item) => item.grade === g);
+  return ITEMS_BY_GRADE.get(g) || [];
 }
 
 export function getAllCurriculumItems() {

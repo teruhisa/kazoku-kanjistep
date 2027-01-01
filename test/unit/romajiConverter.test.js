@@ -90,13 +90,15 @@ const ALL_72_CURRICULUM_ROMAJI = Object.freeze({
   'g6-12': ['haiku'],
 });
 
-test('QA-010: romajiToHiragana converts common romaji spellings for ALL 72 curriculum readings accurately', () => {
-  assert.equal(CURRICULUM_ITEMS.length, 72);
+test('QA-010: romajiToHiragana converts common romaji spellings for core 72 items and all expanded items use pure hiragana readings', () => {
+  assert.ok(CURRICULUM_ITEMS.length >= 1068);
   assert.equal(Object.keys(ALL_72_CURRICULUM_ROMAJI).length, 72);
 
-  for (const item of CURRICULUM_ITEMS) {
+  const byId = new Map(CURRICULUM_ITEMS.map((item) => [item.id, item]));
+  for (const [itemId, variants] of Object.entries(ALL_72_CURRICULUM_ROMAJI)) {
+    const item = byId.get(itemId);
+    assert.ok(item, `Missing core curriculum item ${itemId}`);
     const prompt = getReadingPromptForItem(item);
-    const variants = ALL_72_CURRICULUM_ROMAJI[item.id];
     assert.ok(Array.isArray(variants) && variants.length > 0, `Missing romaji test variants for ${item.id}`);
     for (const romaji of variants) {
       assert.equal(
@@ -105,6 +107,17 @@ test('QA-010: romajiToHiragana converts common romaji spellings for ALL 72 curri
         `${item.id} (${item.vocab}): expected '${romaji}' -> '${prompt.expectedReading}'`
       );
     }
+  }
+
+  // Every single item in the expanded curriculum must have a valid pure-hiragana reading preserved by romajiToHiragana
+  for (const item of CURRICULUM_ITEMS) {
+    const prompt = getReadingPromptForItem(item);
+    assert.match(
+      prompt.expectedReading,
+      /^[ぁ-ゖー]+$/,
+      `${item.id} expectedReading must be pure hiragana: ${prompt.expectedReading}`
+    );
+    assert.equal(romajiToHiragana(prompt.expectedReading), prompt.expectedReading);
   }
 
   // Also verify base/alternate readings (しゅんか, ともだち, さんせん)

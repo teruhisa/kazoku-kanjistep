@@ -2085,7 +2085,8 @@ test('FB-015 HTTP/SDUI contract: Home Screen default, 4 distinct non-repeating s
     assert.equal(nextDayRes.body.dailySessions.sessionsCompletedToday, 0);
     assert.equal(nextDayRes.body.dailySessions.remainingSessionsToday, 4);
     assert.equal(nextDayRes.body.dailySessions.dailyLimitReached, false);
-    assert.equal(nextDayRes.body.sessionProgress.setVariant, 0);
+    // Expanded Grade 1 progresses to unseen variants on Day 2 instead of repeating Variant 0
+    assert.ok(nextDayRes.body.sessionProgress.setVariant >= 4, `Expected Day 2 expanded variant >= 4, got ${nextDayRes.body.sessionProgress.setVariant}`);
   } finally {
     await srv.close();
   }

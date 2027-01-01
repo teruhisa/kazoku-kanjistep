@@ -32,6 +32,7 @@ import { DEFAULT_COMPANION_MODE, sanitizeCompanionMode } from './companionPresen
 import {
   buildPreviousReviewSteps,
   chainReadingAndWritingSteps,
+  collectHistoricalStepKeys,
   DEFAULT_CHAINED_SESSION_ORDER,
   isChainedSessionOrder,
   sanitizeSessionOrder,
@@ -502,6 +503,7 @@ export function startSession(
       includeLowerGrades: state.includeLowerGrades !== false,
       preferredSplitFlipped,
       dailyProgress: nextDailyProgress,
+      historicalStepKeys: collectHistoricalStepKeys(state),
       excludeSignatures,
       excludeSequenceSignatures,
       todayDateKey,

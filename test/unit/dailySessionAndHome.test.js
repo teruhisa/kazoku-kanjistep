@@ -369,7 +369,8 @@ test('FB-015: full 4-session daily lifecycle via applyCommand rejects session 5,
   assert.equal(nextDayStart.activeView, 'study');
   assert.equal(nextDayStart.grade, 2);
   assert.equal(nextDayStart.session.finished, false);
-  assert.equal(nextDayStart.session.setVariant, 0);
+  // Multi-day progression on expanded grades advances to unseen kanji variants (>= 4) rather than repeating Day 1 Variant 0
+  assert.ok(nextDayStart.session.setVariant >= 4, `Expected Day 2 to advance to unseen expanded variant, got ${nextDayStart.session.setVariant}`);
 });
 
 test('FB-015: pure skipping without answering does not consume a daily session slot', () => {

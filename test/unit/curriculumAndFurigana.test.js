@@ -20,7 +20,14 @@ import {
   tokenizeSentenceForGrade,
 } from '../../src/domain/furiganaTokenizer.js';
 import { buildSduiPayload } from '../../src/domain/sduiPresenter.js';
-import { activateChoiceHint, advanceToNextItem, createInitialAppState } from '../../src/domain/sessionEngine.js';
+import {
+  buildKanjiCoverage,
+} from '../../src/domain/kanjiCoverage.js';
+import {
+  activateChoiceHint,
+  advanceToNextItem,
+  createInitialAppState,
+} from '../../src/domain/sessionEngine.js';
 
 test('MEXT 2020 dataset covers exact 1,026 elementary kanji (Grades 1–6) and excludes middle school', () => {
   const meta = getMextDatasetMeta();
@@ -54,10 +61,13 @@ test('MEXT 2020 dataset covers exact 1,026 elementary kanji (Grades 1–6) and e
   }
 });
 
-test('All 72 curriculum items strictly obey MEXT 2020 grades, have KanjiVG strokes, and have zero bare kanji', () => {
-  assert.equal(CURRICULUM_ITEMS.length, 72);
+test('All curriculum items strictly obey MEXT 2020 grades, cover 100% of G1–G4 MEXT kanji, have KanjiVG strokes, and have zero bare kanji', () => {
+  assert.ok(CURRICULUM_ITEMS.length >= 1068, `Expected >= 1068 curriculum items, got ${CURRICULUM_ITEMS.length}`);
 
+  const seenIds = new Set();
   for (const item of CURRICULUM_ITEMS) {
+    assert.equal(seenIds.has(item.id), false, `Duplicate curriculum item id: ${item.id}`);
+    seenIds.add(item.id);
     assert.ok(item.grade >= 1 && item.grade <= 6, `${item.id} grade in 1..6`);
     assert.ok(item.readingSentenceEn.length > 5, `${item.id} has English reading hint`);
     assert.ok(item.writingSentenceEn.length > 5, `${item.id} has English writing hint`);
@@ -80,6 +90,24 @@ test('All 72 curriculum items strictly obey MEXT 2020 grades, have KanjiVG strok
       const bare = [...stripped].filter(isKanjiCharacter);
       assert.deepEqual(bare, [], `${item.id}.${field} has bare unannotated kanji: ${bare.join('')}`);
     }
+  }
+
+  // Verify 100% MEXT 2020 coverage for Grades 1–4 (80 + 160 + 200 + 202 = 642 kanji)
+  const coverage = buildKanjiCoverage(createInitialAppState());
+  const expectedMextG1to4 = { 1: 80, 2: 160, 3: 200, 4: 202 };
+  for (const [gStr, expectedCount] of Object.entries(expectedMextG1to4)) {
+    const grade = Number(gStr);
+    const gradeCov = coverage.byGrade[grade];
+    assert.equal(gradeCov.mextTotal, expectedCount, `Grade ${grade} mextTotal`);
+    assert.equal(
+      gradeCov.inCurriculumCount,
+      expectedCount,
+      `Grade ${grade} must cover 100% (${expectedCount}/${expectedCount}) of MEXT kanji (got ${gradeCov.inCurriculumCount})`
+    );
+    const withOn = gradeCov.kanji.filter((e) => e.onyomiHasItems).length;
+    const withKun = gradeCov.kanji.filter((e) => e.kunyomiHasItems).length;
+    assert.ok(withOn >= Math.floor(expectedCount * 0.95), `Grade ${grade} On-yomi coverage too low: ${withOn}/${expectedCount}`);
+    assert.ok(withKun >= Math.floor(expectedCount * 0.8), `Grade ${grade} Kun-yomi coverage too low: ${withKun}/${expectedCount}`);
   }
 });
 
@@ -127,7 +155,7 @@ test('furiganaTokenizer applies exact out-of-grade furigana rule across Grades 1
 });
 
 test('QA-006: Every curriculum reading sentence highlights strictly 1 target matching reading prompt and unique distractors', () => {
-  assert.equal(CURRICULUM_ITEMS.length, 72);
+  assert.ok(CURRICULUM_ITEMS.length >= 1068);
 
   for (const item of CURRICULUM_ITEMS) {
     const prompt = getReadingPromptForItem(item);
@@ -169,8 +197,63 @@ test('QA-006: Every curriculum reading sentence highlights strictly 1 target mat
   }
 });
 
-test('QA-015: All 72 items keep mode-derived targetSurface, targetReading, kanjiNotes, boxes, and KanjiVG strokes strictly aligned in Reading and Writing', () => {
-  assert.equal(CURRICULUM_ITEMS.length, 72);
+test('QA-015: Core 72 session items AND all expanded curriculum items keep targetSurface, targetReading, kanjiNotes, boxes, and KanjiVG strokes strictly aligned', () => {
+  assert.ok(CURRICULUM_ITEMS.length >= 1068);
+
+  // Verify every single item across the entire expanded curriculum directly
+  for (const item of CURRICULUM_ITEMS) {
+    if (item.id.includes('-exp-')) {
+      assert.ok(
+        item.readingKind === 'on' || item.readingKind === 'kun',
+        `${item.id}: expansion item must declare readingKind ('on' | 'kun'), got ${item.readingKind}`
+      );
+    }
+
+    const prompt = getReadingPromptForItem(item);
+    assert.ok(Array.isArray(item.distractorReadings) && item.distractorReadings.length >= 3, `${item.id} has >= 3 distractors`);
+    const uniqueDistractors = new Set(item.distractorReadings);
+    assert.equal(uniqueDistractors.size, item.distractorReadings.length, `${item.id} distractors are unique`);
+    for (const d of item.distractorReadings) {
+      assert.match(d, /^[ぁ-ゖー]+$/, `${item.id} distractor '${d}' must be pure hiragana`);
+      assert.equal(prompt.acceptedReadings.includes(d), false, `${item.id} distractor '${d}' collides with accepted reading`);
+    }
+
+    for (const ch of item.targetKanji) {
+      const strokeObj = getStrokeDataForChar(ch);
+      assert.ok(
+        strokeObj && strokeObj.strokeCount >= 1 && Array.isArray(strokeObj.strokes) && strokeObj.strokes.length === strokeObj.strokeCount,
+        `${item.id}: targetKanji "${ch}" must exist in kanjiStrokes.json with authentic strokes`
+      );
+    }
+
+    const rTok = tokenizeSentenceForGrade(item.readingSentence, { learnerGrade: item.grade, mode: 'reading' });
+    const rTargets = rTok.tokens.filter((t) => t.kind === 'target_reading');
+    assert.equal(rTargets.length, 1, `${item.id} must have exactly 1 target_reading token`);
+
+    const wTok = tokenizeSentenceForGrade(item.writingSentence, { learnerGrade: item.grade, mode: 'writing' });
+    const wTargets = wTok.tokens.filter((t) => t.kind === 'target_writing');
+    assert.ok(wTargets.length >= 1, `${item.id} must have >= 1 target_writing token`);
+    const totalSlots = wTargets.reduce((sum, t) => sum + t.slotCount, 0);
+    const writeTargets = getWritingTargetsForItem(item);
+    assert.equal(
+      writeTargets.length,
+      totalSlots,
+      `${item.id} writing targets (${writeTargets.length}) must match inline writing slots (${totalSlots})`
+    );
+    const writingSurfaceKanji = wTargets.flatMap((t) => [...t.surface].filter(isKanjiCharacter));
+    assert.deepEqual(
+      writingSurfaceKanji,
+      writeTargets.map((t) => t.char),
+      `${item.id} writing surface kanji must match writingTargets in exact order`
+    );
+    assert.ok(Array.isArray(item.kanjiNotes) && item.kanjiNotes.length >= 1, `${item.id} has kanjiNotes`);
+    for (const t of writeTargets) {
+      assert.ok(
+        item.kanjiNotes.some((n) => n.char === t.char),
+        `${item.id} kanjiNotes must include writing target "${t.char}"`
+      );
+    }
+  }
 
   let checkedReading = 0;
   let checkedWriting = 0;
@@ -447,8 +530,8 @@ test('QA-037: g4-06 (沖縄) accurately describes 三線 as a traditional instru
   assert.equal(bySurface['楽器'].reading, 'がっき');
 });
 
-test('QA-018: Writing sentences never leak target kanji outside [[...]] target spans across all 72 items', () => {
-  assert.equal(CURRICULUM_ITEMS.length, 72);
+test('QA-018: Writing sentences never leak target kanji outside [[...]] target spans across all curriculum items', () => {
+  assert.ok(CURRICULUM_ITEMS.length >= 1068);
 
   for (const item of CURRICULUM_ITEMS) {
     const remainingSentence = item.writingSentence.replace(/\[\[[^\]]*\]\]/g, '');
@@ -479,8 +562,8 @@ test('QA-018: Writing sentences never leak target kanji outside [[...]] target s
   assert.ok(byId.get('g3-09').writingSentence.includes('{十|じゅっ}こありました。'));
 });
 
-test('QA-018: All ruby {surface|reading} spans across all 144 sentences contain strictly kanji (or 々) with zero okurigana', () => {
-  assert.equal(CURRICULUM_ITEMS.length, 72);
+test('QA-018: All ruby {surface|reading} spans across all curriculum sentences contain strictly kanji (or 々) with zero okurigana', () => {
+  assert.ok(CURRICULUM_ITEMS.length >= 1068);
 
   const rubyPattern = /\{([^|{}]+)\|([^|{}]+)\}/g;
   let totalRubySpans = 0;

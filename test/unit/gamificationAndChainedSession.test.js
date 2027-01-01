@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   VALID_GRADES,
+  getItemById,
   getItemsForGrade,
   getReadingPromptForItem,
   getStrokeDataForChar,
@@ -13,6 +14,7 @@ import {
   buildPreviousReviewSteps,
   chainReadingAndWritingSteps,
   partitionGradeItemsDisjoint,
+  selectFreshCurriculumPlan,
 } from '../../src/domain/sessionPlanner.js';
 import {
   COIN_RULES,
@@ -55,9 +57,10 @@ function getValidStrokesForItem(item) {
   );
 }
 
-test('Non-overlapping kanji split: ALL grades 1-6 have 0 shared target kanji between Reading and Writing (standard & flipped)', () => {
+test('Non-overlapping kanji split: ALL grades 1-6 have 0 shared target kanji between Reading and Writing (standard, flipped & rotated variants)', () => {
   for (const grade of VALID_GRADES) {
     const allItems = getItemsForGrade(grade);
+    const expectedSessionItems = Math.min(12, allItems.length);
     const std = partitionGradeItemsDisjoint(grade, { splitFlipped: false });
     const flipped = partitionGradeItemsDisjoint(grade, { splitFlipped: true });
 
@@ -67,12 +70,12 @@ test('Non-overlapping kanji split: ALL grades 1-6 have 0 shared target kanji bet
     assert.equal(std.writingItems.length, 6, `Grade ${grade} must have 6 writing items`);
     assert.equal(
       std.readingItems.length + std.writingItems.length,
-      allItems.length,
-      `Grade ${grade} split must cover all curriculum items`
+      expectedSessionItems,
+      `Grade ${grade} split must schedule ${expectedSessionItems} items per session`
     );
 
     const stdIds = new Set([...std.readingItems, ...std.writingItems].map((i) => i.id));
-    assert.equal(stdIds.size, allItems.length, `Grade ${grade} split must have no duplicate item IDs`);
+    assert.equal(stdIds.size, expectedSessionItems, `Grade ${grade} split must have no duplicate item IDs`);
 
     // Flipping swaps Reading and Writing sets exactly
     assert.deepEqual(
@@ -83,7 +86,95 @@ test('Non-overlapping kanji split: ALL grades 1-6 have 0 shared target kanji bet
       flipped.writingItems.map((i) => i.id),
       std.readingItems.map((i) => i.id)
     );
+
+    // Multi-variant rotation across expanded grades stays 12 items with 0 kanji overlap
+    // (both grade-only and cumulative includeLowerGrades: true) and avoids same-half kanji clustering
+    if (allItems.length > 12) {
+      const seenExpanded = new Set();
+      for (const includeLowerGrades of [false, true]) {
+        for (let v = 0; v < 8; v += 1) {
+          const steps = buildCurriculumSessionSteps({ grade, variant: v, includeLowerGrades });
+          assert.equal(steps.length, 12, `Grade ${grade} variant ${v} (lower=${includeLowerGrades}) should have 12 chained steps`);
+          const readKanji = new Set();
+          const writeKanji = new Set();
+          const readKanjiCounts = new Map();
+          const writeKanjiCounts = new Map();
+          for (const s of steps) {
+            if (!includeLowerGrades) seenExpanded.add(s.itemId);
+            const item = getItemById(s.itemId);
+            assert.ok(item, `Variant ${v} references valid item ${s.itemId}`);
+            for (const ch of item.targetKanji) {
+              if (s.mode === 'reading') {
+                readKanji.add(ch);
+                readKanjiCounts.set(ch, (readKanjiCounts.get(ch) || 0) + 1);
+              } else {
+                writeKanji.add(ch);
+                writeKanjiCounts.set(ch, (writeKanjiCounts.get(ch) || 0) + 1);
+              }
+            }
+          }
+          const overlap = [...readKanji].filter((ch) => writeKanji.has(ch));
+          assert.deepEqual(overlap, [], `Grade ${grade} variant ${v} (lower=${includeLowerGrades}) must have 0 kanji overlap`);
+          // Variant >= 2 must avoid heavy same-half clustering (no kanji repeated >= 3x in one 6-item half)
+          if (v >= 2) {
+            for (const [ch, cnt] of [...readKanjiCounts.entries(), ...writeKanjiCounts.entries()]) {
+              assert.ok(cnt <= 2, `Grade ${grade} variant ${v} repeated '${ch}' ${cnt}x in one half`);
+            }
+          }
+        }
+      }
+      assert.ok(seenExpanded.size > 12, `Grade ${grade} variants should rotate through expanded curriculum items`);
+    }
   }
+
+  // Standalone single-mode refresh honors excludeSignatures and never skips unpracticed items
+  const g1R1 = selectFreshCurriculumPlan({
+    grade: 1,
+    sessionOrder: 'reading_only',
+    todayDateKey: '2026-12-31',
+  });
+  const g1R2SameDayExclude = selectFreshCurriculumPlan({
+    grade: 1,
+    sessionOrder: 'reading_only',
+    excludeSignatures: [g1R1.sessionSignature],
+    excludeSequenceSignatures: [g1R1.sequenceSignature],
+    todayDateKey: '2026-12-31',
+    forceRefresh: true,
+  });
+  assert.notEqual(g1R2SameDayExclude.sessionSignature, g1R1.sessionSignature, 'Standalone refresh must honor excludeSignatures');
+  assert.equal(g1R2SameDayExclude.queueSteps.length, 12);
+
+  // After practicing items[0..11], next standalone session starts at items[12..23] (does NOT skip to 24..35)
+  const g1R2AfterPractice = selectFreshCurriculumPlan({
+    grade: 1,
+    sessionOrder: 'reading_only',
+    dailyProgress: {
+      dateKey: '2026-12-31',
+      sessionsCompleted: 1,
+      setIndex: 1,
+      completedSignatures: [g1R1.sessionSignature],
+      completedSequenceSignatures: [g1R1.sequenceSignature],
+      practicedStepKeys: g1R1.queueSteps.map((s) => `${s.mode}:${s.itemId}`),
+    },
+    todayDateKey: '2026-12-31',
+    forceRefresh: true,
+  });
+  assert.equal(g1R2AfterPractice.queueSteps[0].itemId, getItemsForGrade(1)[12].id);
+
+  // Multi-day progression: Day 2 with historicalStepKeys advances to unseen expanded variants instead of repeating Variant 0
+  const day1Studied = [];
+  for (let v = 0; v < 4; v += 1) {
+    for (const s of buildCurriculumSessionSteps({ grade: 1, variant: v, includeLowerGrades: true })) {
+      day1Studied.push(`${s.mode}:${s.itemId}`);
+    }
+  }
+  const day2Plan = selectFreshCurriculumPlan({
+    grade: 1,
+    sessionOrder: 'interleaved',
+    historicalStepKeys: day1Studied,
+    todayDateKey: '2027-01-01',
+  });
+  assert.ok(day2Plan.variant >= 4, `Day 2 on expanded Grade 1 must advance past variants 0..3 (got ${day2Plan.variant})`);
 
   // Specific check: Grade 3 運動/動物 (動) and Grade 4 努力/協力 (力) stay together in the same half
   const g3 = partitionGradeItemsDisjoint(3);

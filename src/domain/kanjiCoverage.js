@@ -22,7 +22,8 @@ import { makeBankKey } from './reinforcementEngine.js';
 
 /**
  * Linguistically verified reading classification (`on` = 音読み, `kun` = 訓読み)
- * for all 72 curriculum reading items across MEXT Grades 1–6.
+ * for the base 72 curriculum reading items across MEXT Grades 1–6
+ * (expansion items declare `readingKind` explicitly).
  */
 export const KUNYOMI_ITEM_IDS = Object.freeze(
   new Set([

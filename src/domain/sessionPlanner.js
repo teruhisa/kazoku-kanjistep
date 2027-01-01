@@ -21,6 +21,8 @@ import {
 import { toLocalDateKey } from './streakCalendar.js';
 
 export const DEFAULT_CHAINED_SESSION_ORDER = 'interleaved';
+export const MAX_ITEMS_PER_HALF = 6;
+export const DEFAULT_STANDALONE_SESSION_SIZE = 12;
 
 export const SESSION_ORDERS = Object.freeze([
   'interleaved',
@@ -173,26 +175,88 @@ export function partitionGradeItemsVariant(
 
   const items = getItemsForGrade(safeGrade);
   const n = items.length;
-  const components = orderComponentsForVariant(buildKanjiComponents(items), variantBase);
+  let setA = [];
+  let setB = [];
 
-  const targetHalf = Math.ceil(n / 2);
-  const setAIndices = [];
-  const setBIndices = [];
+  if (n <= MAX_ITEMS_PER_HALF * 2) {
+    const components = orderComponentsForVariant(buildKanjiComponents(items), variantBase);
+    const targetHalf = Math.ceil(n / 2);
+    const setAIndices = [];
+    const setBIndices = [];
 
-  for (const comp of components) {
-    if (setAIndices.length + comp.length <= targetHalf) {
-      setAIndices.push(...comp);
-    } else {
-      setBIndices.push(...comp);
+    for (const comp of components) {
+      if (setAIndices.length + comp.length <= targetHalf) {
+        setAIndices.push(...comp);
+      } else {
+        setBIndices.push(...comp);
+      }
+    }
+
+    // Re-sort both sets by original curriculum index for predictable study order
+    setAIndices.sort((a, b) => a - b);
+    setBIndices.sort((a, b) => a - b);
+
+    setA = setAIndices.map((i) => items[i]);
+    setB = setBIndices.map((i) => items[i]);
+  } else if (variantBase === 0) {
+    // Variant 0/1 deterministically partitions the core 12 curated items into 6+6 disjoint halves
+    const core = items.slice(0, MAX_ITEMS_PER_HALF * 2);
+    const components = buildKanjiComponents(core);
+    const setAIndices = [];
+    const setBIndices = [];
+    for (const comp of components) {
+      if (setAIndices.length + comp.length <= MAX_ITEMS_PER_HALF) {
+        setAIndices.push(...comp);
+      } else {
+        setBIndices.push(...comp);
+      }
+    }
+    setAIndices.sort((a, b) => a - b);
+    setBIndices.sort((a, b) => a - b);
+    setA = setAIndices.map((i) => core[i]);
+    setB = setBIndices.map((i) => core[i]);
+  } else {
+    // Variant 2+ rotates cleanly across the full expanded grade pool (6 + 6 = 12, 0 cross-half kanji overlap).
+    // Pass 1 avoids repeating kanji within the SAME half too (no 5x 月 clustering);
+    // Pass 2 only allows same-half reuse if needed to fill both halves to 6 items.
+    const startOffset = (variantBase * MAX_ITEMS_PER_HALF * 2) % n;
+    const rotated = [...items.slice(startOffset), ...items.slice(0, startOffset)];
+    const setAKanji = new Set();
+    const setBKanji = new Set();
+    const usedIds = new Set();
+
+    const tryAssign = (allowSameHalfReuse) => {
+      for (const cand of rotated) {
+        if (setA.length >= MAX_ITEMS_PER_HALF && setB.length >= MAX_ITEMS_PER_HALF) break;
+        if (usedIds.has(cand.id)) continue;
+        const candKanji = getItemAllTargetKanji(cand);
+        const fitsA =
+          setA.length < MAX_ITEMS_PER_HALF &&
+          !candKanji.some((ch) => setBKanji.has(ch)) &&
+          (allowSameHalfReuse || !candKanji.some((ch) => setAKanji.has(ch)));
+        const fitsB =
+          setB.length < MAX_ITEMS_PER_HALF &&
+          !candKanji.some((ch) => setAKanji.has(ch)) &&
+          (allowSameHalfReuse || !candKanji.some((ch) => setBKanji.has(ch)));
+        if (!fitsA && !fitsB) continue;
+        const pickA = fitsA && (!fitsB || setA.length <= setB.length);
+        if (pickA) {
+          setA.push(cand);
+          usedIds.add(cand.id);
+          for (const ch of candKanji) setAKanji.add(ch);
+        } else {
+          setB.push(cand);
+          usedIds.add(cand.id);
+          for (const ch of candKanji) setBKanji.add(ch);
+        }
+      }
+    };
+
+    tryAssign(false);
+    if (setA.length < MAX_ITEMS_PER_HALF || setB.length < MAX_ITEMS_PER_HALF) {
+      tryAssign(true);
     }
   }
-
-  // Re-sort both sets by original curriculum index for predictable study order
-  setAIndices.sort((a, b) => a - b);
-  setBIndices.sort((a, b) => a - b);
-
-  const setA = setAIndices.map((i) => items[i]);
-  const setB = setBIndices.map((i) => items[i]);
 
   const readingItems = effectiveFlipped ? setB : setA;
   const writingItems = effectiveFlipped ? setA : setB;
@@ -414,12 +478,28 @@ function seededShuffleList(list, seedInput) {
   return arr;
 }
 
+export function collectHistoricalStepKeys(state) {
+  const keys = new Set();
+  if (state?.studiedSteps && typeof state.studiedSteps === 'object') {
+    for (const [k, v] of Object.entries(state.studiedSteps)) {
+      if (v === true) keys.add(k);
+    }
+  }
+  if (state?.masteredIds && typeof state.masteredIds === 'object') {
+    for (const [k, v] of Object.entries(state.masteredIds)) {
+      if (v === true) keys.add(k);
+    }
+  }
+  return [...keys];
+}
+
 function buildRefreshedSingleModePlan({
   items,
   mode,
   variant = 0,
   sessionSize = null,
   excludeStepKeys = [],
+  historicalStepKeys = [],
   avoidSignatures = [],
   avoidSequenceSignatures = [],
   shuffle = false,
@@ -437,23 +517,48 @@ function buildRefreshedSingleModePlan({
       : pool.length;
 
   const excluded = new Set(Array.isArray(excludeStepKeys) ? excludeStepKeys : []);
+  const historical = new Set(Array.isArray(historicalStepKeys) ? historicalStepKeys : []);
   const avoidSigs = new Set(Array.isArray(avoidSignatures) ? avoidSignatures : []);
   const avoidSeqSigs = new Set(Array.isArray(avoidSequenceSignatures) ? avoidSequenceSignatures : []);
 
-  const unpracticed = pool.filter((it) => !excluded.has(`${safeMode}:${it.id}`));
+  // Prioritize items unseen today AND unseen on previous days first, then seen previously (not today), then seen today
+  const neverSeen = pool.filter(
+    (it) => !excluded.has(`${safeMode}:${it.id}`) && !historical.has(`${safeMode}:${it.id}`)
+  );
+  const seenPreviouslyOnly = pool.filter(
+    (it) => !excluded.has(`${safeMode}:${it.id}`) && historical.has(`${safeMode}:${it.id}`)
+  );
+  const unpracticed = [...neverSeen, ...seenPreviouslyOnly];
   const practiced = pool.filter((it) => excluded.has(`${safeMode}:${it.id}`));
 
   const makeSteps = (orderedItems) => orderedItems.map((item) => ({ itemId: item.id, mode: safeMode }));
 
   if (unpracticed.length >= targetSize && targetSize < pool.length) {
     const baseVar = Number.isInteger(variant) && variant >= 0 ? variant : 0;
-    const startOffset = (baseVar * targetSize) % unpracticed.length;
-    const rotated = [...unpracticed.slice(startOffset), ...unpracticed.slice(0, startOffset)];
-    let candidate = makeSteps(rotated.slice(0, targetSize));
-    if (shuffle) {
-      candidate = seededShuffleList(candidate, `${safeMode}:u:${shuffleSeed}`);
+    // When excluded or historical filtering already shifted unpracticed items to the front,
+    // start at offset 0 so we never skip 12 unpracticed items; otherwise respect baseVar.
+    const initialOffset =
+      excluded.size > 0 || (neverSeen.length > 0 && seenPreviouslyOnly.length > 0)
+        ? 0
+        : (baseVar * targetSize) % unpracticed.length;
+    const maxSlices = Math.min(64, Math.max(4, Math.ceil(unpracticed.length / targetSize) + 2));
+    let fallbackSteps = null;
+
+    for (let attempt = 0; attempt < maxSlices; attempt += 1) {
+      const startOffset = (initialOffset + attempt * targetSize) % unpracticed.length;
+      const rotated = [...unpracticed.slice(startOffset), ...unpracticed.slice(0, startOffset)];
+      let candidate = makeSteps(rotated.slice(0, targetSize));
+      if (shuffle) {
+        candidate = seededShuffleList(candidate, `${safeMode}:u:${baseVar}:${attempt}:${shuffleSeed}`);
+      }
+      if (!fallbackSteps) fallbackSteps = candidate;
+      const sig = buildSessionSignature(candidate);
+      const seqSig = buildSessionSequenceSignature(candidate);
+      if (!avoidSigs.has(sig) && !avoidSeqSigs.has(seqSig)) {
+        return { steps: candidate, variant: baseVar + attempt, hasAlternative: true };
+      }
     }
-    return { steps: candidate, variant: baseVar, hasAlternative: true };
+    return { steps: fallbackSteps, variant: baseVar, hasAlternative: false };
   }
 
   const baseOrdered = [...unpracticed, ...practiced];
@@ -524,9 +629,15 @@ export function buildCurriculumSessionSteps({
   if (safeOrder === 'reading_only' || safeOrder === 'writing_only') {
     const mode = safeOrder === 'writing_only' ? 'writing' : 'reading';
     const items = getItemsForGrade(safeGrade);
+    const effectiveSize =
+      Number.isInteger(sessionSize) && sessionSize > 0
+        ? sessionSize
+        : items.length > DEFAULT_STANDALONE_SESSION_SIZE
+          ? DEFAULT_STANDALONE_SESSION_SIZE
+          : null;
     if (
       safeVariant === 0 &&
-      !sessionSize &&
+      !effectiveSize &&
       (!excludeStepKeys || excludeStepKeys.length === 0) &&
       (!avoidSequenceSignatures || avoidSequenceSignatures.length === 0)
     ) {
@@ -537,7 +648,7 @@ export function buildCurriculumSessionSteps({
       items,
       mode,
       variant: safeVariant,
-      sessionSize,
+      sessionSize: effectiveSize,
       excludeStepKeys,
       avoidSignatures,
       avoidSequenceSignatures,
@@ -548,7 +659,7 @@ export function buildCurriculumSessionSteps({
 
   const split = partitionCumulativeGradeItemsVariant(safeGrade, {
     variant: safeVariant,
-    splitFlipped: false,
+    splitFlipped: Number.isInteger(variant) && variant >= 0 ? Boolean(splitFlipped) : false,
     includeLowerGrades,
   });
   let readingSteps = split.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
@@ -581,6 +692,7 @@ export function selectFreshCurriculumPlan({
   includeLowerGrades = true,
   preferredSplitFlipped = null,
   dailyProgress = null,
+  historicalStepKeys = [],
   excludeSignatures = [],
   excludeSequenceSignatures = [],
   todayDateKey = toLocalDateKey(),
@@ -591,7 +703,6 @@ export function selectFreshCurriculumPlan({
   const safeGrade = clampElementaryGrade(grade);
   const safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
   const daily = ensureDailyProgressForDate(dailyProgress, todayDateKey);
-  const completedSigSet = new Set(daily.completedSignatures);
   const blockedSigSet = new Set([
     ...daily.completedSignatures,
     ...(Array.isArray(excludeSignatures) ? excludeSignatures.filter((s) => typeof s === 'string' && s) : []),
@@ -603,15 +714,25 @@ export function selectFreshCurriculumPlan({
       : []),
   ]);
   const practicedStepSet = new Set(daily.practicedStepKeys);
+  const historicalStepSet = new Set(
+    Array.isArray(historicalStepKeys) ? historicalStepKeys.filter((k) => typeof k === 'string' && k) : []
+  );
 
   if (safeOrder === 'reading_only' || safeOrder === 'writing_only') {
     const mode = safeOrder === 'writing_only' ? 'writing' : 'reading';
+    const items = getItemsForGrade(safeGrade);
+    const shouldRotateSingle = Boolean(forceRefresh || blockedSigSet.size > 0);
+    const hasCompletedPriorSingleSession =
+      historicalStepSet.size >= Math.min(DEFAULT_STANDALONE_SESSION_SIZE, items.length);
     const baseVariant = forceRefresh ? daily.setIndex : 0;
     const plan = buildRefreshedSingleModePlan({
-      items: getItemsForGrade(safeGrade),
+      items,
       mode,
       variant: baseVariant,
-      excludeStepKeys: daily.practicedStepKeys,
+      sessionSize: items.length > DEFAULT_STANDALONE_SESSION_SIZE ? DEFAULT_STANDALONE_SESSION_SIZE : null,
+      excludeStepKeys: shouldRotateSingle ? daily.practicedStepKeys : [],
+      historicalStepKeys:
+        shouldRotateSingle && hasCompletedPriorSingleSession ? [...historicalStepSet] : [],
       avoidSignatures: [...blockedSigSet],
       avoidSequenceSignatures: [...blockedSeqSigSet],
       shuffle,
@@ -630,8 +751,11 @@ export function selectFreshCurriculumPlan({
     };
   }
 
-  // Prefer deterministic exact variant when no refresh requested and nothing completed/excluded yet
-  if (!forceRefresh && blockedSigSet.size === 0) {
+  // Prefer deterministic exact variant when no refresh requested, nothing completed/excluded today,
+  // and no prior-day studied steps exist yet (fresh learner always starts on Set 1 / Variant 0).
+  const poolSize = getItemsForGrade(safeGrade).length;
+  const hasUnseenExpansion = poolSize > MAX_ITEMS_PER_HALF * 2 && historicalStepSet.size > 0;
+  if (!forceRefresh && blockedSigSet.size === 0 && !hasUnseenExpansion) {
     const variant = splitFlipped ? 1 : 0;
     const split = partitionCumulativeGradeItemsVariant(safeGrade, {
       variant,
@@ -657,9 +781,9 @@ export function selectFreshCurriculumPlan({
     };
   }
 
-  // Search deterministic zero-overlap variants for an unseen signature with minimal overlap
-  // (and matching `preferredSplitFlipped` when caller explicitly flipped Set A/B).
-  const MAX_VARIANTS = 12;
+  // Search deterministic zero-overlap variants for an unseen signature with minimal same-day
+  // overlap AND minimal historical (multi-day) overlap so expanded kanji pools progress across days.
+  const MAX_VARIANTS = Math.min(64, Math.max(12, Math.ceil(poolSize / MAX_ITEMS_PER_HALF) * 2));
   const hasPreferredFlip = typeof preferredSplitFlipped === 'boolean';
   let best = null;
   const seenLocal = new Set();
@@ -680,9 +804,14 @@ export function selectFreshCurriculumPlan({
     if (blockedSigSet.has(sig)) continue;
 
     let stepOverlap = 0;
+    let historicalOverlap = 0;
     for (const st of rawSteps) {
-      if (practicedStepSet.has(`${st.mode}:${st.itemId}`)) {
+      const stepKey = `${st.mode}:${st.itemId}`;
+      if (practicedStepSet.has(stepKey)) {
         stepOverlap += 1;
+      }
+      if (historicalStepSet.has(stepKey)) {
+        historicalOverlap += 1;
       }
     }
     const flipMatches = hasPreferredFlip && split.splitFlipped === preferredSplitFlipped;
@@ -690,21 +819,23 @@ export function selectFreshCurriculumPlan({
     const isBetter =
       !best ||
       (flipMatches && !best.flipMatches && stepOverlap <= best.stepOverlap) ||
-      (flipMatches === best.flipMatches && stepOverlap < best.stepOverlap);
+      (flipMatches === best.flipMatches &&
+        (stepOverlap < best.stepOverlap ||
+          (stepOverlap === best.stepOverlap && historicalOverlap < best.historicalOverlap)));
 
     if (isBetter) {
-      best = { variant: v, split, sig, stepOverlap, flipMatches };
+      best = { variant: v, split, sig, stepOverlap, historicalOverlap, flipMatches };
       if (
         stepOverlap === 0 &&
-        (!hasPreferredFlip || flipMatches) &&
-        (completedSigSet.size === 0 || v === 1 || hasPreferredFlip)
+        historicalOverlap === 0 &&
+        (!hasPreferredFlip || flipMatches)
       ) {
         break;
       }
     }
   }
 
-  const chosenVariant = best ? best.variant : daily.setIndex % 4;
+  const chosenVariant = best ? best.variant : daily.setIndex % MAX_VARIANTS;
   const chosenSplit = best
     ? best.split
     : partitionCumulativeGradeItemsVariant(safeGrade, {

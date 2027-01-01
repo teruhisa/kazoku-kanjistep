@@ -27,6 +27,7 @@ import { buildKanjiCoverage } from './kanjiCoverage.js';
 import { stripFuriganaAnnotations, toPureKanaReading } from './uiFurigana.js';
 import {
   AVAILABLE_SESSION_ORDERS,
+  collectHistoricalStepKeys,
   DEFAULT_CHAINED_SESSION_ORDER,
   isChainedSessionOrder,
   partitionCumulativeGradeItemsVariant,
@@ -343,6 +344,7 @@ export function buildSduiPayload(
     splitFlipped: state.splitFlipped,
     includeLowerGrades,
     dailyProgress,
+    historicalStepKeys: collectHistoricalStepKeys(state),
     excludeSignatures: excludeActiveSigs,
     excludeSequenceSignatures: excludeActiveSeqSigs,
     todayDateKey,

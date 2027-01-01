@@ -12,6 +12,11 @@
  * Middle school (Jōyō Grade 7+) target kanji are intentionally excluded for MVP.
  */
 
+import { GRADE_1_EXPANSION_ITEMS } from './curriculumGrade1Exp.js';
+import { GRADE_2_EXPANSION_ITEMS } from './curriculumGrade2Exp.js';
+import { GRADE_3_EXPANSION_ITEMS } from './curriculumGrade3Exp.js';
+import { GRADE_4_EXPANSION_ITEMS } from './curriculumGrade4Exp.js';
+
 export const GRADE_METADATA = Object.freeze({
   1: { grade: 1, labelJa: '小学1年生', shortJa: '小1', labelEn: 'Grade 1', mextTotal: 80, motif: 'Sakura', motifJa: 'さくら', themeColor: '#D96B83' },
   2: { grade: 2, labelJa: '小学2年生', shortJa: '小2', labelEn: 'Grade 2', mextTotal: 160, motif: 'Wakaba', motifJa: 'わかば', themeColor: '#3B9A6E' },
@@ -1274,4 +1279,12 @@ export const CURRICULUM_ITEMS = Object.freeze([
       { char: '句', meaningEn: 'phrase / stanza' },
     ],
   },
+
+  // ===========================================================================
+  // EXPANDED FULL MEXT 2020 CURRICULUM — GRADES 1–4 (ALL 642 KANJI + ON/KUN)
+  // ===========================================================================
+  ...GRADE_1_EXPANSION_ITEMS,
+  ...GRADE_2_EXPANSION_ITEMS,
+  ...GRADE_3_EXPANSION_ITEMS,
+  ...GRADE_4_EXPANSION_ITEMS,
 ]);
