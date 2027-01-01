@@ -1,0 +1,35 @@
+#!/bin/sh
+# Enforce separate-branch workflow: block direct commits to main/master so
+# concurrent manual and automated workflows never collide on mainline.
+
+set -eu
+
+if [ "${ALLOW_MAIN_COMMIT:-0}" = "1" ]; then
+  exit 0
+fi
+
+BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+GIT_DIR="$(git rev-parse --git-dir 2>/dev/null || true)"
+
+# Allow explicit merge commits (e.g. git merge) while blocking direct feature commits on main.
+if [ -n "$GIT_DIR" ] && [ -f "$GIT_DIR/MERGE_HEAD" ]; then
+  exit 0
+fi
+
+case "$BRANCH" in
+  main|master)
+    cat >&2 <<'EOF'
+[branch-isolation] ERROR: Direct commits to 'main' are blocked so parallel workflows do not collide.
+Create a separate branch or isolated git worktree before committing:
+  git checkout -b <type>/<topic>
+  # Or (recommended for parallel/automated workflows):
+  git worktree add -b <type>/<topic> ../jyouyou-kanji-learner-worktrees/<topic> origin/main
+
+Then open a Pull Request targeting 'main'.
+(Emergency override only: ALLOW_MAIN_COMMIT=1 git commit ...)
+EOF
+    exit 1
+    ;;
+esac
+
+exit 0
