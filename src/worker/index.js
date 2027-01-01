@@ -52,6 +52,7 @@ import {
   COIN_ICON_OPTIONS,
   CORGI_NAME_OPTIONS,
   HOME_LAYOUT_OPTIONS,
+  WARDROBE_LAYOUT_OPTIONS,
   KANJI_DETAIL_STYLE_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
@@ -61,6 +62,7 @@ import {
   isValidCorgiName,
   isValidEventMode,
   isValidHomeLayout,
+  isValidWardrobeLayout,
   isValidKanjiDetailStyle,
   isValidParentKanjiLayout,
   sanitizeUiPreferences,
@@ -269,6 +271,10 @@ function validateUiPreferencesPatch(body) {
     if (!isValidHomeLayout(body.homeLayout)) return { error: 'Invalid homeLayout' };
     patch.homeLayout = body.homeLayout;
   }
+  if (body.wardrobeLayout !== undefined) {
+    if (!isValidWardrobeLayout(body.wardrobeLayout)) return { error: 'Invalid wardrobeLayout' };
+    patch.wardrobeLayout = body.wardrobeLayout;
+  }
   if (body.corgiName !== undefined) {
     if (!isValidCorgiName(body.corgiName)) return { error: 'Invalid corgiName' };
     patch.corgiName = body.corgiName;
@@ -292,6 +298,7 @@ function buildUiPreferencesCatalogPayload(preferences) {
     parentKanjiLayoutOptions: PARENT_KANJI_LAYOUT_OPTIONS,
     kanjiDetailStyleOptions: KANJI_DETAIL_STYLE_OPTIONS,
     homeLayoutOptions: HOME_LAYOUT_OPTIONS,
+    wardrobeLayoutOptions: WARDROBE_LAYOUT_OPTIONS,
     appLogoCandidates: APP_LOGO_CANDIDATES,
     topThreeAppLogos: TOP_THREE_APP_LOGOS,
     corgiNameOptions: CORGI_NAME_OPTIONS,
@@ -1737,6 +1744,20 @@ export default {
             env,
             url,
             '/admin-feedback.html',
+            {
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+              'X-Robots-Tag': 'noindex, nofollow',
+            },
+            request.method
+          );
+        }
+
+        if (pathname === '/wardrobe-review' || pathname === '/wardrobe-review.html') {
+          return serveHtmlAsset(
+            env,
+            url,
+            '/wardrobe-review.html',
             {
               'Cache-Control': 'no-store',
               'Referrer-Policy': 'no-referrer',

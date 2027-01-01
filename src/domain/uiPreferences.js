@@ -16,6 +16,7 @@ export const DEFAULT_PARENT_KANJI_LAYOUT = 'weak-first-triage';
 export const DEFAULT_KANJI_DETAIL_STYLE = 'center-modal';
 export const DEFAULT_APP_LOGO_STYLE = 'grid-pencil-emblem';
 export const DEFAULT_HOME_LAYOUT = 'bento-split';
+export const DEFAULT_WARDROBE_LAYOUT = 'stage-shelf';
 export const DEFAULT_CORGI_NAME = 'こむぎ';
 export const DEFAULT_CAT_NAME = 'もこ';
 
@@ -69,6 +70,33 @@ export const HOME_LAYOUT_OPTIONS = Object.freeze([
     nameJa: 'ワイド2カード＋下部マスコット',
     subtitleJa: '上段に「つぎのセッション」と「きょうのきろく（大カード）」を均等2列、下部にマスコット専用エリア',
     strengthJa: '記録カードも大きく見やすく、こむぎ・もこが下部でゆったり応援するレイアウト',
+    recommended: false,
+  }),
+]);
+
+export const WARDROBE_LAYOUT_OPTIONS = Object.freeze([
+  Object.freeze({
+    id: 'stage-shelf',
+    labelCode: '案A',
+    nameJa: 'おめかしステージ × コレクション棚',
+    subtitleJa: '上段に大きく映るマスコット＆表情ボタン、下段に集めた衣装と季節の衣装が並ぶドレッサー型',
+    strengthJa: 'iPad縦画面・スマホでもマスコットが大きく映えて、お着替えのワクワク感が一番伝わる王道レイアウト',
+    recommended: true,
+  }),
+  Object.freeze({
+    id: 'split-closet',
+    labelCode: '案B',
+    nameJa: '左右2カラム・クローゼット＆試着室',
+    subtitleJa: '左にライブ試着ステージ＆チケット枚数、右に2列の衣装カードを並べる横画面最適化レイアウト',
+    strengthJa: 'iPad横画面・PCでスクロールせず衣装をタップした瞬間に左のキャラが着替わる快適操作（ホーム画面と統一感）',
+    recommended: false,
+  }),
+  Object.freeze({
+    id: 'seasonal-album',
+    labelCode: '案C',
+    nameJa: '12季節アルバムずかん × タップ試着モーダル',
+    subtitleJa: 'ふだん＋年間12季節をカレンダー順のシール図鑑グリッドで表示し、タップで拡大試着＆交換モーダルを開く構成',
+    strengthJa: '「あと何着でコンプリート！」のコレクション達成感が強く、イベントが12季節に増えても一覧性が崩れない',
     recommended: false,
   }),
 ]);
@@ -279,6 +307,7 @@ const VALID_PARENT_KANJI_LAYOUTS = new Set(PARENT_KANJI_LAYOUT_OPTIONS.map((opt)
 const VALID_KANJI_DETAIL_STYLES = new Set(KANJI_DETAIL_STYLE_OPTIONS.map((opt) => opt.id));
 const VALID_APP_LOGO_STYLES = new Set(['classic', ...APP_LOGO_CANDIDATES.map((opt) => opt.id)]);
 const VALID_HOME_LAYOUTS = new Set(HOME_LAYOUT_OPTIONS.map((opt) => opt.id));
+const VALID_WARDROBE_LAYOUTS = new Set(WARDROBE_LAYOUT_OPTIONS.map((opt) => opt.id));
 const VALID_CORGI_NAMES = new Set([
   'あかしろコーギー',
   DEFAULT_CORGI_NAME,
@@ -340,6 +369,15 @@ export function sanitizeHomeLayout(raw, fallback = DEFAULT_HOME_LAYOUT) {
   return isValidHomeLayout(fallback) ? fallback : DEFAULT_HOME_LAYOUT;
 }
 
+export function isValidWardrobeLayout(raw) {
+  return typeof raw === 'string' && VALID_WARDROBE_LAYOUTS.has(raw);
+}
+
+export function sanitizeWardrobeLayout(raw, fallback = DEFAULT_WARDROBE_LAYOUT) {
+  if (isValidWardrobeLayout(raw)) return raw;
+  return isValidWardrobeLayout(fallback) ? fallback : DEFAULT_WARDROBE_LAYOUT;
+}
+
 export function isValidKanjiDetailStyle(raw) {
   return typeof raw === 'string' && VALID_KANJI_DETAIL_STYLES.has(raw);
 }
@@ -359,6 +397,7 @@ export function sanitizeUiPreferences(raw) {
     kanjiDetailStyle: sanitizeKanjiDetailStyle(obj.kanjiDetailStyle, DEFAULT_KANJI_DETAIL_STYLE),
     appLogoStyle: sanitizeAppLogoStyle(obj.appLogoStyle, DEFAULT_APP_LOGO_STYLE),
     homeLayout: sanitizeHomeLayout(obj.homeLayout, DEFAULT_HOME_LAYOUT),
+    wardrobeLayout: sanitizeWardrobeLayout(obj.wardrobeLayout, DEFAULT_WARDROBE_LAYOUT),
     corgiName: sanitizeCorgiName(obj.corgiName, DEFAULT_CORGI_NAME),
     catName: sanitizeCatName(obj.catName, DEFAULT_CAT_NAME),
     eventMode: sanitizeEventMode(obj.eventMode, DEFAULT_EVENT_MODE),
