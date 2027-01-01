@@ -22,4 +22,10 @@ To prevent concurrent manual sessions, local feedback workers, and scheduled aut
      npm run build:cf-assets
      npx wrangler preview --name <branch-slug> --json
      ```
-   - Include the resulting Preview URL prominently in the PR description (or PR comment). Note that Preview URLs are public by default unless Cloudflare Access is configured.
+   - Include the resulting Preview URL prominently in the PR description (or PR comment) using a direct deep-link (`/?review=parent&tab=...&grade=...&kanji=...`) so the owner can test with a safe read-only prod snapshot clone. Note that Preview URLs are public by default unless Cloudflare Access is configured.
+6. **Post-Merge Production Deployment (Mandatory):**
+   - Merging any PR into `main` automatically triggers `.github/workflows/deploy-production.yml` (`npm run lint:syntax && npm test && npm run build:cf-assets && npx wrangler deploy`) and marks linked `CFB-*` feedback items as `shipped`.
+   - Whenever an agent merges a PR manually in a session (e.g., if GitHub Actions `CLOUDFLARE_API_TOKEN` is not yet configured or when deploying manually), ALWAYS deploy `origin/main` to Cloudflare Workers right after merge from a clean detached worktree (`npm run build:cf-assets && npx wrangler deploy`) and mark any linked `CFB-*` items as `shipped`.
+7. **PR Review Comment Loop:**
+   - The owner (`teruhisa`) can leave regular or inline comments on any open PR to request adjustments, or comment `/merge` (or `/ship` / `/lgtm`) to accept and merge.
+   - Any automated PR comment posted by a workflow or agent MUST include `<!-- kazoku-kanjistep-bot -->` so `scripts/check-pr-review-comments.mjs` distinguishes owner comments from automated replies.
