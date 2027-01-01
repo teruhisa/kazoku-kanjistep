@@ -74,8 +74,9 @@ function filterKanjiList(list, filter, searchQuery = '') {
   if (!q) return result;
   return result.filter((k) => {
     if (String(k.char || '').includes(q)) return true;
-    if (normalizeSearchText(k.vocab).includes(q)) return true;
-    if (normalizeSearchText(k.readingJa).includes(q)) return true;
+    const entryOkuri = k.okurigana || '';
+    if (normalizeSearchText(`${k.vocab || ''}${entryOkuri}`).includes(q)) return true;
+    if (normalizeSearchText(`${k.readingJa || ''}${entryOkuri}`).includes(q)) return true;
     if (normalizeSearchText(k.meaningEn).includes(q)) return true;
     const onHit = (k.onyomiWords || []).some(
       (w) =>
@@ -84,12 +85,14 @@ function filterKanjiList(list, filter, searchQuery = '') {
         normalizeSearchText(w.meaningEn).includes(q)
     );
     if (onHit) return true;
-    const kunHit = (k.kunyomiWords || []).some(
-      (w) =>
-        normalizeSearchText(w.vocab).includes(q) ||
-        normalizeSearchText(w.readingJa).includes(q) ||
+    const kunHit = (k.kunyomiWords || []).some((w) => {
+      const okuri = w.okurigana || '';
+      return (
+        normalizeSearchText(`${w.vocab || ''}${okuri}`).includes(q) ||
+        normalizeSearchText(`${w.readingJa || ''}${okuri}`).includes(q) ||
         normalizeSearchText(w.meaningEn).includes(q)
-    );
+      );
+    });
     return kunHit;
   });
 }
@@ -155,10 +158,26 @@ function renderGradeProgressCard(gradeData, lang = 'ja') {
     </div>`;
 }
 
-function renderWordRuby(vocab, readingJa) {
+function formatFullVocab(vocab, okurigana = '') {
+  const base = String(vocab || '');
+  const ok = typeof okurigana === 'string' ? okurigana.trim() : '';
+  if (!base || !ok) return base;
+  return base.endsWith(ok) ? base : `${base}${ok}`;
+}
+
+function formatFullReading(readingJa, okurigana = '') {
+  const base = String(readingJa || '');
+  const ok = typeof okurigana === 'string' ? okurigana.trim() : '';
+  if (!base || !ok) return base;
+  return base.endsWith(ok) ? base : `${base}${ok}`;
+}
+
+function renderWordRuby(vocab, readingJa, okurigana = '') {
   if (!vocab) return '';
-  if (!readingJa) return escapeHtml(vocab);
-  return `<ruby class="pk-word-ruby">${escapeHtml(vocab)}<rp>(</rp><rt>${escapeHtml(readingJa)}</rt><rp>)</rp></ruby>`;
+  const ok = typeof okurigana === 'string' ? okurigana.trim() : '';
+  const suffix = ok && !String(vocab).endsWith(ok) ? `<span class="pk-word-okuri">${escapeHtml(ok)}</span>` : '';
+  if (!readingJa) return `${escapeHtml(vocab)}${suffix}`;
+  return `<ruby class="pk-word-ruby">${escapeHtml(vocab)}<rp>(</rp><rt>${escapeHtml(readingJa)}</rt><rp>)</rp></ruby>${suffix}`;
 }
 
 function renderInspectorWordList(words, lang = 'ja') {
@@ -171,7 +190,7 @@ function renderInspectorWordList(words, lang = 'ja') {
     .map((x) => {
       const meaningEn = typeof x.meaningEn === 'string' ? x.meaningEn.trim() : '';
       return `<li class="pk-word-item">
-          <span class="pk-word-term">${renderWordRuby(x.vocab, x.readingJa)}</span>
+          <span class="pk-word-term">${renderWordRuby(x.vocab, x.readingJa, x.okurigana)}</span>
           ${meaningEn ? `<span class="pk-word-en">${escapeHtml(meaningEn)}</span>` : ''}
         </li>`;
     })
@@ -205,8 +224,8 @@ function renderSelectedInspector(entry, { variant = 'default', lang = 'ja' } = {
 
   const vocabLine = entry.vocab
     ? en
-      ? `Example: ${renderWordRuby(entry.vocab, entry.readingJa)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">— ${escapeHtml(entry.meaningEn)}</span>` : ''}`
-      : `代表語：${renderWordRuby(entry.vocab, entry.readingJa)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">/ ${escapeHtml(entry.meaningEn)}</span>` : ''}`
+      ? `Example: ${renderWordRuby(entry.vocab, entry.readingJa, entry.okurigana)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">— ${escapeHtml(entry.meaningEn)}</span>` : ''}`
+      : `代表語：${renderWordRuby(entry.vocab, entry.readingJa, entry.okurigana)}${entry.meaningEn ? ` <span class="pk-inspector-vocab-en">/ ${escapeHtml(entry.meaningEn)}</span>` : ''}`
     : en
       ? 'MEXT Elementary Kanji'
       : '学習データ拡張予定（文科省配当漢字）';
@@ -390,7 +409,7 @@ export function renderKanjiTileGridInner(
               data-section="all"
               data-char="${escapeHtml(k.char)}"
               aria-pressed="${selectedChar === k.char ? 'true' : 'false'}"
-              title="${escapeHtml(k.char)} (${escapeHtml(statusLabel(k.status, safeLang))}${k.vocab ? ` · ${escapeHtml(k.vocab)}` : ''}${en && k.meaningEn ? ` — ${escapeHtml(k.meaningEn)}` : ''})">
+              title="${escapeHtml(k.char)} (${escapeHtml(statusLabel(k.status, safeLang))}${k.vocab ? ` · ${escapeHtml(formatFullVocab(k.vocab, k.okurigana))}` : ''}${en && k.meaningEn ? ` — ${escapeHtml(k.meaningEn)}` : ''})">
               <span>${escapeHtml(k.char)}</span>
             </button>`
     )
@@ -440,7 +459,7 @@ function renderLayoutA(
                   aria-pressed="${selectedChar === k.char ? 'true' : 'false'}">
                   <span class="pk-weak-char">${escapeHtml(k.char)}</span>
                   <div class="pk-weak-meta">
-                    <strong>${escapeHtml(k.vocab || k.char)} <small>${escapeHtml(k.readingJa || '')}${en && k.meaningEn ? ` · ${escapeHtml(k.meaningEn)}` : ''}</small></strong>
+                    <strong>${escapeHtml(formatFullVocab(k.vocab || k.char, k.okurigana))} <small>${escapeHtml(formatFullReading(k.readingJa || '', k.okurigana))}${en && k.meaningEn ? ` · ${escapeHtml(k.meaningEn)}` : ''}</small></strong>
                     <div class="pk-weak-badges">
                       ${renderOnKunWritingBadges(k, lang)}
                       ${reasons.slice(0, 2).map((tag) => `<span class="pk-mini-pill is-reason">${escapeHtml(tag)}</span>`).join('')}
@@ -471,7 +490,7 @@ function renderLayoutA(
               aria-pressed="${selectedChar === k.char ? 'true' : 'false'}">
               <span class="pk-in-progress-char">${escapeHtml(k.char)}</span>
               <div class="pk-weak-meta">
-                <strong>${escapeHtml(k.vocab || k.char)} <small>${escapeHtml(k.readingJa || '')}${en && k.meaningEn ? ` · ${escapeHtml(k.meaningEn)}` : ''}</small></strong>
+                <strong>${escapeHtml(formatFullVocab(k.vocab || k.char, k.okurigana))} <small>${escapeHtml(formatFullReading(k.readingJa || '', k.okurigana))}${en && k.meaningEn ? ` · ${escapeHtml(k.meaningEn)}` : ''}</small></strong>
                 <div class="pk-weak-badges">${renderOnKunWritingBadges(k, lang)}</div>
               </div>
             </button>`
@@ -500,7 +519,7 @@ function renderLayoutA(
               aria-pressed="${selectedChar === k.char ? 'true' : 'false'}">
               <span class="pk-mastered-char">${escapeHtml(k.char)}</span>
               <div class="pk-weak-meta">
-                <strong>${escapeHtml(k.vocab || k.char)} <small>${escapeHtml(k.readingJa || '')}${en && k.meaningEn ? ` · ${escapeHtml(k.meaningEn)}` : ''}</small></strong>
+                <strong>${escapeHtml(formatFullVocab(k.vocab || k.char, k.okurigana))} <small>${escapeHtml(formatFullReading(k.readingJa || '', k.okurigana))}${en && k.meaningEn ? ` · ${escapeHtml(k.meaningEn)}` : ''}</small></strong>
                 <div class="pk-weak-badges">${renderOnKunWritingBadges(k, lang)}</div>
               </div>
             </button>`
@@ -696,7 +715,7 @@ function renderLayoutC(gradeData, { filter, selectedChar, lang = 'ja' }) {
                             data-action="pk-inspect-char"
                             data-char="${escapeHtml(k.char)}">
                             <span class="pk-ledger-char">${escapeHtml(k.char)}</span>
-                            <span class="pk-ledger-vocab">${escapeHtml(k.vocab || '—')} <small>${escapeHtml(k.readingJa || '')}</small></span>
+                            <span class="pk-ledger-vocab">${escapeHtml(formatFullVocab(k.vocab || '—', k.okurigana))} <small>${escapeHtml(formatFullReading(k.readingJa || '', k.okurigana))}</small></span>
                             <span class="pk-mode-badge ${on.cls}">${on.symbol}</span>
                             <span class="pk-mode-badge ${kun.cls}">${kun.symbol}</span>
                             <span class="pk-mode-badge ${w.cls}">${w.symbol}</span>

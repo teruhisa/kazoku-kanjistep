@@ -27,6 +27,7 @@ import {
   sanitizeLearningTrack,
 } from './learningTracks.js';
 import { getActiveTargetForItem } from './furiganaTokenizer.js';
+import { getOkuriganaForItemId } from '../data/kunyomiOkurigana.js';
 import { makeBankKey } from './reinforcementEngine.js';
 
 /**
@@ -96,6 +97,7 @@ function buildCharToItemsIndex() {
         item,
         readingSurface: readingPrompt?.targetSurface || item.vocab,
         readingExpected: readingPrompt?.expectedReading || item.reading,
+        readingOkurigana: readingKind === 'kun' ? getOkuriganaForItemId(item.id) : '',
         readingMeaningEn: readingTarget?.targetMeaningEn || item.vocabMeaningEn || null,
         readingKind,
         hasReading: readingChars.has(ch),
@@ -187,6 +189,7 @@ function summarizeModeForChar(
       itemId: ref.item.id,
       vocab: ref.readingSurface,
       readingJa: ref.readingExpected,
+      okurigana: ref.readingOkurigana || '',
       meaningEn: ref.readingMeaningEn || ref.item.vocabMeaningEn || null,
       status: isWeak ? 'weak' : isMastered ? 'mastered' : isSeen ? 'studied' : 'unseen',
     });
@@ -370,6 +373,7 @@ function buildCharGroupCoverage(
       weakScore,
       vocab: sampleRef ? (sampleRef.hasReading ? sampleRef.readingSurface : sampleRef.item.vocab) : null,
       readingJa: sampleRef ? (sampleRef.hasReading ? sampleRef.readingExpected : sampleRef.item.reading) : null,
+      okurigana: sampleRef ? sampleRef.readingOkurigana || '' : '',
       readingKind: sampleRef ? sampleRef.readingKind : null,
       meaningEn: sampleRef
         ? sampleRef.hasReading
