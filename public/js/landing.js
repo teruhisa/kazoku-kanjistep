@@ -30,6 +30,7 @@ import {
   subscribeUiLangCrossTab,
 } from './i18n.js';
 import { createQrScannerController } from './qrScanner.js';
+import { createTelemetryClient, detectDeviceClass } from './telemetryClient.js';
 
 const rootEl = document.getElementById('landing-root');
 const LAST_FAMILY_STORAGE_KEY = 'jyouyou_kanji_learner.lastFamily.v1';
@@ -38,6 +39,27 @@ const scanner = createQrScannerController();
 const REVIEW_TARGET = parseReviewTargetFromSearch(window.location?.search || '');
 
 let uiLang = detectInitialUiLang({ search: window.location?.search || '' });
+
+function isLandingAnalyticsEnabled() {
+  try {
+    const rawLast = window.localStorage?.getItem(LAST_FAMILY_STORAGE_KEY);
+    const last = rawLast ? JSON.parse(rawLast) : null;
+    if (last?.familyId && isValidFamilyId(last.familyId)) {
+      const rawPrefs = window.localStorage?.getItem(`jyouyou_kanji_learner.uiPrefs.v1:${last.familyId}`);
+      if (rawPrefs) {
+        const parsedPrefs = JSON.parse(rawPrefs);
+        if (parsedPrefs?.analyticsEnabled === false) return false;
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+const telemetry = createTelemetryClient({
+  enabled: isLandingAnalyticsEnabled(),
+});
 let createdFamily = null; // { familyId, familyName, parentKey, kidUrl, parentUrl, kidPath, parentPath }
 let creating = false;
 let joinInputDraft = '';
@@ -869,6 +891,7 @@ function render() {
           },
           onError: (msg) => {
             scannerError = msg;
+            telemetry.track({ event: 'client_health', code: 'qr_scan_fail' });
             render();
           },
           onDetected: (rawValue) => {
@@ -956,5 +979,11 @@ if (initialLastFamily) {
     buildPreviewReviewUrl(window.location.origin, REVIEW_TARGET, { familyId: initialLastFamily.familyId })
   );
 } else {
+  telemetry.track({
+    event: 'funnel_step',
+    step: 'landing_view',
+    uiLang: uiLang === 'en' ? 'en' : 'ja',
+    deviceClass: detectDeviceClass(),
+  });
   render();
 }

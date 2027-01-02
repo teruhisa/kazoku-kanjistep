@@ -45,6 +45,7 @@ import { renderKanjiTileGridInner, renderParentKanjiCoverageView } from './paren
 import { renderParentDailyRosterView } from './parentRosterView.js';
 import { createQrScannerController } from './qrScanner.js';
 import { createCommunityFeedbackModal } from './communityFeedbackModal.js';
+import { createTelemetryClient, detectDeviceClass } from './telemetryClient.js';
 import {
   getSeasonalCompanionGreeting,
   renderSeasonalBannerIconSvg,
@@ -184,6 +185,11 @@ let scannedDeviceTarget = null; // { familyId, familyName, kidUrl, parentUrl, ro
 let previewSeasonalEventId = '';
 let showAnnualEventCatalog = false;
 let eventModeSaveSeq = 0;
+let analyticsSaveSeq = 0;
+
+const telemetry = createTelemetryClient({
+  enabled: true,
+});
 
 const nowKey = toLocalDateKey();
 const [initYear, initMonth] = nowKey.split('-').map(Number);
@@ -224,8 +230,10 @@ async function fetchUiPreferences() {
         next.appLogoStyle !== uiPrefs.appLogoStyle ||
         next.corgiName !== uiPrefs.corgiName ||
         next.catName !== uiPrefs.catName ||
-        next.eventMode !== uiPrefs.eventMode;
+        next.eventMode !== uiPrefs.eventMode ||
+        next.analyticsEnabled !== uiPrefs.analyticsEnabled;
       uiPrefs = next;
+      telemetry.setEnabled(uiPrefs.analyticsEnabled !== false);
       try {
         window.localStorage?.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
       } catch {
@@ -279,6 +287,55 @@ async function saveEventModePreference(nextMode, successMessage) {
     errorMessage = isEn()
       ? 'Network error — could not save Event Mode.'
       : '通信エラーのためイベントモードを保存できませんでした。';
+    render();
+    return false;
+  }
+}
+
+async function saveAnalyticsEnabledPreference(nextEnabled) {
+  const safeVal = Boolean(nextEnabled);
+  const reqSeq = ++analyticsSaveSeq;
+  clearFeedback();
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (FAMILY_ID && activeParentKey) {
+      headers['X-Parent-Key'] = activeParentKey;
+    }
+    const res = await fetch(`${FAMILY_API_BASE}/ui-preferences`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ analyticsEnabled: safeVal }),
+    });
+    const data = await res.json().catch(() => null);
+    if (reqSeq !== analyticsSaveSeq) return false;
+    if (!res.ok || !data?.preferences) {
+      errorMessage = data?.error || (isEn() ? 'Failed to save privacy preference.' : 'プライバシー設定の保存に失敗しました。');
+      render();
+      return false;
+    }
+    uiPrefs = sanitizeUiPreferences(data.preferences);
+    telemetry.setEnabled(uiPrefs.analyticsEnabled !== false);
+    try {
+      window.localStorage?.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
+    } catch {
+      // ignore
+    }
+    setToast(
+      safeVal
+        ? isEn()
+          ? 'Anonymous aggregate analytics enabled.'
+          : '匿名・事前集計のみの利用状況共有をオンにしました。'
+        : isEn()
+          ? 'Anonymous analytics disabled for your family.'
+          : '匿名利用状況の送信を完全にオフにしました。'
+    );
+    render();
+    return true;
+  } catch {
+    if (reqSeq !== analyticsSaveSeq) return false;
+    errorMessage = isEn()
+      ? 'Network error — could not save privacy preference.'
+      : '通信エラーのためプライバシー設定を保存できませんでした。';
     render();
     return false;
   }
@@ -1365,6 +1422,30 @@ function renderSettingsTab(payload) {
             </button>
           </div>
         </div>
+
+        <div class="pp-setting-row" data-testid="pp-analytics-setting-row">
+          <div class="pp-setting-info">
+            <strong>${en ? 'Privacy-Safe Anonymous Usage Stats' : '匿名・事前集計の利用状況共有（プライバシー保護）'}</strong>
+            <small>${
+              en
+                ? '100% anonymous aggregate counts only (kanji difficulty & retention milestones). Zero personal info, zero family IDs, zero cookies, zero third-party trackers.'
+                : '個人情報・家族コード・Cookie・外部トラッカーを一切使わない完全匿名・事前集計データのみ（漢字の難易度改善や継続率分析に利用）。いつでもオフにできます。'
+            }</small>
+          </div>
+          <div class="pp-setting-controls">
+            <button type="button" class="btn ${uiPrefs.analyticsEnabled !== false ? 'btn-primary' : ''}" data-action="pp-toggle-analytics" data-testid="pp-toggle-analytics" aria-pressed="${uiPrefs.analyticsEnabled !== false ? 'true' : 'false'}">
+              ${
+                uiPrefs.analyticsEnabled !== false
+                  ? en
+                    ? 'Anonymous Stats: ON'
+                    : '匿名統計：オン'
+                  : en
+                    ? 'Anonymous Stats: OFF'
+                    : '匿名統計：オフ'
+              }
+            </button>
+          </div>
+        </div>
       </div>
     </div>`;
 }
@@ -1887,6 +1968,7 @@ function renderLockScreen() {
           },
           onError: (msg) => {
             lockScannerError = msg;
+            telemetry.track({ event: 'client_health', code: 'qr_scan_fail' });
             renderLockScreen();
           },
           onDetected: (rawVal) => {
@@ -2163,6 +2245,7 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
           },
           onError: (msg) => {
             deviceScannerError = msg;
+            telemetry.track({ event: 'client_health', code: 'qr_scan_fail' });
             render();
           },
           onDetected: (rawVal) => {
@@ -2509,6 +2592,7 @@ function wireEvents() {
 
   rootEl.querySelectorAll('[data-action="pp-redeem-reward"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      telemetry.track({ event: 'engagement_action', feature: 'reward_redeemed', variant: 'none' });
       dispatchParentCommand(
         'redeem_reward',
         { rewardId: btn.dataset.rewardId },
@@ -2718,6 +2802,9 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.companion || 'none';
       const label = formatMascotName(mode, uiPrefs, uiLang);
+      if (mode === 'cat' || mode === 'corgi' || mode === 'none') {
+        telemetry.track({ event: 'engagement_action', feature: 'companion_change', variant: mode });
+      }
       dispatchParentCommand(
         'set_companion_mode',
         { companionMode: mode },
@@ -2783,6 +2870,11 @@ function wireEvents() {
     render({ preserveScroll: true });
   });
 
+  rootEl.querySelector('[data-action="pp-toggle-analytics"]')?.addEventListener('click', () => {
+    const nextEnabled = uiPrefs.analyticsEnabled === false;
+    void saveAnalyticsEnabledPreference(nextEnabled);
+  });
+
   rootEl.querySelectorAll('[data-action="pp-set-event-mode"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = sanitizeEventMode(btn.dataset.eventMode, DEFAULT_EVENT_MODE);
@@ -2800,6 +2892,11 @@ function wireEvents() {
           : mode === 'off'
             ? 'イベントモードをオフ（通常デザイン）にしました。'
             : `ホーム画面を「${ev?.labelJa || mode}」モードに切り替えました！`;
+      telemetry.track({
+        event: 'engagement_action',
+        feature: 'theme_change',
+        variant: mode === 'auto' ? 'auto' : mode === 'off' ? 'off' : 'seasonal',
+      });
       void saveEventModePreference(mode, msg);
     });
   });
@@ -3066,6 +3163,13 @@ async function boot() {
   }
 
   await initAuthorizedPortal();
+  telemetry.setEnabled(uiPrefs.analyticsEnabled !== false);
+  telemetry.track({
+    event: 'funnel_step',
+    step: 'parent_open',
+    uiLang: uiLang === 'en' ? 'en' : 'ja',
+    deviceClass: detectDeviceClass(),
+  });
 }
 
 subscribeUiLangCrossTab((nextLang) => {

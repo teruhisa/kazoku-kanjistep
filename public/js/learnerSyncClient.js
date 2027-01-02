@@ -47,6 +47,7 @@ export function createLearnerSyncClient({
   hasLocalSavedState = () => false,
   onRemoteState = null,
   onConflictState = null,
+  onConflictRecovered = null,
   onSynced = null,
 } = {}) {
   const validFamilyId = isValidFamilyId(familyId) ? familyId : null;
@@ -203,6 +204,13 @@ export function createLearnerSyncClient({
           }
           // Authoritatively align revision (including downward reset) AFTER reconciliation
           setRevision(serverRev, { force: true });
+          if (typeof onConflictRecovered === 'function') {
+            try {
+              onConflictRecovered();
+            } catch {
+              // ignore telemetry callback errors
+            }
+          }
         }
       }
     } catch {

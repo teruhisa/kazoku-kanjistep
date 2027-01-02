@@ -34,7 +34,7 @@ function escapeSafeStorage(storage) {
   return storage;
 }
 
-export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/manifest.json' } = {}) {
+export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/manifest.json', onFallbackTts = null } = {}) {
   const safeStorage = escapeSafeStorage(storage);
   let soundEnabled = true;
   if (safeStorage) {
@@ -307,6 +307,13 @@ export function createKanjiAudioPlayer({ storage = null, manifestUrl = '/audio/m
     if (clipKey && clipUrl && manifest?.clips?.[clipKey]) {
       const played = await playHtmlAudioUrl(clipUrl, token);
       if (played || token !== playSeqToken) return;
+      if (typeof onFallbackTts === 'function') {
+        try {
+          onFallbackTts();
+        } catch {
+          // ignore telemetry callback errors
+        }
+      }
     }
     await speakTextWebSpeech(fallbackText, token);
   }

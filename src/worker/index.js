@@ -45,8 +45,22 @@ import {
 } from '../domain/communityFeedback.js';
 import { resolvePreservedDailyDateKey } from '../domain/dailySessionTracker.js';
 import { hydrateLearnerState } from '../domain/stateHydrator.js';
-import { toLocalDateKey } from '../domain/streakCalendar.js';
+import { computeStreakStats, isValidDateKey, shiftDateKey, toLocalDateKey } from '../domain/streakCalendar.js';
 import { enforceLearnerSyncAuthority } from '../domain/syncAuthority.js';
+import {
+  K_ANONYMITY_THRESHOLD,
+  MAX_TELEMETRY_BODY_BYTES,
+  computeCohortMilestonesToEmit,
+  computeDailyHealthEvent,
+  validateTelemetryBatch,
+  validateTelemetryEvent,
+  writeToAnalyticsEngine,
+} from '../domain/analyticsSchema.js';
+import {
+  METRICS_RETENTION_DAYS,
+  buildMetricsReport,
+  decomposeEventToIncrements,
+} from '../domain/metricsAggregator.js';
 import {
   APP_LOGO_CANDIDATES,
   COIN_ICON_OPTIONS,
@@ -56,6 +70,7 @@ import {
   KANJI_DETAIL_STYLE_OPTIONS,
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
+  isValidAnalyticsEnabled,
   isValidAppLogoStyle,
   isValidCatName,
   isValidCoinIconStyle,
@@ -287,6 +302,10 @@ function validateUiPreferencesPatch(body) {
     if (!isValidEventMode(body.eventMode)) return { error: 'Invalid eventMode' };
     patch.eventMode = body.eventMode;
   }
+  if (body.analyticsEnabled !== undefined) {
+    if (!isValidAnalyticsEnabled(body.analyticsEnabled)) return { error: 'Invalid analyticsEnabled' };
+    patch.analyticsEnabled = body.analyticsEnabled;
+  }
   return { patch };
 }
 
@@ -440,8 +459,32 @@ export class FamilySpaceDO extends DurableObject {
           utc_date TEXT NOT NULL,
           coins_used INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS family_analytics_flags (
+          flag_key TEXT PRIMARY KEY,
+          flag_value TEXT NOT NULL DEFAULT ''
+        );
       `);
     });
+  }
+
+  _getAnalyticsFlagsSync() {
+    const rows = this.ctx.storage.sql
+      .exec('SELECT flag_key, flag_value FROM family_analytics_flags')
+      .toArray();
+    const map = new Map();
+    for (const row of rows) {
+      map.set(String(row.flag_key), String(row.flag_value || ''));
+    }
+    return map;
+  }
+
+  _recordParentVisitSync(dateKey) {
+    if (isValidDateKey(dateKey)) {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO family_analytics_flags (flag_key, flag_value) VALUES ('last_parent_visit', ?)",
+        dateKey
+      );
+    }
   }
 
   _getMetaRow() {
@@ -665,6 +708,7 @@ export class FamilySpaceDO extends DurableObject {
     const verified = timingSafeEqualHex(hash, String(meta.parent_key_hash));
     if (verified) {
       this._verifyFailuresByIp.delete(ipKey);
+      this._recordParentVisitSync(toLocalDateKey());
     } else if (countFailure) {
       this._recordVerifyFailure(ipKey, now);
     }
@@ -693,6 +737,7 @@ export class FamilySpaceDO extends DurableObject {
         JSON.stringify(merged),
         nowIso
       );
+      this._recordParentVisitSync(String(nowIso).slice(0, 10));
       return { exists: true, preferences: merged };
     });
   }
@@ -763,6 +808,66 @@ export class FamilySpaceDO extends DurableObject {
         nowIso,
         JSON.stringify(authorizedState)
       );
+
+      // Zero-ID cohort milestones & once-per-day health snapshot (never emits familyId)
+      const dateKey = resolvePreservedDailyDateKey(authorizedState, utcDate);
+      if (isParentAuthorized) {
+        this._recordParentVisitSync(dateKey);
+      }
+      const analyticsEvents = [];
+      const prefs = this._getUiPreferencesSync().preferences;
+      const analyticsEnabled = prefs?.analyticsEnabled !== false;
+      if (analyticsEnabled) {
+        const meta = this._getMetaRow();
+        const flagsMap = this._getAnalyticsFlagsSync();
+        const existingFlagSet = new Set(flagsMap.keys());
+        const track = typeof authorizedState?.learningTrack === 'string' ? authorizedState.learningTrack : 'mext-elem';
+        const uiLang = track === 'jlpt' ? 'en' : 'ja';
+        const cohortRes = computeCohortMilestonesToEmit({
+          createdAtIso: meta?.created_at || '',
+          studyHistory: authorizedState?.studyHistory,
+          existingFlags: existingFlagSet,
+          track,
+          uiLang,
+          analyticsEnabled,
+        });
+        for (const ev of cohortRes.events) analyticsEvents.push(ev);
+        for (const f of cohortRes.newFlags) {
+          this.ctx.storage.sql.exec(
+            'INSERT OR IGNORE INTO family_analytics_flags (flag_key, flag_value) VALUES (?, ?)',
+            f.key,
+            f.value
+          );
+          existingFlagSet.add(f.key);
+        }
+
+        const dayEntry = authorizedState?.studyHistory?.[dateKey];
+        const streakStats = computeStreakStats(authorizedState?.studyHistory, dateKey);
+        const activeBankCount =
+          authorizedState?.learningBank && typeof authorizedState.learningBank === 'object'
+            ? Object.values(authorizedState.learningBank).filter((e) => e && e.status === 'active').length
+            : 0;
+        const healthRes = computeDailyHealthEvent({
+          dateKey,
+          sessionsToday: Number(dayEntry?.sessionsCompleted) || 0,
+          itemsToday: Number(dayEntry?.itemsAnswered) || 0,
+          currentStreak: streakStats.currentStreak,
+          activeBankCount,
+          lastParentVisitDate: flagsMap.get('last_parent_visit') || '',
+          track,
+          existingFlags: existingFlagSet,
+          analyticsEnabled,
+        });
+        if (healthRes.event) analyticsEvents.push(healthRes.event);
+        if (healthRes.newFlag) {
+          this.ctx.storage.sql.exec(
+            'INSERT OR IGNORE INTO family_analytics_flags (flag_key, flag_value) VALUES (?, ?)',
+            healthRes.newFlag.key,
+            healthRes.newFlag.value
+          );
+        }
+      }
+
       return {
         exists: true,
         conflict: false,
@@ -770,6 +875,8 @@ export class FamilySpaceDO extends DurableObject {
         revision: nextRevision,
         updatedAt: nowIso,
         state: authorizedState,
+        analyticsEvents,
+        analyticsDateKey: dateKey,
       };
     });
   }
@@ -1208,6 +1315,205 @@ export class FeedbackInboxDO extends DurableObject {
   }
 }
 
+async function recordAnalyticsEvents(env, events, { tabNonce = '', dayKey = toLocalDateKey() } = {}) {
+  if (!Array.isArray(events) || events.length === 0) return;
+  const safeDay = isValidDateKey(dayKey) ? dayKey : toLocalDateKey();
+  // Optional Cloudflare Workers Analytics Engine (non-blocking, graceful no-op when unbound)
+  writeToAnalyticsEngine(env, events, { tabNonce, dateKey: safeDay });
+  if (env?.METRICS_AGGREGATE && typeof env.METRICS_AGGREGATE.getByName === 'function') {
+    try {
+      const aggStub = env.METRICS_AGGREGATE.getByName('global-metrics');
+      await aggStub.ingestEvents(events, { dayKey: safeDay });
+    } catch (err) {
+      console.error(
+        JSON.stringify({ level: 'warn', event: 'metrics_ingest_error', error: err?.message || String(err) })
+      );
+    }
+  }
+}
+
+/**
+ * SQLite-backed Durable Object storing ONLY pre-aggregated anonymous metrics (`MetricsAggregateDO`).
+ * Raw individual events, family IDs, IPs, and User-Agent strings never touch disk.
+ */
+export class MetricsAggregateDO extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS daily_counters (
+          day_key TEXT NOT NULL,
+          metric_key TEXT NOT NULL,
+          dim_key TEXT NOT NULL,
+          count INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (day_key, metric_key, dim_key)
+        );
+        CREATE TABLE IF NOT EXISTS daily_item_difficulty (
+          day_key TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          mode TEXT NOT NULL,
+          track TEXT NOT NULL,
+          level TEXT NOT NULL,
+          clean_cnt INTEGER NOT NULL DEFAULT 0,
+          retry_cnt INTEGER NOT NULL DEFAULT 0,
+          hint_cnt INTEGER NOT NULL DEFAULT 0,
+          give_up_cnt INTEGER NOT NULL DEFAULT 0,
+          skip_cnt INTEGER NOT NULL DEFAULT 0,
+          total_cnt INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (day_key, item_id, mode)
+        );
+        CREATE TABLE IF NOT EXISTS daily_writing_misses (
+          day_key TEXT NOT NULL,
+          char TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          delta_bucket TEXT NOT NULL,
+          input_type TEXT NOT NULL,
+          count INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (day_key, char, reason, delta_bucket, input_type)
+        );
+        CREATE TABLE IF NOT EXISTS cohort_milestones (
+          cohort_week TEXT NOT NULL,
+          milestone TEXT NOT NULL,
+          track TEXT NOT NULL,
+          ui_lang TEXT NOT NULL,
+          count INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (cohort_week, milestone, track, ui_lang)
+        );
+      `);
+    });
+  }
+
+  async ingestEvents(events, { dayKey = toLocalDateKey() } = {}) {
+    if (!Array.isArray(events) || events.length === 0) return { applied: 0 };
+    const safeDay = isValidDateKey(dayKey) ? dayKey : toLocalDateKey();
+    const cutoff = shiftDateKey(safeDay, -METRICS_RETENTION_DAYS);
+
+    return this.ctx.storage.transactionSync(() => {
+      let applied = 0;
+      for (const rawEv of events) {
+        const checked = validateTelemetryEvent(rawEv);
+        if (!checked.ok) continue;
+        const inc = decomposeEventToIncrements(checked.event, safeDay);
+        if (inc.counters) {
+          for (const c of inc.counters) {
+            this.ctx.storage.sql.exec(
+              `INSERT INTO daily_counters (day_key, metric_key, dim_key, count)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(day_key, metric_key, dim_key) DO UPDATE SET count = count + excluded.count`,
+              c.dayKey,
+              c.metricKey,
+              c.dimKey,
+              c.delta
+            );
+          }
+        }
+        if (inc.itemDifficulty) {
+          for (const it of inc.itemDifficulty) {
+            const clean = it.outcome === 'clean' ? 1 : 0;
+            const retry = it.outcome === 'retry' ? 1 : 0;
+            const hint = it.outcome === 'hint' ? 1 : 0;
+            const giveUp = it.outcome === 'give_up' ? 1 : 0;
+            const skip = it.outcome === 'skip' ? 1 : 0;
+            this.ctx.storage.sql.exec(
+              `INSERT INTO daily_item_difficulty
+                 (day_key, item_id, mode, track, level, clean_cnt, retry_cnt, hint_cnt, give_up_cnt, skip_cnt, total_cnt)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+               ON CONFLICT(day_key, item_id, mode) DO UPDATE SET
+                 clean_cnt = clean_cnt + excluded.clean_cnt,
+                 retry_cnt = retry_cnt + excluded.retry_cnt,
+                 hint_cnt = hint_cnt + excluded.hint_cnt,
+                 give_up_cnt = give_up_cnt + excluded.give_up_cnt,
+                 skip_cnt = skip_cnt + excluded.skip_cnt,
+                 total_cnt = total_cnt + 1`,
+              it.dayKey,
+              it.itemId,
+              it.mode,
+              it.track,
+              it.level,
+              clean,
+              retry,
+              hint,
+              giveUp,
+              skip
+            );
+          }
+        }
+        if (inc.writingMisses) {
+          for (const wm of inc.writingMisses) {
+            this.ctx.storage.sql.exec(
+              `INSERT INTO daily_writing_misses (day_key, char, reason, delta_bucket, input_type, count)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(day_key, char, reason, delta_bucket, input_type) DO UPDATE SET count = count + excluded.count`,
+              wm.dayKey,
+              wm.char,
+              wm.reason,
+              wm.deltaBucket,
+              wm.inputType,
+              wm.delta
+            );
+          }
+        }
+        if (inc.cohortMilestones) {
+          for (const cm of inc.cohortMilestones) {
+            this.ctx.storage.sql.exec(
+              `INSERT INTO cohort_milestones (cohort_week, milestone, track, ui_lang, count)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(cohort_week, milestone, track, ui_lang) DO UPDATE SET count = count + excluded.count`,
+              cm.cohortWeek,
+              cm.milestone,
+              cm.track,
+              cm.uiLang,
+              cm.delta
+            );
+          }
+        }
+        applied += 1;
+      }
+
+      this.ctx.storage.sql.exec('DELETE FROM daily_counters WHERE day_key < ?', cutoff);
+      this.ctx.storage.sql.exec('DELETE FROM daily_item_difficulty WHERE day_key < ?', cutoff);
+      this.ctx.storage.sql.exec('DELETE FROM daily_writing_misses WHERE day_key < ?', cutoff);
+      return { applied };
+    });
+  }
+
+  async getReport({ days = 30, k = K_ANONYMITY_THRESHOLD, todayDateKey = toLocalDateKey() } = {}) {
+    const safeDays = Math.max(1, Math.min(365, Math.floor(Number(days) || 30)));
+    const safeToday = isValidDateKey(todayDateKey) ? todayDateKey : toLocalDateKey();
+    const sinceDateKey = shiftDateKey(safeToday, -(safeDays - 1));
+
+    const counterRows = this.ctx.storage.sql
+      .exec(
+        'SELECT day_key, metric_key, dim_key, count FROM daily_counters WHERE day_key >= ? AND day_key <= ?',
+        sinceDateKey,
+        safeToday
+      )
+      .toArray();
+    const itemRows = this.ctx.storage.sql
+      .exec(
+        'SELECT day_key, item_id, mode, track, level, clean_cnt, retry_cnt, hint_cnt, give_up_cnt, skip_cnt, total_cnt FROM daily_item_difficulty WHERE day_key >= ? AND day_key <= ?',
+        sinceDateKey,
+        safeToday
+      )
+      .toArray();
+    const writingMissRows = this.ctx.storage.sql
+      .exec(
+        'SELECT day_key, char, reason, delta_bucket, input_type, count FROM daily_writing_misses WHERE day_key >= ? AND day_key <= ?',
+        sinceDateKey,
+        safeToday
+      )
+      .toArray();
+    const cohortRows = this.ctx.storage.sql
+      .exec('SELECT cohort_week, milestone, track, ui_lang, count FROM cohort_milestones')
+      .toArray();
+
+    return buildMetricsReport(
+      { counterRows, itemRows, writingMissRows, cohortRows },
+      { days: safeDays, k, todayDateKey: safeToday }
+    );
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
@@ -1321,7 +1627,17 @@ export default {
           const stub = env.FAMILY_SPACE.getByName(familyId);
           const created = await stub.initFamily({ familyId, familyName, parentKeyHash, nowIso, uiLang });
           if (created?.created) {
-            console.log(JSON.stringify({ level: 'info', event: 'family_created', familyId }));
+            console.log(JSON.stringify({ level: 'info', event: 'family_created' }));
+            if (ctx?.waitUntil) {
+              const safeLang = uiLang === 'en' ? 'en' : 'ja';
+              ctx.waitUntil(
+                recordAnalyticsEvents(
+                  env,
+                  [{ event: 'funnel_step', step: 'family_created', uiLang: safeLang, deviceClass: 'unknown' }],
+                  { dayKey: toLocalDateKey(nowIso) }
+                )
+              );
+            }
             return jsonResponse(
               {
                 ok: true,
@@ -1337,6 +1653,79 @@ export default {
           }
         }
         return jsonResponse({ ok: false, error: 'Failed to allocate unique family space' }, 500);
+      }
+
+      // First-party anonymous batched telemetry intake (Zero-PII, no cookies, no IP/UA/familyId)
+      if (request.method === 'POST' && pathname === '/api/telemetry') {
+        const csrfErr = assertSameOriginJsonPost(request, url);
+        if (csrfErr) return csrfErr;
+        const parsed = await readBoundedJson(request, MAX_TELEMETRY_BODY_BYTES);
+        if (parsed.errorResponse) return parsed.errorResponse;
+        const checked = validateTelemetryBatch(parsed.body, { allowInternalEvents: false });
+        if (!checked.ok) {
+          return respondJson({ ok: false, error: checked.error }, checked.statusCode || 400);
+        }
+        if (checked.acceptedEvents.length > 0) {
+          const dayKey = toLocalDateKey();
+          const work = recordAnalyticsEvents(env, checked.acceptedEvents, {
+            tabNonce: checked.tabNonce,
+            dayKey,
+          });
+          if (ctx?.waitUntil) {
+            ctx.waitUntil(work);
+          } else {
+            await work;
+          }
+        }
+        return new Response(null, {
+          status: 204,
+          headers: {
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+            ...(isHttps ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+          },
+        });
+      }
+
+      // Owner Privacy-Preserving Metrics API (`/api/admin/metrics`, protected by ADMIN_TRIAGE_KEY)
+      if (request.method === 'GET' && pathname === '/api/admin/metrics') {
+        const expectedAdminKey = String(env.ADMIN_TRIAGE_KEY || '').trim();
+        if (!expectedAdminKey) {
+          return respondJson(
+            {
+              ok: false,
+              error: 'ADMIN_TRIAGE_KEY secret is not configured on this Worker.',
+              setupHint: 'Run: wrangler secret put ADMIN_TRIAGE_KEY',
+            },
+            503
+          );
+        }
+        const inboxStub = env.FEEDBACK_INBOX.getByName('global-inbox');
+        const suppliedAdminKey = (request.headers.get('x-admin-key') || '').trim();
+        const auth = await inboxStub.verifyAdminKey(suppliedAdminKey, expectedAdminKey, { clientIp });
+        if (auth.rateLimited) {
+          return respondJson(
+            { ok: false, error: 'Too many failed admin authentication attempts. Please retry later.' },
+            429,
+            { 'Retry-After': '60' }
+          );
+        }
+        if (!auth.verified) {
+          return respondJson({ ok: false, error: 'Valid X-Admin-Key header required' }, 403);
+        }
+        const daysParam = Number(url.searchParams.get('days') || '30');
+        const aggStub = env.METRICS_AGGREGATE.getByName('global-metrics');
+        const report = await aggStub.getReport({
+          days: Number.isFinite(daysParam) ? daysParam : 30,
+          k: K_ANONYMITY_THRESHOLD,
+          todayDateKey: toLocalDateKey(),
+        });
+        return respondJson({
+          ok: true,
+          analyticsEngineBound: Boolean(env?.ANALYTICS && typeof env.ANALYTICS.writeDataPoint === 'function'),
+          report,
+        });
       }
 
       // Family-scoped API endpoints routed directly to the family's SQLite Durable Object
@@ -1494,7 +1883,7 @@ export default {
             return respondJson({ ok: false, exists: false, error: 'Family not found' }, 404);
           }
           if (result.rateLimited) {
-            console.warn(JSON.stringify({ level: 'warn', event: 'parent_verify_rate_limited', familyId }));
+            console.warn(JSON.stringify({ level: 'warn', event: 'parent_verify_rate_limited' }));
             return respondJson(
               { ok: false, verified: false, error: 'Too many failed verification attempts. Please retry later.' },
               429,
@@ -1502,7 +1891,7 @@ export default {
             );
           }
           if (!result.verified) {
-            console.warn(JSON.stringify({ level: 'warn', event: 'parent_verify_failed', familyId }));
+            console.warn(JSON.stringify({ level: 'warn', event: 'parent_verify_failed' }));
           }
           return respondJson({ ok: true, verified: result.verified }, 200);
         }
@@ -1696,7 +2085,6 @@ export default {
               JSON.stringify({
                 level: 'info',
                 event: 'sync_conflict',
-                familyId,
                 baseRevision,
                 serverRevision: saved.revision,
               })
@@ -1711,6 +2099,13 @@ export default {
                 state: saved.state,
               },
               409
+            );
+          }
+          if (Array.isArray(saved.analyticsEvents) && saved.analyticsEvents.length > 0 && ctx?.waitUntil) {
+            ctx.waitUntil(
+              recordAnalyticsEvents(env, saved.analyticsEvents, {
+                dayKey: saved.analyticsDateKey || toLocalDateKey(),
+              })
             );
           }
           return respondJson({
@@ -1744,6 +2139,26 @@ export default {
             env,
             url,
             '/admin-feedback.html',
+            {
+              'Cache-Control': 'no-store',
+              'Referrer-Policy': 'no-referrer',
+              'X-Robots-Tag': 'noindex, nofollow',
+            },
+            request.method
+          );
+        }
+
+        // Private Owner Privacy-Preserving Metrics Dashboard
+        if (
+          pathname === '/admin/metrics' ||
+          pathname === '/admin/metrics/' ||
+          pathname === '/admin/metrics.html' ||
+          pathname === '/admin-metrics.html'
+        ) {
+          return serveHtmlAsset(
+            env,
+            url,
+            '/admin-metrics.html',
             {
               'Cache-Control': 'no-store',
               'Referrer-Policy': 'no-referrer',

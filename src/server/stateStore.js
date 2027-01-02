@@ -23,7 +23,8 @@ import {
 import { sanitizeUiPreferences } from '../domain/uiPreferences.js';
 import { getDefaultLearningTrackForUiLang } from '../domain/learningTracks.js';
 import { createInitialAppState } from '../domain/sessionEngine.js';
-import { toLocalDateKey } from '../domain/streakCalendar.js';
+import { computeCohortMilestonesToEmit, computeDailyHealthEvent } from '../domain/analyticsSchema.js';
+import { computeStreakStats, toLocalDateKey } from '../domain/streakCalendar.js';
 
 export class FileStateStore {
   constructor(dataDir) {
@@ -173,6 +174,10 @@ export class FileStateStore {
         parentKeyHash: typeof val.parentKeyHash === 'string' ? val.parentKeyHash : '',
         createdAt: typeof val.createdAt === 'string' ? val.createdAt : null,
         uiPreferences: sanitizeUiPreferences(val.uiPreferences),
+        analyticsFlags:
+          val.analyticsFlags && typeof val.analyticsFlags === 'object' && !Array.isArray(val.analyticsFlags)
+            ? { ...val.analyticsFlags }
+            : {},
         kidCoinBudget:
           val.kidCoinBudget &&
           typeof val.kidCoinBudget === 'object' &&
@@ -275,7 +280,15 @@ export class FileStateStore {
       return { exists: true, verified: false };
     }
     const hash = await sha256Hex(candidateKey);
-    return { exists: true, verified: timingSafeEqualHex(hash, rec.parentKeyHash) };
+    const verified = timingSafeEqualHex(hash, rec.parentKeyHash);
+    if (verified) {
+      rec.analyticsFlags = {
+        ...(rec.analyticsFlags || {}),
+        last_parent_visit: toLocalDateKey(),
+      };
+      this._saveFamilyRecord(rec);
+    }
+    return { exists: true, verified };
   }
 
   getFamilyUiPreferences(familyId) {
@@ -293,6 +306,10 @@ export class FileStateStore {
       updatedAt: typeof nowIso === 'string' ? nowIso : new Date().toISOString(),
     });
     rec.uiPreferences = merged;
+    rec.analyticsFlags = {
+      ...(rec.analyticsFlags || {}),
+      last_parent_visit: String(nowIso).slice(0, 10),
+    };
     this._saveFamilyRecord(rec);
     return merged;
   }
@@ -312,10 +329,16 @@ export class FileStateStore {
   saveFamilySharedSync(
     familyId,
     state,
-    { nowIso = new Date().toISOString(), baseRevision = null, kidCoinGain = 0 } = {}
+    {
+      nowIso = new Date().toISOString(),
+      baseRevision = null,
+      kidCoinGain = 0,
+      isParentAuthorized = false,
+      todayDateKey = null,
+    } = {}
   ) {
     const rec = this._loadFamilyRecord(familyId);
-    if (!rec) return { exists: false, conflict: false };
+    if (!rec) return { exists: false, conflict: false, analyticsEvents: [] };
     const currentRevision = rec.sharedSync?.revision || 0;
     if (
       baseRevision !== null &&
@@ -329,14 +352,63 @@ export class FileStateStore {
         revision: currentRevision,
         updatedAt: rec.sharedSync?.updatedAt || null,
         state: rec.sharedSync?.state || null,
+        analyticsEvents: [],
       };
     }
     const stamp = typeof nowIso === 'string' ? nowIso : new Date().toISOString();
+    const dateKey = typeof todayDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(todayDateKey)
+      ? todayDateKey
+      : stamp.slice(0, 10);
     if (Number.isInteger(kidCoinGain) && kidCoinGain > 0) {
       const utcDate = stamp.slice(0, 10);
       const prevUsed = rec.kidCoinBudget?.utcDate === utcDate ? rec.kidCoinBudget.coinsUsed : 0;
       rec.kidCoinBudget = { utcDate, coinsUsed: prevUsed + kidCoinGain };
     }
+    const flagsObj = { ...(rec.analyticsFlags || {}) };
+    if (isParentAuthorized) {
+      flagsObj.last_parent_visit = dateKey;
+    }
+    const analyticsEnabled = rec.uiPreferences?.analyticsEnabled !== false;
+    const analyticsEvents = [];
+    if (analyticsEnabled) {
+      const existingFlagSet = new Set(Object.keys(flagsObj));
+      const track = typeof state?.learningTrack === 'string' ? state.learningTrack : 'mext-elem';
+      const uiLang = track === 'jlpt' ? 'en' : 'ja';
+      const cohortRes = computeCohortMilestonesToEmit({
+        createdAtIso: rec.createdAt,
+        studyHistory: state?.studyHistory,
+        existingFlags: existingFlagSet,
+        track,
+        uiLang,
+        analyticsEnabled,
+      });
+      for (const ev of cohortRes.events) analyticsEvents.push(ev);
+      for (const f of cohortRes.newFlags) {
+        flagsObj[f.key] = f.value;
+        existingFlagSet.add(f.key);
+      }
+
+      const dayEntry = state?.studyHistory?.[dateKey];
+      const streakStats = computeStreakStats(state?.studyHistory, dateKey);
+      const activeBankCount = state?.learningBank && typeof state.learningBank === 'object'
+        ? Object.values(state.learningBank).filter((e) => e && e.status === 'active').length
+        : 0;
+      const healthRes = computeDailyHealthEvent({
+        dateKey,
+        sessionsToday: Number(dayEntry?.sessionsCompleted) || 0,
+        itemsToday: Number(dayEntry?.itemsAnswered) || 0,
+        currentStreak: streakStats.currentStreak,
+        activeBankCount,
+        lastParentVisitDate: flagsObj.last_parent_visit || '',
+        track,
+        existingFlags: existingFlagSet,
+        analyticsEnabled,
+      });
+      if (healthRes.event) analyticsEvents.push(healthRes.event);
+      if (healthRes.newFlag) flagsObj[healthRes.newFlag.key] = healthRes.newFlag.value;
+    }
+    rec.analyticsFlags = flagsObj;
+
     const nextRevision = currentRevision + 1;
     const syncRecord = {
       revision: nextRevision,
@@ -345,6 +417,6 @@ export class FileStateStore {
     };
     rec.sharedSync = syncRecord;
     this._saveFamilyRecord(rec);
-    return { exists: true, conflict: false, ...syncRecord };
+    return { exists: true, conflict: false, analyticsEvents, ...syncRecord };
   }
 }
