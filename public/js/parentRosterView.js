@@ -370,24 +370,27 @@ export function renderParentDailyRosterView(
       </div>
 
       <div class="pr-controls" data-testid="pp-roster-controls">
-        <div class="pr-round-pills" role="tablist" aria-label="${en ? 'Select round' : '回の切り替え'}">
-          ${roster.rounds
-            .map((r) => {
-              const meta = getRoundStatusMeta(r, safeLang);
-              const isSelected = resolvedRound === r.roundNumber;
-              return `
-                <button type="button"
-                  role="tab"
-                  aria-selected="${isSelected ? 'true' : 'false'}"
-                  class="pr-round-pill ${meta.cls} ${isSelected ? 'active' : ''}"
-                  data-action="pr-select-round"
-                  data-round="${r.roundNumber}"
-                  data-testid="pr-round-pill-${r.roundNumber}">
-                  <span>${en ? `Round ${r.roundNumber}` : `第${r.roundNumber}回`}</span>
-                  <small>${escapeHtml(meta.shortPill)}</small>
-                </button>`;
-            })
-            .join('')}
+        <div class="pr-round-bar" role="tablist" aria-label="${en ? 'Select round' : '回の切り替え'}">
+          <div class="pr-round-pills">
+            ${roster.rounds
+              .map((r) => {
+                const meta = getRoundStatusMeta(r, safeLang);
+                const isSelected = resolvedRound === r.roundNumber;
+                return `
+                  <button type="button"
+                    role="tab"
+                    aria-selected="${isSelected ? 'true' : 'false'}"
+                    class="pr-round-pill ${meta.cls} ${isSelected ? 'active' : ''}"
+                    data-action="pr-select-round"
+                    data-round="${r.roundNumber}"
+                    data-testid="pr-round-pill-${r.roundNumber}">
+                    <span>${en ? `Round ${r.roundNumber}` : `第${r.roundNumber}回`}</span>
+                    <small>${escapeHtml(meta.shortPill)}</small>
+                  </button>`;
+              })
+              .join('')}
+          </div>
+          <span class="pr-round-divider" aria-hidden="true"></span>
           <button type="button"
             role="tab"
             aria-selected="${resolvedRound === 'all' ? 'true' : 'false'}"
@@ -395,8 +398,8 @@ export function renderParentDailyRosterView(
             data-action="pr-select-round"
             data-round="all"
             data-testid="pr-round-pill-all">
-            <span>${en ? 'All 4' : '全4回'}</span>
-            <small>${sum.totalProblems}${en ? ' Qs' : '問'}</small>
+            <span class="pr-all-title">${renderAppIcon('list', { size: 15 })} ${en ? 'All 4 Rounds' : '全4回一覧'}</span>
+            <span class="pr-all-count">${en ? `${sum.totalProblems} Qs` : `全${sum.totalProblems}問`}</span>
           </button>
         </div>
 

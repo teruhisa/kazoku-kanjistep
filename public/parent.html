@@ -1132,15 +1132,35 @@
       flex-direction: column;
       gap: 10px;
     }
+    .pr-round-bar {
+      display: flex;
+      align-items: stretch;
+      gap: 10px;
+    }
     .pr-round-pills {
+      flex: 1 1 auto;
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 8px;
     }
+    .pr-round-divider {
+      width: 1px;
+      align-self: stretch;
+      margin: 4px 0;
+      background: #CBD5E1;
+      flex-shrink: 0;
+    }
     @media (max-width: 640px) {
+      .pr-round-bar {
+        flex-direction: column;
+        gap: 7px;
+      }
       .pr-round-pills {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 6px;
+      }
+      .pr-round-divider {
+        display: none;
       }
     }
     .pr-round-pill {
@@ -1194,6 +1214,63 @@
     }
     .pr-round-pill.active small {
       color: #DBEAFE;
+    }
+    .pr-round-pill.is-all {
+      flex: 0 0 auto;
+      min-width: 146px;
+      flex-direction: row;
+      gap: 7px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1.5px dashed #6366F1;
+      background: linear-gradient(135deg, #EEF2FF 0%, #F5F3FF 100%);
+      color: #3730A3;
+    }
+    .pr-round-pill.is-all:hover {
+      border-style: solid;
+      background: #E0E7FF;
+    }
+    .pr-all-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13px;
+      font-weight: 900;
+      white-space: nowrap;
+    }
+    .pr-all-count {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #FFFFFF;
+      color: #4338CA;
+      border: 1px solid #C7D2FE;
+      white-space: nowrap;
+    }
+    .pr-round-pill.is-all.active {
+      border-style: solid;
+      border-color: #312E81;
+      background: linear-gradient(135deg, #312E81 0%, #4338CA 100%);
+      color: #FFFFFF;
+      box-shadow: 0 3px 12px rgba(49, 46, 129, 0.28);
+    }
+    .pr-round-pill.is-all.active .pr-all-count {
+      background: rgba(255, 255, 255, 0.2);
+      color: #FFFFFF;
+      border-color: rgba(255, 255, 255, 0.35);
+    }
+    @media (max-width: 640px) {
+      .pr-round-pill {
+        padding: 6px 4px;
+        font-size: 12px;
+      }
+      .pr-round-pill.is-all {
+        width: 100%;
+        min-height: 40px;
+        padding: 7px 12px;
+        justify-content: center;
+      }
     }
     .pr-filter-pills {
       display: flex;
