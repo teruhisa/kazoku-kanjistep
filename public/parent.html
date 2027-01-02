@@ -136,13 +136,13 @@
     }
     .pp-nav-tabs {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(7, minmax(0, 1fr));
       gap: 8px;
       margin-bottom: 16px;
     }
-    @media (max-width: 920px) {
+    @media (max-width: 980px) {
       .pp-nav-tabs {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
       }
     }
     @media (max-width: 560px) {
@@ -1115,6 +1115,339 @@
       justify-content: flex-end;
       gap: 8px;
       margin-top: 4px;
+    }
+
+    /* Daily Problem Roster View (Parent Portal) */
+    .pr-header-row {
+      margin-bottom: 12px;
+    }
+    .pr-subtitle {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: #475569;
+      line-height: 1.5;
+    }
+    .pr-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .pr-round-pills {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 640px) {
+      .pr-round-pills {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+      }
+    }
+    .pr-round-pill {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      min-height: 44px;
+      padding: 7px 10px;
+      border-radius: 11px;
+      border: 1.5px solid #CBD5E1;
+      background: #F8FAFC;
+      color: #1E293B;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .pr-round-pill small {
+      font-size: 11px;
+      font-weight: 700;
+      color: #64748B;
+    }
+    .pr-round-pill.is-completed {
+      border-color: #86EFAC;
+      background: #F0FDF4;
+    }
+    .pr-round-pill.is-completed small {
+      color: #15803D;
+    }
+    .pr-round-pill.is-active {
+      border-color: #60A5FA;
+      background: #EFF6FF;
+    }
+    .pr-round-pill.is-active small {
+      color: #1D4ED8;
+    }
+    .pr-round-pill.is-next {
+      border-color: #FCD34D;
+      background: #FFFBEB;
+    }
+    .pr-round-pill.is-next small {
+      color: #B45309;
+    }
+    .pr-round-pill.active {
+      background: #1E40AF;
+      border-color: #1E40AF;
+      color: #FFFFFF;
+      box-shadow: 0 3px 10px rgba(30, 64, 175, 0.22);
+    }
+    .pr-round-pill.active small {
+      color: #DBEAFE;
+    }
+    .pr-filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pr-rounds-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .pr-round-card {
+      margin-bottom: 0;
+    }
+    .pr-round-card.is-active {
+      border: 2px solid #2563EB;
+      box-shadow: 0 4px 16px rgba(37, 99, 235, 0.1);
+    }
+    .pr-round-card.is-completed {
+      border-color: #BBF7D0;
+    }
+    .pr-round-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid #E2E8F0;
+    }
+    .pr-round-title-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+    }
+    .pr-round-num {
+      font-size: 16px;
+      font-weight: 900;
+      color: #0F172A;
+    }
+    .pr-set-chip {
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #F1F5F9;
+      color: #334155;
+      border: 1px solid #CBD5E1;
+    }
+    .pr-status-pill {
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+    .pr-status-pill.is-completed {
+      background: #DCFCE7;
+      color: #166534;
+    }
+    .pr-status-pill.is-active {
+      background: #DBEAFE;
+      color: #1E40AF;
+    }
+    .pr-status-pill.is-next {
+      background: #FEF3C7;
+      color: #92400E;
+    }
+    .pr-status-pill.is-upcoming {
+      background: #F1F5F9;
+      color: #475569;
+    }
+    .pr-round-stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pr-mini-stat {
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      padding: 2px 8px;
+      border-radius: 8px;
+    }
+    .pr-step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .pr-step-row {
+      display: grid;
+      grid-template-columns: 34px 52px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 11px;
+      border: 1px solid #E2E8F0;
+      background: #FCFDFE;
+    }
+    .pr-step-row.is-current-row {
+      background: #EFF6FF;
+      border-color: #60A5FA;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+    }
+    .pr-step-row.is-retry-row {
+      background: #FFFDF5;
+      border-color: #FCD34D;
+    }
+    .pr-step-num {
+      font-size: 12px;
+      font-weight: 800;
+      color: #64748B;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .pr-mode-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 3px 6px;
+      border-radius: 7px;
+      text-align: center;
+    }
+    .pr-mode-pill.is-reading {
+      background: #EEF2FF;
+      color: #3730A3;
+      border: 1px solid #C7D2FE;
+    }
+    .pr-mode-pill.is-writing {
+      background: #CCFBF1;
+      color: #115E59;
+      border: 1px solid #99F6E4;
+    }
+    .pr-step-main {
+      min-width: 0;
+    }
+    .pr-step-word-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .pr-word-btn {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 2px;
+      padding: 2px 6px;
+      margin: -2px -6px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: #0F172A;
+      cursor: pointer;
+      font-family: inherit;
+      text-align: left;
+    }
+    .pr-word-btn:hover {
+      background: #E0E7FF;
+      color: #1E3A8A;
+    }
+    .pr-step-vocab {
+      font-size: 16.5px;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+    }
+    .pr-step-reading {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #475569;
+    }
+    .pr-step-en {
+      font-size: 11.5px;
+      color: #64748B;
+      margin-top: 2px;
+    }
+    .pr-scope-tag {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: #F1F5F9;
+      color: #475569;
+    }
+    .pr-tag {
+      font-size: 11px;
+      font-weight: 800;
+      padding: 1px 7px;
+      border-radius: 999px;
+    }
+    .pr-tag.is-retry {
+      background: #FEF3C7;
+      color: #92400E;
+      border: 1px solid #F59E0B;
+    }
+    .pr-tag.is-repeat {
+      background: #F1F5F9;
+      color: #64748B;
+      border: 1px solid #CBD5E1;
+    }
+    .pr-outcome-pill {
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 4px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .pr-outcome-pill.is-clean {
+      background: #DCFCE7;
+      color: #166534;
+    }
+    .pr-outcome-pill.is-effort {
+      background: #E0F2FE;
+      color: #075985;
+    }
+    .pr-outcome-pill.is-wrong {
+      background: #FEE2E2;
+      color: #B91C1C;
+    }
+    .pr-outcome-pill.is-missed {
+      background: #FEF3C7;
+      color: #92400E;
+    }
+    .pr-outcome-pill.is-skipped {
+      background: #F1F5F9;
+      color: #475569;
+    }
+    .pr-outcome-pill.is-current {
+      background: #1D4ED8;
+      color: #FFFFFF;
+    }
+    .pr-outcome-pill.is-upcoming {
+      background: #F8FAFC;
+      color: #64748B;
+      border: 1px solid #E2E8F0;
+    }
+    .pr-empty-note {
+      margin: 4px 0;
+      font-size: 13px;
+      color: #64748B;
+    }
+    @media (max-width: 560px) {
+      .pr-step-row {
+        grid-template-columns: 28px 46px minmax(0, 1fr);
+        row-gap: 6px;
+      }
+      .pr-outcome-pill {
+        grid-column: 1 / -1;
+        justify-self: start;
+      }
     }
   </style>
 </head>

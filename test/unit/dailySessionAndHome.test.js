@@ -450,27 +450,28 @@ test('FB-015 EGM: toggle_split_flip and Home start_next_session skip active unfi
   assert.equal(state.session.setVariant, 0);
   state = applyCommand(state, 'activate_hint', {}, opts);
 
-  // Going Home while unfinished on セット1 advertises セット2 (NOT セット1!), and clicking start_next_session switches to セット2
+  // Going Home while unfinished on セット1 advertises a distinct non-overlapping set (NOT セット1!),
+  // and clicking start_next_session switches to that distinct set with 0 item overlap
   const homeDuring1 = buildSduiPayload(applyCommand(state, 'go_home', {}, opts), { todayDateKey: day });
-  assert.equal(homeDuring1.dailySessions.nextSetVariant, 1);
-  assert.equal(homeDuring1.dailySessions.nextSetLabelJa, 'セット2');
+  assert.notEqual(homeDuring1.dailySessions.nextSetVariant, 0);
+  assert.equal(homeDuring1.dailySessions.nextSetLabelJa, `セット${homeDuring1.dailySessions.nextSetVariant + 1}`);
   assert.equal(homeDuring1.homeScreen.nextSetHasAlternative, true);
 
   const switchedFromHome = applyCommand(applyCommand(state, 'go_home', {}, opts), 'start_next_session', {}, opts);
   assert.notEqual(switchedFromHome.session.sessionSignature, sig1);
-  assert.equal(switchedFromHome.session.setVariant, 1);
+  assert.equal(switchedFromHome.session.setVariant, homeDuring1.dailySessions.nextSetVariant);
 
-  // Complete Session 1 (v0), enter Session 2 (v1, splitFlipped=true) -> toggle_split_flip moves to v2 (NOT v1 or v0!)
+  // Complete Session 1 (v0), enter Session 2 (fresh non-overlapping set) -> toggle_split_flip moves to an opposite-polarity distinct set!
   state = completeCurrentSession(state, opts);
   state = applyCommand(state, 'start_next_session', {}, opts);
-  assert.equal(state.session.setVariant, 1);
-  assert.equal(state.splitFlipped, true);
+  assert.notEqual(state.session.setVariant, 0);
   const s2Sig = state.session.sessionSignature;
+  const s2TargetFlip = !state.splitFlipped;
 
   const flippedInS2 = applyCommand(state, 'toggle_split_flip', {}, opts);
   assert.notEqual(flippedInS2.session.sessionSignature, sig1);
   assert.notEqual(flippedInS2.session.sessionSignature, s2Sig);
-  assert.equal(flippedInS2.splitFlipped, false);
+  assert.equal(flippedInS2.splitFlipped, s2TargetFlip);
   assert.equal(flippedInS2.session.setLabelJa, `セット${flippedInS2.session.setVariant + 1}`);
 
   // Complete Session 2 (v1), enter Session 3 -> toggle_split_flip moves to a distinct flipped set (never reloads same set)
@@ -502,7 +503,7 @@ test('FB-015 EGM: toggle_split_flip and Home start_next_session skip active unfi
   };
   assert.notEqual(buildCardSessionKey(pA), buildCardSessionKey(pB));
 
-  // Verify direct excludeSignatures honors preferredSplitFlipped
+  // Verify direct excludeSignatures honors preferredSplitFlipped while minimizing item overlap
   const direct = selectFreshCurriculumPlan({
     grade: 1,
     sessionOrder: 'interleaved',
@@ -512,7 +513,7 @@ test('FB-015 EGM: toggle_split_flip and Home start_next_session skip active unfi
     todayDateKey: day,
     forceRefresh: true,
   });
-  assert.equal(direct.variant, 1);
+  assert.notEqual(direct.sessionSignature, sig1);
   assert.equal(direct.splitFlipped, true);
   assert.equal(direct.hasAlternative, true);
 });

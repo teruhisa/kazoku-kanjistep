@@ -515,6 +515,64 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
     assert.equal(afterWrongCheck.hasTraceBtn, false, 'Wrong writing attempt must not show give-up-only trace check button');
     assert.equal(afterWrongCheck.hasInlineErr, false, 'Submitting wrong writing attempt must produce zero inline error banners');
 
+    // Verify Parent Portal Today's Problem Roster tab (live active round, All-4 view, mode filters, 390px mobile layout, and Kanji List jump)
+    await browser.send('Page.navigate', { url: `${baseUrl}/parent?tab=roster` });
+    await browser.waitForSelector('[data-testid="pp-roster-summary"]');
+    const rosterCheck = await browser.evaluate(`(() => {
+      const roundsText = document.querySelector('[data-testid="pr-kpi-rounds"]')?.textContent || '';
+      const freshnessText = document.querySelector('[data-testid="pr-kpi-freshness"]')?.textContent || '';
+      const visibleRoundCount = document.querySelectorAll('section.pr-round-card').length;
+      const activeStepCount = document.querySelectorAll('.pr-step-row').length;
+      return {
+        roundsText,
+        freshnessText,
+        visibleRoundCount,
+        activeStepCount,
+        overflowDesktop: document.documentElement.scrollWidth > window.innerWidth,
+      };
+    })()`);
+    assert.equal(rosterCheck.overflowDesktop, false, 'Parent Roster view must have zero horizontal overflow on desktop');
+    assert.equal(rosterCheck.visibleRoundCount, 1, 'Roster defaults to focusing on the active/next round');
+    assert.ok(rosterCheck.activeStepCount >= 6, 'Active roster round must render its problem steps');
+    assert.match(rosterCheck.freshnessText, /^(9\d|100)%$/);
+
+    // Switch to All 4 Rounds and filter to Reading only
+    await browser.evaluate(`document.querySelector('[data-testid="pr-round-pill-all"]').click()`);
+    await browser.waitForSelector('[data-testid="pp-roster-round-4"]');
+    const allRoundsCount = await browser.evaluate(`document.querySelectorAll('section.pr-round-card').length`);
+    assert.equal(allRoundsCount, 4, 'All 4 pill must display all 4 daily rounds');
+
+    await browser.evaluate(`document.querySelector('[data-testid="pr-filter-reading"]').click()`);
+    await sleep(60);
+    const onlyReadingCount = await browser.evaluate(`({
+      total: document.querySelectorAll('.pr-step-row').length,
+      writingPills: document.querySelectorAll('.pr-mode-pill.is-writing').length,
+    })`);
+    assert.ok(onlyReadingCount.total >= 12);
+    assert.equal(onlyReadingCount.writingPills, 0, 'Reading filter must hide writing steps');
+
+    // Mobile 390px layout check with 7 parent nav tabs + roster view
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    await sleep(80);
+    const rosterMobileOverflow = await browser.evaluate(`document.documentElement.scrollWidth > window.innerWidth`);
+    assert.equal(rosterMobileOverflow, false, 'Parent Portal Roster tab must not overflow horizontally at 390px');
+    await browser.send('Emulation.setDeviceMetricsOverride', {
+      width: 1280,
+      height: 920,
+      deviceScaleFactor: 2,
+      mobile: false,
+    });
+    await sleep(50);
+
+    // Clicking a kanji word in the roster jumps straight into the Kanji List inspector
+    await browser.evaluate(`document.querySelector('.pr-word-btn')?.click()`);
+    await browser.waitForSelector('[data-testid="parent-kanji-inspector"]');
+
     assert.deepEqual(browser.pageErrors, []);
     assert.deepEqual(browser.consoleErrors, []);
   } finally {

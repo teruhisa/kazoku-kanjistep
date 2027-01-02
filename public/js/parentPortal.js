@@ -42,6 +42,7 @@ import { renderAppIcon, renderRewardIcon } from './appIcons.js';
 import { renderCoinIconMarkup } from './coinIcon.js';
 import { renderChubbyCatSvg, renderRedWhiteCorgiSvg } from './companionMascot.js';
 import { renderKanjiTileGridInner, renderParentKanjiCoverageView } from './parentKanjiView.js';
+import { renderParentDailyRosterView } from './parentRosterView.js';
 import { createQrScannerController } from './qrScanner.js';
 import { createCommunityFeedbackModal } from './communityFeedbackModal.js';
 import {
@@ -136,7 +137,9 @@ function renderSafeQrCodeSvg(text, opts) {
 let stateStore = null;
 let uiPrefs = sanitizeUiPreferences(null);
 let syncClient = null;
-let activeTab = INITIAL_REVIEW_TARGET.tab || (INITIAL_REVIEW_TARGET.kanji ? 'kanji' : 'settings'); // 'settings' | 'progress' | 'kanji' | 'rewards' | 'calendar' | 'devices'
+let activeTab = INITIAL_REVIEW_TARGET.tab || (INITIAL_REVIEW_TARGET.kanji ? 'kanji' : 'settings'); // 'settings' | 'progress' | 'roster' | 'kanji' | 'rewards' | 'calendar' | 'devices'
+let rosterSelectedRound = 'active'; // 'active' | 'all' | 1..4
+let rosterFilter = 'all'; // 'all' | 'reading' | 'writing' | 'attention'
 let kanjiGrade = INITIAL_REVIEW_TARGET.grade || 1;
 let kanjiViewTrack = null; // null = follow active payload.preferences.learningTrack ('mext-elem' | 'jlpt' | 'mext-sec')
 let kanjiViewLevel = 'N5';
@@ -680,6 +683,7 @@ function renderProgressTab(payload) {
                 ? `${daily.remainingSessionsToday} left today`
                 : `あと ${daily.remainingSessionsToday} 回練習できます`
           }</div>
+          <button type="button" class="mini-btn" style="margin-top:6px;" data-action="switch-pp-tab" data-tab="roster" data-testid="pp-progress-open-roster-btn">${en ? "View Today's Roster →" : 'きょうの問題を見る →'}</button>
         </div>
         <div class="pp-kpi">
           <div class="pp-kpi-label">${en ? 'Study Streak' : '連続学習日数'}</div>
@@ -1911,7 +1915,10 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
   }
   const prevScrollY = window.scrollY || 0;
   lastRenderedDateKey = toLocalDateKey();
-  const payload = buildSduiPayload(stateStore.getState(), { includeKanjiCoverage: true });
+  const payload = buildSduiPayload(stateStore.getState(), {
+    includeKanjiCoverage: true,
+    includeDailyRoster: activeTab === 'roster',
+  });
   const cov = payload.kanjiCoverage;
 
   let bodyHtml = '';
@@ -1996,6 +2003,12 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
           lang: uiLang,
         })}
       </div>`;
+  } else if (activeTab === 'roster') {
+    bodyHtml = renderParentDailyRosterView(payload.dailyRoster, {
+      selectedRound: rosterSelectedRound,
+      filter: rosterFilter,
+      lang: uiLang,
+    });
   } else if (activeTab === 'rewards') {
     bodyHtml = renderRewardsTab(payload);
   } else if (activeTab === 'calendar') {
@@ -2093,6 +2106,10 @@ function render({ restoreFocusSelector = null, preserveScroll = true } = {}) {
       <button type="button" role="tab" tabindex="${activeTab === 'progress' ? '0' : '-1'}" aria-selected="${activeTab === 'progress' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'progress' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="progress" data-testid="pp-tab-progress">
         <span>${renderAppIcon('chart', { size: 18 })} ${en ? 'Progress' : '学習進捗'}</span>
         <small>${en ? `Today ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}` : `今日 ${payload.dailySessions?.sessionsCompletedToday || 0}/${payload.dailySessions?.limit || 4}回`}</small>
+      </button>
+      <button type="button" role="tab" tabindex="${activeTab === 'roster' ? '0' : '-1'}" aria-selected="${activeTab === 'roster' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'roster' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="roster" data-testid="pp-tab-roster">
+        <span>${renderAppIcon('list', { size: 18 })} ${en ? "Today's Roster" : 'きょうの問題'}</span>
+        <small>${en ? `4 Rounds · Live` : `全4回・ライブ確認`}</small>
       </button>
       <button type="button" role="tab" tabindex="${activeTab === 'kanji' ? '0' : '-1'}" aria-selected="${activeTab === 'kanji' ? 'true' : 'false'}" class="pp-tab-btn ${activeTab === 'kanji' ? 'active' : ''}" data-action="switch-pp-tab" data-tab="kanji" data-testid="pp-tab-kanji">
         <span>${renderAppIcon('book', { size: 18 })} ${en ? 'Kanji List' : '漢字リスト'}</span>
@@ -2419,6 +2436,21 @@ function wireEvents() {
     btn.addEventListener('click', () => {
       kanjiFilter = btn.dataset.filter || 'all';
       render();
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pr-select-round"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const raw = btn.dataset.round;
+      rosterSelectedRound = raw === 'all' ? 'all' : Number(raw) || 'active';
+      render({ preserveScroll: true });
+    });
+  });
+
+  rootEl.querySelectorAll('[data-action="pr-filter"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      rosterFilter = btn.dataset.filter || 'all';
+      render({ preserveScroll: true });
     });
   });
 
