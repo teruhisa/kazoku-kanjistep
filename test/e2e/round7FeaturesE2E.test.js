@@ -523,17 +523,20 @@ test('Round 7 E2E: Cute Corgi, clean kid study layout (zero 2nd/3rd bars & zero 
       const freshnessText = document.querySelector('[data-testid="pr-kpi-freshness"]')?.textContent || '';
       const visibleRoundCount = document.querySelectorAll('section.pr-round-card').length;
       const activeStepCount = document.querySelectorAll('.pr-step-row').length;
+      const stepListHeight = document.querySelector('.pr-step-list')?.getBoundingClientRect()?.height || 0;
       return {
         roundsText,
         freshnessText,
         visibleRoundCount,
         activeStepCount,
+        stepListHeight,
         overflowDesktop: document.documentElement.scrollWidth > window.innerWidth,
       };
     })()`);
     assert.equal(rosterCheck.overflowDesktop, false, 'Parent Roster view must have zero horizontal overflow on desktop');
     assert.equal(rosterCheck.visibleRoundCount, 1, 'Roster defaults to focusing on the active/next round');
     assert.ok(rosterCheck.activeStepCount >= 6, 'Active roster round must render its problem steps');
+    assert.ok(rosterCheck.stepListHeight > 0 && rosterCheck.stepListHeight < 340, `Expected compact multi-column grid height < 340px, got ${rosterCheck.stepListHeight}px`);
     assert.match(rosterCheck.freshnessText, /^(9\d|100)%$/);
 
     // Switch to All 4 Rounds and filter to Reading only

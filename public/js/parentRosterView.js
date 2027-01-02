@@ -76,19 +76,47 @@ function getStepOutcomeMeta(outcome, lang = 'ja') {
   const en = lang === 'en';
   switch (outcome) {
     case 'clean':
-      return { cls: 'is-clean', label: en ? '◎ Clean' : '◎ 一発正解' };
+      return {
+        cls: 'is-clean',
+        label: en ? '◎ Clean' : '◎ 一発',
+        title: en ? 'Clean Correct (1st try)' : '一発正解',
+      };
     case 'effort':
-      return { cls: 'is-effort', label: en ? '○ Correct (Assisted)' : '○ 正解（ヒント/再挑戦）' };
+      return {
+        cls: 'is-effort',
+        label: en ? '○ Assisted' : '○ 努力',
+        title: en ? 'Correct with hint or retry' : '正解（ヒント/再挑戦）',
+      };
     case 'wrong':
-      return { cls: 'is-wrong', label: en ? '✕ Retrying' : '✕ まちがい・再挑戦中' };
+      return {
+        cls: 'is-wrong',
+        label: en ? '✕ Retry' : '✕ 再挑戦',
+        title: en ? 'Incorrect — retrying now' : 'まちがい・再挑戦中',
+      };
     case 'gave_up':
-      return { cls: 'is-missed', label: en ? '△ Revealed' : '△ こたえを見た' };
+      return {
+        cls: 'is-missed',
+        label: en ? '△ Revealed' : '△ こたえを見た',
+        title: en ? 'Answer revealed (Give Up)' : 'こたえを見た',
+      };
     case 'skipped':
-      return { cls: 'is-skipped', label: en ? '⏭ Skipped' : '⏭ スキップ' };
+      return {
+        cls: 'is-skipped',
+        label: en ? '⏭ Skip' : '⏭ スキップ',
+        title: en ? 'Skipped' : 'スキップ',
+      };
     case 'current':
-      return { cls: 'is-current', label: en ? '▶ Active Now' : '▶ いまこの問題' };
+      return {
+        cls: 'is-current',
+        label: en ? '▶ Now' : '▶ いま',
+        title: en ? 'Active question right now' : 'いまこの問題に挑戦中',
+      };
     default:
-      return { cls: 'is-upcoming', label: en ? 'Upcoming' : 'これから' };
+      return {
+        cls: 'is-upcoming',
+        label: en ? 'Next' : '予定',
+        title: en ? 'Upcoming' : 'これから出題',
+      };
   }
 }
 
@@ -113,7 +141,8 @@ function renderRosterStepRow(step, round, roster, lang = 'ja') {
   const en = lang === 'en';
   const outcomeMeta = getStepOutcomeMeta(step.outcome, lang);
   const modeCls = step.mode === 'writing' ? 'is-writing' : 'is-reading';
-  const modeLabel = step.mode === 'writing' ? (en ? 'Write' : '書き') : en ? 'Read' : '読み';
+  const modeLabel = step.mode === 'writing' ? (en ? 'W' : '書') : en ? 'R' : '読';
+  const modeTitle = step.mode === 'writing' ? (en ? 'Writing' : '書き問題') : en ? 'Reading' : '読み問題';
   const scopeBadge = en ? step.gradeLabelEn : step.gradeLabelJa;
   const isCurrentRow = step.outcome === 'current' || step.outcome === 'wrong';
   const hasJumpKanji = Boolean(step.primaryKanji);
@@ -131,10 +160,16 @@ function renderRosterStepRow(step, round, roster, lang = 'ja') {
         : String(step.grade);
 
   const retryTag = step.isWeakRetry
-    ? `<span class="pr-tag is-retry" data-testid="pr-weak-retry-badge">${en ? 'Retry (Missed)' : '復習（前回ミス）'}</span>`
+    ? `<span class="pr-tag is-retry" data-testid="pr-weak-retry-badge" title="${escapeHtml(en ? 'Carried over from an earlier miss' : '前回まちがえた問題からの復習')}">${en ? 'Retry' : '復習'}</span>`
     : step.isRepeatedToday
-      ? `<span class="pr-tag is-repeat">${en ? 'Repeated Today' : '本日重複'}</span>`
+      ? `<span class="pr-tag is-repeat">${en ? 'Repeat' : '重複'}</span>`
       : '';
+
+  const wordTooltip = hasJumpKanji
+    ? en
+      ? `Inspect "${step.primaryKanji}" in Kanji List${step.meaningEn ? ` — ${step.meaningEn}` : ''}`
+      : `「${step.primaryKanji}」を漢字リストで確認${step.meaningEn ? `（${step.meaningEn}）` : ''}`
+    : step.meaningEn || '';
 
   const kanjiActionAttrs = hasJumpKanji
     ? `data-action="jump-kanji-char" data-track-id="${escapeHtml(jumpTrack)}" data-grade="${step.grade}" data-level="${escapeHtml(jumpLevel)}" data-char="${escapeHtml(step.primaryKanji)}"`
@@ -142,24 +177,26 @@ function renderRosterStepRow(step, round, roster, lang = 'ja') {
 
   return `
     <div class="pr-step-row ${isCurrentRow ? 'is-current-row' : ''} ${step.isWeakRetry ? 'is-retry-row' : ''}" data-testid="pp-roster-step-${round.roundNumber}-${step.number}">
-      <span class="pr-step-num">#${step.number}</span>
-      <span class="pr-mode-pill ${modeCls}">${escapeHtml(modeLabel)}</span>
-      <div class="pr-step-main">
-        <div class="pr-step-word-line">
-          ${
-            hasJumpKanji
-              ? `<button type="button" class="pr-word-btn" ${kanjiActionAttrs} title="${escapeHtml(en ? `Inspect "${step.primaryKanji}" in Kanji List` : `「${step.primaryKanji}」を漢字リストで確認`)}">
-                   <strong class="pr-step-vocab">${escapeHtml(step.vocab)}</strong>
-                   <span class="pr-step-reading">（${escapeHtml(step.reading)}）</span>
-                 </button>`
-              : `<strong class="pr-step-vocab">${escapeHtml(step.vocab)}</strong><span class="pr-step-reading">（${escapeHtml(step.reading)}）</span>`
-          }
+      <div class="pr-step-top">
+        <div class="pr-step-badges">
+          <span class="pr-step-num">${step.number}</span>
+          <span class="pr-mode-pill ${modeCls}" title="${escapeHtml(modeTitle)}">${escapeHtml(modeLabel)}</span>
           ${scopeBadge ? `<span class="pr-scope-tag">${escapeHtml(scopeBadge)}</span>` : ''}
           ${retryTag}
         </div>
-        ${step.meaningEn ? `<div class="pr-step-en">${escapeHtml(step.meaningEn)}</div>` : ''}
+        <span class="pr-outcome-pill ${outcomeMeta.cls}" data-outcome="${escapeHtml(step.outcome)}" title="${escapeHtml(outcomeMeta.title)}">${escapeHtml(outcomeMeta.label)}</span>
       </div>
-      <span class="pr-outcome-pill ${outcomeMeta.cls}" data-outcome="${escapeHtml(step.outcome)}">${escapeHtml(outcomeMeta.label)}</span>
+      <div class="pr-step-word-line">
+        ${
+          hasJumpKanji
+            ? `<button type="button" class="pr-word-btn" ${kanjiActionAttrs} title="${escapeHtml(wordTooltip)}">
+                 <strong class="pr-step-vocab">${escapeHtml(step.vocab)}</strong>
+                 <span class="pr-step-reading">${escapeHtml(step.reading)}</span>
+               </button>`
+            : `<span class="pr-word-static" title="${escapeHtml(wordTooltip)}"><strong class="pr-step-vocab">${escapeHtml(step.vocab)}</strong><span class="pr-step-reading">${escapeHtml(step.reading)}</span></span>`
+        }
+      </div>
+      ${en && step.meaningEn ? `<div class="pr-step-en" title="${escapeHtml(step.meaningEn)}">${escapeHtml(step.meaningEn)}</div>` : ''}
     </div>`;
 }
 
