@@ -26,6 +26,7 @@ export const COMMUNITY_FEEDBACK_PRIORITIES = Object.freeze(['P0', 'P1', 'P2']);
 export const PARENT_PORTAL_TABS = Object.freeze([
   'settings',
   'progress',
+  'roster',
   'kanji',
   'rewards',
   'calendar',

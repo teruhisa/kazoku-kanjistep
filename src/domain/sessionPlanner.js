@@ -31,6 +31,8 @@ import { toLocalDateKey } from './streakCalendar.js';
 export const DEFAULT_CHAINED_SESSION_ORDER = 'interleaved';
 export const MAX_ITEMS_PER_HALF = 6;
 export const DEFAULT_STANDALONE_SESSION_SIZE = 12;
+export const MAX_WEAK_CARRYOVER_PER_SESSION = 2;
+export const MAX_SAME_DAY_STEP_ATTEMPTS = 2;
 
 export const SESSION_ORDERS = Object.freeze([
   'interleaved',
@@ -81,7 +83,7 @@ export function isChainedSessionOrder(order) {
   return typeof order === 'string' && CHAINED_ORDER_SET.has(order);
 }
 
-function getItemAllTargetKanji(item) {
+export function getItemAllTargetKanji(item) {
   if (!item) return [];
   const chars = new Set();
   if (Array.isArray(item.targetKanji)) {
@@ -820,15 +822,195 @@ export function buildCurriculumSessionSteps({
   return chainReadingAndWritingSteps(readingSteps, writingSteps, safeOrder);
 }
 
+function computeDayIndex(dateKey) {
+  if (typeof dateKey !== 'string') return 0;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!m) return 0;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isFinite(ms) ? Math.floor(ms / 86400000) : 0;
+}
+
+function parseStepKeysFromSignature(sig) {
+  if (typeof sig !== 'string' || !sig) return [];
+  return sig
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => /^(reading|writing):.+$/.test(part));
+}
+
+function extractItemIdFromStepKey(stepKey) {
+  if (typeof stepKey !== 'string') return null;
+  const idx = stepKey.indexOf(':');
+  return idx > 0 ? stepKey.slice(idx + 1) : null;
+}
+
+function buildSameDayStepCounts(daily) {
+  const counts = new Map();
+  const completed = Array.isArray(daily?.completedSessions) ? daily.completedSessions : [];
+  if (completed.length > 0) {
+    for (const sess of completed) {
+      for (const st of Array.isArray(sess?.steps) ? sess.steps : []) {
+        if (!st || typeof st.itemId !== 'string') continue;
+        const mode = st.mode === 'writing' ? 'writing' : st.mode === 'reading' ? 'reading' : null;
+        if (!mode) continue;
+        const key = `${mode}:${st.itemId}`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+  }
+  for (const key of Array.isArray(daily?.practicedStepKeys) ? daily.practicedStepKeys : []) {
+    if (!counts.has(key)) counts.set(key, 1);
+  }
+  return counts;
+}
+
+function buildAllowedItemIdsForScope({ trackId, level, grade, includeLowerGrades }) {
+  const allowed = new Set();
+  if (trackId === 'mext-elem') {
+    const startGrade = includeLowerGrades ? 1 : grade;
+    for (let g = startGrade; g <= grade; g += 1) {
+      for (const it of getItemsForGrade(g)) allowed.add(it.id);
+    }
+    return allowed;
+  }
+  for (const it of getItemsForTrackLevel(trackId, level)) allowed.add(it.id);
+  if (includeLowerGrades) {
+    for (const priorLv of getPriorTrackLevels(trackId, level)) {
+      for (const it of getItemsForTrackLevel(trackId, priorLv)) allowed.add(it.id);
+    }
+  }
+  return allowed;
+}
+
+/**
+ * Gently injects at most `MAX_WEAK_CARRYOVER_PER_SESSION` (2: max 1 Reading + 1 Writing)
+ * missed (`wrong` or `gave_up`) active Learning Bank items into a fresh interleaved set while:
+ *  - strictly preserving 0 Reading↔Writing shared target kanji,
+ *  - never repeating any `(mode, itemId)` step more than `MAX_SAME_DAY_STEP_ATTEMPTS` (2) times today,
+ *  - never duplicating an item already in the session or colliding with a blocked signature.
+ */
+function applyCappedWeakCarryover({
+  readingItems,
+  writingItems,
+  learningBank,
+  daily,
+  allowedItemIds,
+  blockedSigSet,
+  excludedStepKeys,
+} = {}) {
+  if (!learningBank || typeof learningBank !== 'object') {
+    return {
+      readingSteps: readingItems.map((item) => ({ itemId: item.id, mode: 'reading' })),
+      writingSteps: writingItems.map((item) => ({ itemId: item.id, mode: 'writing' })),
+    };
+  }
+
+  const sameDayCounts = buildSameDayStepCounts(daily);
+  const excludedSet = new Set(Array.isArray(excludedStepKeys) ? excludedStepKeys : []);
+  const eligible = Object.values(learningBank)
+    .filter((entry) => {
+      if (!entry || entry.status !== 'active') return false;
+      if (entry.mode !== 'reading' && entry.mode !== 'writing') return false;
+      if (!allowedItemIds.has(entry.itemId)) return false;
+      // Only carry over items actually missed or given up — not simple hint peeks — to keep fatigue minimal
+      const missCount = (entry.wrongCount || 0) + (entry.giveUpCount || 0);
+      if (missCount <= 0) return false;
+      const stepKey = `${entry.mode}:${entry.itemId}`;
+      if (excludedSet.has(stepKey)) return false;
+      if ((sameDayCounts.get(stepKey) || 0) >= MAX_SAME_DAY_STEP_ATTEMPTS) return false;
+      return Boolean(getItemById(entry.itemId));
+    })
+    .sort((a, b) => {
+      const aToday = sameDayCounts.get(`${a.mode}:${a.itemId}`) || 0;
+      const bToday = sameDayCounts.get(`${b.mode}:${b.itemId}`) || 0;
+      // Prefer items not yet seen today first (e.g., missed yesterday), then missed once today
+      if (aToday !== bToday) return aToday - bToday;
+      const aScore = (a.giveUpCount || 0) * 40 + (a.wrongCount || 0) * 30 + (a.box === 1 ? 20 : 5);
+      const bScore = (b.giveUpCount || 0) * 40 + (b.wrongCount || 0) * 30 + (b.box === 1 ? 20 : 5);
+      if (bScore !== aScore) return bScore - aScore;
+      return String(a.updatedAt || '').localeCompare(String(b.updatedAt || ''));
+    });
+
+  if (eligible.length === 0) {
+    return {
+      readingSteps: readingItems.map((item) => ({ itemId: item.id, mode: 'reading' })),
+      writingSteps: writingItems.map((item) => ({ itemId: item.id, mode: 'writing' })),
+    };
+  }
+
+  let nextReading = readingItems.map((item) => ({ item, isWeakRetry: false }));
+  let nextWriting = writingItems.map((item) => ({ item, isWeakRetry: false }));
+
+  const tryInjectForMode = (mode) => {
+    const targetList = mode === 'reading' ? nextReading : nextWriting;
+    const oppositeList = mode === 'reading' ? nextWriting : nextReading;
+    if (targetList.length === 0) return false;
+
+    const currentItemIds = new Set([
+      ...nextReading.map((x) => x.item.id),
+      ...nextWriting.map((x) => x.item.id),
+    ]);
+    const oppositeKanji = new Set();
+    for (const entry of oppositeList) {
+      for (const ch of getItemAllTargetKanji(entry.item)) oppositeKanji.add(ch);
+    }
+
+    for (const bankEntry of eligible) {
+      if (bankEntry.mode !== mode) continue;
+      if (currentItemIds.has(bankEntry.itemId)) continue;
+      const candItem = getItemById(bankEntry.itemId);
+      if (!candItem) continue;
+      const candKanji = getItemAllTargetKanji(candItem);
+      if (candKanji.some((ch) => oppositeKanji.has(ch))) continue;
+
+      // Replace the last non-retry slot so total remains 6R + 6W = 12
+      const replaceIdx = targetList.length - 1;
+      const prevEntry = targetList[replaceIdx];
+      targetList[replaceIdx] = { item: candItem, isWeakRetry: true };
+
+      const testSteps = [
+        ...nextReading.map((x) => ({ itemId: x.item.id, mode: 'reading' })),
+        ...nextWriting.map((x) => ({ itemId: x.item.id, mode: 'writing' })),
+      ];
+      const testSig = buildSessionSignature(testSteps);
+      if (blockedSigSet.has(testSig)) {
+        targetList[replaceIdx] = prevEntry;
+        continue;
+      }
+      return true;
+    }
+    return false;
+  };
+
+  let injectedTotal = 0;
+  if (injectedTotal < MAX_WEAK_CARRYOVER_PER_SESSION && tryInjectForMode('reading')) {
+    injectedTotal += 1;
+  }
+  if (injectedTotal < MAX_WEAK_CARRYOVER_PER_SESSION && tryInjectForMode('writing')) {
+    injectedTotal += 1;
+  }
+
+  return {
+    readingSteps: nextReading.map((x) =>
+      x.isWeakRetry ? { itemId: x.item.id, mode: 'reading', isWeakRetry: true } : { itemId: x.item.id, mode: 'reading' }
+    ),
+    writingSteps: nextWriting.map((x) =>
+      x.isWeakRetry ? { itemId: x.item.id, mode: 'writing', isWeakRetry: true } : { itemId: x.item.id, mode: 'writing' }
+    ),
+  };
+}
+
 /**
  * Selects a fresh, non-repeating curriculum session plan for the given day and grade.
  *
  * For chained alternating (`interleaved`) sessions:
- *  - Evaluates deterministic zero-overlap 6R + 6W partitions (`variant` 0..11).
+ *  - Evaluates deterministic zero-overlap 6R + 6W partitions across the full track pool.
  *  - Strictly skips any unordered `(mode, itemId)` signature already completed today.
- *  - Among unused signatures, selects the one with the fewest overlapping `(mode, itemId)`
- *    step keys compared to today's practiced items (so Session 2 is always the flipped Set B/A
- *    with 0 step-key overlap against Session 1, and Sessions 3 & 4 are distinct Sets C/D & D/C).
+ *  - Minimizes same-day step overlap, same-day item overlap (preventing back-to-back
+ *    R↔W repeats of the same 12 words), same-day kanji overlap, and multi-day historical
+ *    overlap, with a deterministic daily cycle cursor so pools keep rotating after a full pass.
+ *  - Optionally weaves in up to `MAX_WEAK_CARRYOVER_PER_SESSION` (2) missed Learning Bank
+ *    items (capped at `MAX_SAME_DAY_STEP_ATTEMPTS` = 2 per day) while maintaining 0 kanji overlap.
  *
  * For standalone `reading_only` / `writing_only` sessions:
  *  - Excludes already-practiced items first when a subset is requested, and rotates/shuffles
@@ -844,6 +1026,7 @@ export function selectFreshCurriculumPlan({
   preferredSplitFlipped = null,
   dailyProgress = null,
   historicalStepKeys = [],
+  learningBank = null,
   excludeSignatures = [],
   excludeSequenceSignatures = [],
   todayDateKey = toLocalDateKey(),
@@ -857,20 +1040,40 @@ export function selectFreshCurriculumPlan({
   const seedScope = safeTrack === 'mext-elem' ? String(safeGrade) : `${safeTrack}:${safeLevel}`;
   const safeOrder = sanitizeSessionOrder(sessionOrder, DEFAULT_CHAINED_SESSION_ORDER);
   const daily = ensureDailyProgressForDate(dailyProgress, todayDateKey);
-  const blockedSigSet = new Set([
-    ...daily.completedSignatures,
-    ...(Array.isArray(excludeSignatures) ? excludeSignatures.filter((s) => typeof s === 'string' && s) : []),
-  ]);
+  const cleanExcludeSigs = Array.isArray(excludeSignatures)
+    ? excludeSignatures.filter((s) => typeof s === 'string' && s)
+    : [];
+  const blockedSigSet = new Set([...daily.completedSignatures, ...cleanExcludeSigs]);
   const blockedSeqSigSet = new Set([
     ...daily.completedSequenceSignatures,
     ...(Array.isArray(excludeSequenceSignatures)
       ? excludeSequenceSignatures.filter((s) => typeof s === 'string' && s)
       : []),
   ]);
-  const practicedStepSet = new Set(daily.practicedStepKeys);
+
+  const excludedStepKeysFromSigs = cleanExcludeSigs.flatMap(parseStepKeysFromSignature);
+  const practicedStepSet = new Set([...daily.practicedStepKeys, ...excludedStepKeysFromSigs]);
+  const practicedItemSet = new Set(daily.practicedItemIds);
+  for (const stepKey of practicedStepSet) {
+    const id = extractItemIdFromStepKey(stepKey);
+    if (id) practicedItemSet.add(id);
+  }
+  const practicedKanjiSet = new Set();
+  for (const id of practicedItemSet) {
+    const it = getItemById(id);
+    if (it) {
+      for (const ch of getItemAllTargetKanji(it)) practicedKanjiSet.add(ch);
+    }
+  }
+
   const historicalStepSet = new Set(
     Array.isArray(historicalStepKeys) ? historicalStepKeys.filter((k) => typeof k === 'string' && k) : []
   );
+  const historicalItemSet = new Set();
+  for (const stepKey of historicalStepSet) {
+    const id = extractItemIdFromStepKey(stepKey);
+    if (id) historicalItemSet.add(id);
+  }
 
   const trackPoolItems = getItemsForTrackLevel(safeTrack, safeLevel);
   const makeSplit = (variant) =>
@@ -894,7 +1097,7 @@ export function selectFreshCurriculumPlan({
       mode,
       variant: baseVariant,
       sessionSize: items.length > DEFAULT_STANDALONE_SESSION_SIZE ? DEFAULT_STANDALONE_SESSION_SIZE : null,
-      excludeStepKeys: shouldRotateSingle ? daily.practicedStepKeys : [],
+      excludeStepKeys: shouldRotateSingle ? [...practicedStepSet] : [],
       historicalStepKeys:
         shouldRotateSingle && hasCompletedPriorSingleSession ? [...historicalStepSet] : [],
       avoidSignatures: [...blockedSigSet],
@@ -941,12 +1144,53 @@ export function selectFreshCurriculumPlan({
     };
   }
 
-  // Search deterministic zero-overlap variants for an unseen signature with minimal same-day
-  // overlap AND minimal historical (multi-day) overlap so expanded kanji pools progress across days.
+  // Search deterministic zero-overlap variants minimizing:
+  //  1. same-day (mode, itemId) step overlap
+  //  2. same-day itemId overlap (prevents repeating the same 12 words in Round 2 via R↔W flip!)
+  //  3. same-day target kanji overlap (reduces kanji fatigue across rounds)
+  //  4. historical (mode, itemId) step overlap (covers all kanji in both modes across days)
+  //  5. historical itemId overlap (shows fresh kanji before flipping R↔W days later)
+  //  6. deterministic date-rotated cycle rank (prevents getting stuck on [0,1,2,3] after full pool pass!)
   const MAX_VARIANTS = Math.min(128, Math.max(12, Math.ceil(poolSize / MAX_ITEMS_PER_HALF) * 2));
+  const halfMax = Math.max(1, Math.floor(MAX_VARIANTS / 2));
+  const dayIndex = computeDayIndex(todayDateKey);
+  const dayCycleOffset =
+    (((dayIndex * 4) % halfMax) + halfMax) % halfMax * 2 +
+    (Math.abs(Math.floor((dayIndex * 4) / halfMax)) % 2);
+  const useDayCycleTieBreaker = historicalStepSet.size > 0;
+
   const hasPreferredFlip = typeof preferredSplitFlipped === 'boolean';
   let best = null;
   const seenLocal = new Set();
+
+  const isCandidateBetter = (cand, curBest) => {
+    if (!curBest) return true;
+    if (hasPreferredFlip) {
+      if (cand.flipMatches && !curBest.flipMatches && cand.stepOverlap <= curBest.stepOverlap) {
+        return true;
+      }
+      if (!cand.flipMatches && curBest.flipMatches && curBest.stepOverlap <= cand.stepOverlap) {
+        return false;
+      }
+    }
+    if (cand.stepOverlap !== curBest.stepOverlap) return cand.stepOverlap < curBest.stepOverlap;
+    if (cand.sameDayItemOverlap !== curBest.sameDayItemOverlap) {
+      return cand.sameDayItemOverlap < curBest.sameDayItemOverlap;
+    }
+    if (cand.sameDayKanjiOverlap !== curBest.sameDayKanjiOverlap) {
+      return cand.sameDayKanjiOverlap < curBest.sameDayKanjiOverlap;
+    }
+    if (cand.historicalStepOverlap !== curBest.historicalStepOverlap) {
+      return cand.historicalStepOverlap < curBest.historicalStepOverlap;
+    }
+    if (cand.historicalItemOverlap !== curBest.historicalItemOverlap) {
+      return cand.historicalItemOverlap < curBest.historicalItemOverlap;
+    }
+    if (useDayCycleTieBreaker && cand.historicalStepOverlap > 0 && cand.cycleRank !== curBest.cycleRank) {
+      return cand.cycleRank < curBest.cycleRank;
+    }
+    return false;
+  };
 
   for (let v = 0; v < MAX_VARIANTS; v += 1) {
     const split = makeSplit(v);
@@ -960,41 +1204,67 @@ export function selectFreshCurriculumPlan({
     if (blockedSigSet.has(sig)) continue;
 
     let stepOverlap = 0;
-    let historicalOverlap = 0;
+    let sameDayItemOverlap = 0;
+    let historicalStepOverlap = 0;
+    let historicalItemOverlap = 0;
+    const candKanjiSet = new Set();
+
     for (const st of rawSteps) {
       const stepKey = `${st.mode}:${st.itemId}`;
-      if (practicedStepSet.has(stepKey)) {
-        stepOverlap += 1;
-      }
-      if (historicalStepSet.has(stepKey)) {
-        historicalOverlap += 1;
+      if (practicedStepSet.has(stepKey)) stepOverlap += 1;
+      if (practicedItemSet.has(st.itemId)) sameDayItemOverlap += 1;
+      if (historicalStepSet.has(stepKey)) historicalStepOverlap += 1;
+      if (historicalItemSet.has(st.itemId)) historicalItemOverlap += 1;
+      const it = getItemById(st.itemId);
+      if (it) {
+        for (const ch of getItemAllTargetKanji(it)) candKanjiSet.add(ch);
       }
     }
+    let sameDayKanjiOverlap = 0;
+    for (const ch of candKanjiSet) {
+      if (practicedKanjiSet.has(ch)) sameDayKanjiOverlap += 1;
+    }
+
     const flipMatches = hasPreferredFlip && split.splitFlipped === preferredSplitFlipped;
+    const cycleRank = (((v - dayCycleOffset) % MAX_VARIANTS) + MAX_VARIANTS) % MAX_VARIANTS;
+    const cand = {
+      variant: v,
+      split,
+      sig,
+      stepOverlap,
+      sameDayItemOverlap,
+      sameDayKanjiOverlap,
+      historicalStepOverlap,
+      historicalItemOverlap,
+      flipMatches,
+      cycleRank,
+    };
 
-    const isBetter =
-      !best ||
-      (flipMatches && !best.flipMatches && stepOverlap <= best.stepOverlap) ||
-      (flipMatches === best.flipMatches &&
-        (stepOverlap < best.stepOverlap ||
-          (stepOverlap === best.stepOverlap && historicalOverlap < best.historicalOverlap)));
-
-    if (isBetter) {
-      best = { variant: v, split, sig, stepOverlap, historicalOverlap, flipMatches };
-      if (
-        stepOverlap === 0 &&
-        historicalOverlap === 0 &&
-        (!hasPreferredFlip || flipMatches)
-      ) {
-        break;
-      }
+    if (isCandidateBetter(cand, best)) {
+      best = cand;
     }
   }
 
   const chosenVariant = best ? best.variant : daily.setIndex % MAX_VARIANTS;
   const chosenSplit = best ? best.split : makeSplit(chosenVariant);
-  let readingSteps = chosenSplit.readingItems.map((item) => ({ itemId: item.id, mode: 'reading' }));
-  let writingSteps = chosenSplit.writingItems.map((item) => ({ itemId: item.id, mode: 'writing' }));
+
+  const allowedItemIds = buildAllowedItemIdsForScope({
+    trackId: safeTrack,
+    level: safeLevel,
+    grade: safeGrade,
+    includeLowerGrades,
+  });
+  const carryover = applyCappedWeakCarryover({
+    readingItems: chosenSplit.readingItems,
+    writingItems: chosenSplit.writingItems,
+    learningBank,
+    daily,
+    allowedItemIds,
+    blockedSigSet,
+    excludedStepKeys: excludedStepKeysFromSigs,
+  });
+  let readingSteps = carryover.readingSteps;
+  let writingSteps = carryover.writingSteps;
 
   if (shuffle) {
     readingSteps = seededShuffleList(readingSteps, `${seedScope}:cr:${chosenVariant}:${shuffleSeed}`);
@@ -1009,6 +1279,18 @@ export function selectFreshCurriculumPlan({
     seqSig = buildSessionSequenceSignature(queueSteps);
   }
 
+  const finalReadingKanji = new Set();
+  for (const st of readingSteps) {
+    const it = getItemById(st.itemId);
+    if (it) for (const ch of getItemAllTargetKanji(it)) finalReadingKanji.add(ch);
+  }
+  const finalWritingKanji = new Set();
+  for (const st of writingSteps) {
+    const it = getItemById(st.itemId);
+    if (it) for (const ch of getItemAllTargetKanji(it)) finalWritingKanji.add(ch);
+  }
+  const finalOverlapKanji = [...finalReadingKanji].filter((ch) => finalWritingKanji.has(ch));
+
   return {
     variant: chosenVariant,
     setLabelJa: formatSetLabelJa(chosenVariant),
@@ -1016,7 +1298,7 @@ export function selectFreshCurriculumPlan({
     queueSteps,
     sessionSignature: buildSessionSignature(queueSteps),
     sequenceSignature: seqSig,
-    overlapKanji: chosenSplit.overlapKanji,
+    overlapKanji: finalOverlapKanji,
     hasAlternative: Boolean(best),
   };
 }

@@ -8,14 +8,23 @@
  *  - Resets automatically when the local calendar date rolls over to a new day.
  */
 
-import { getItemById } from './curriculum.js';
+import { clampElementaryGrade, getItemById } from './curriculum.js';
+import {
+  DEFAULT_LEARNING_TRACK,
+  sanitizeLearningTrack,
+  sanitizeTrackLevel,
+} from './learningTracks.js';
 import { isValidDateKey, shiftDateKey, toLocalDateKey } from './streakCalendar.js';
 
 export const DAILY_SESSION_LIMIT = 4;
 
 const VALID_STEP_KEY_RE = /^(reading|writing):(.+)$/;
+const VALID_STEP_OUTCOMES = new Set(['clean', 'effort', 'wrong', 'gave_up', 'skipped']);
+const VALID_COMPLETED_SOURCES = new Set(['curriculum', 'reinforcement', 'previous_review']);
 const MAX_TRACKED_SIGNATURES = 16;
 const MAX_TRACKED_ITEMS = 200;
+const MAX_TRACKED_COMPLETED_SESSIONS = 8;
+const MAX_STEPS_PER_COMPLETED_SESSION = 32;
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -107,6 +116,73 @@ export function buildSessionSequenceSignature(queueSteps) {
     .join('>');
 }
 
+function sanitizeCompletedSessionRecord(raw, fallbackNumber = 1) {
+  if (!isPlainObject(raw)) return null;
+  const rawSteps = Array.isArray(raw.steps) ? raw.steps : [];
+  const steps = [];
+  for (const st of rawSteps) {
+    if (!isPlainObject(st) || typeof st.itemId !== 'string') continue;
+    if (!getItemById(st.itemId)) continue;
+    const mode = st.mode === 'writing' ? 'writing' : st.mode === 'reading' ? 'reading' : null;
+    if (!mode) continue;
+    const outcome =
+      typeof st.outcome === 'string' && VALID_STEP_OUTCOMES.has(st.outcome) ? st.outcome : 'clean';
+    steps.push({
+      itemId: st.itemId,
+      mode,
+      outcome,
+      ...(st.isWeakRetry ? { isWeakRetry: true } : {}),
+    });
+    if (steps.length >= MAX_STEPS_PER_COMPLETED_SESSION) break;
+  }
+  if (steps.length === 0) return null;
+
+  const learningTrack = sanitizeLearningTrack(raw.learningTrack ?? DEFAULT_LEARNING_TRACK);
+  const grade = clampElementaryGrade(raw.grade ?? 1);
+  const trackLevel = sanitizeTrackLevel(learningTrack, raw.trackLevel, grade);
+  const source = VALID_COMPLETED_SOURCES.has(raw.source) ? raw.source : 'curriculum';
+  const rawVariant = raw.setVariant;
+  const setVariant =
+    Number.isInteger(rawVariant) && rawVariant >= 0 && rawVariant <= 255 ? rawVariant : null;
+  const setLabelJa =
+    typeof raw.setLabelJa === 'string' && raw.setLabelJa.trim()
+      ? raw.setLabelJa.trim().slice(0, 20)
+      : setVariant !== null
+        ? formatSetLabelJa(setVariant)
+        : null;
+
+  return {
+    sessionNumber: Math.max(1, toSafeNonNegInt(raw.sessionNumber, fallbackNumber)),
+    source,
+    grade,
+    learningTrack,
+    trackLevel,
+    setVariant,
+    setLabelJa,
+    completedAt:
+      typeof raw.completedAt === 'string' && raw.completedAt.length > 0
+        ? raw.completedAt.slice(0, 40)
+        : null,
+    answeredCount: toSafeNonNegInt(raw.answeredCount, steps.length),
+    cleanCorrectCount: toSafeNonNegInt(raw.cleanCorrectCount, 0),
+    hintedCount: toSafeNonNegInt(raw.hintedCount, 0),
+    giveUpCount: toSafeNonNegInt(raw.giveUpCount, 0),
+    skipCount: toSafeNonNegInt(raw.skipCount, 0),
+    steps,
+  };
+}
+
+function sanitizeCompletedSessionsList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const out = [];
+  for (let i = 0; i < rawList.length; i += 1) {
+    const rec = sanitizeCompletedSessionRecord(rawList[i], out.length + 1);
+    if (rec) out.push(rec);
+    if (out.length >= MAX_TRACKED_COMPLETED_SESSIONS) break;
+  }
+  return out;
+}
+
 /**
  * Returns a fresh empty daily progress snapshot for the given local calendar date key.
  */
@@ -119,6 +195,7 @@ export function createEmptyDailyProgress(todayDateKey = toLocalDateKey()) {
     practicedStepKeys: [],
     completedSignatures: [],
     completedSequenceSignatures: [],
+    completedSessions: [],
     lastCompletedAt: null,
   };
 }
@@ -160,6 +237,8 @@ export function sanitizeDailyProgress(raw, { todayDateKey = toLocalDateKey() } =
     maxItems: MAX_TRACKED_SIGNATURES,
   });
 
+  const completedSessions = sanitizeCompletedSessionsList(raw.completedSessions);
+
   const lastCompletedAt =
     typeof raw.lastCompletedAt === 'string' && raw.lastCompletedAt.length > 0
       ? raw.lastCompletedAt.slice(0, 40)
@@ -173,6 +252,7 @@ export function sanitizeDailyProgress(raw, { todayDateKey = toLocalDateKey() } =
     practicedStepKeys,
     completedSignatures,
     completedSequenceSignatures,
+    completedSessions,
     lastCompletedAt,
   };
 }
@@ -189,7 +269,12 @@ export function ensureDailyProgressForDate(dailyProgress, todayDateKey = toLocal
  */
 export function recordCompletedDailySession(
   dailyProgress,
-  { queueSteps = [], nowIso = new Date().toISOString(), todayDateKey = toLocalDateKey(nowIso) } = {}
+  {
+    queueSteps = [],
+    sessionSummary = null,
+    nowIso = new Date().toISOString(),
+    todayDateKey = toLocalDateKey(nowIso),
+  } = {}
 ) {
   const current = ensureDailyProgressForDate(dailyProgress, todayDateKey);
   const signature = buildSessionSignature(queueSteps);
@@ -213,15 +298,55 @@ export function recordCompletedDailySession(
   const seqSigSet = new Set(current.completedSequenceSignatures);
   if (seqSignature) seqSigSet.add(seqSignature);
 
+  const nextCompletedAt = typeof nowIso === 'string' ? nowIso : new Date().toISOString();
+  const nextSessionNumber = current.sessionsCompleted + 1;
+  let nextCompletedSessions = [...current.completedSessions];
+  if (Array.isArray(queueSteps) && queueSteps.length > 0) {
+    const rawStepOutcomes = isPlainObject(sessionSummary?.stepOutcomes)
+      ? sessionSummary.stepOutcomes
+      : {};
+    const recordCandidate = sanitizeCompletedSessionRecord(
+      {
+        sessionNumber: nextSessionNumber,
+        source: sessionSummary?.source || 'curriculum',
+        grade: sessionSummary?.grade ?? 1,
+        learningTrack: sessionSummary?.learningTrack ?? DEFAULT_LEARNING_TRACK,
+        trackLevel: sessionSummary?.trackLevel ?? null,
+        setVariant: sessionSummary?.setVariant ?? null,
+        setLabelJa: sessionSummary?.setLabelJa ?? null,
+        completedAt: nextCompletedAt,
+        answeredCount: sessionSummary?.answeredCount ?? queueSteps.length,
+        cleanCorrectCount: sessionSummary?.cleanCorrectCount ?? 0,
+        hintedCount: sessionSummary?.hintedCount ?? 0,
+        giveUpCount: sessionSummary?.giveUpCount ?? 0,
+        skipCount: sessionSummary?.skipCount ?? 0,
+        steps: queueSteps.map((st, idx) => ({
+          itemId: st?.itemId,
+          mode: st?.mode,
+          outcome: rawStepOutcomes[String(idx)] || 'clean',
+          ...(st?.isWeakRetry ? { isWeakRetry: true } : {}),
+        })),
+      },
+      nextSessionNumber
+    );
+    if (recordCandidate) {
+      nextCompletedSessions.push(recordCandidate);
+      if (nextCompletedSessions.length > MAX_TRACKED_COMPLETED_SESSIONS) {
+        nextCompletedSessions = nextCompletedSessions.slice(-MAX_TRACKED_COMPLETED_SESSIONS);
+      }
+    }
+  }
+
   return {
     dateKey: current.dateKey,
-    sessionsCompleted: current.sessionsCompleted + 1,
+    sessionsCompleted: nextSessionNumber,
     setIndex: current.setIndex + 1,
     practicedItemIds: [...itemSet].slice(0, MAX_TRACKED_ITEMS),
     practicedStepKeys: [...stepKeySet].slice(0, MAX_TRACKED_ITEMS * 2),
     completedSignatures: [...sigSet].slice(-MAX_TRACKED_SIGNATURES),
     completedSequenceSignatures: [...seqSigSet].slice(-MAX_TRACKED_SIGNATURES),
-    lastCompletedAt: typeof nowIso === 'string' ? nowIso : new Date().toISOString(),
+    completedSessions: nextCompletedSessions,
+    lastCompletedAt: nextCompletedAt,
   };
 }
 

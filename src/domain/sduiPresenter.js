@@ -24,6 +24,7 @@ import {
 import { getCandidateBySlug, TOP_THREE_CANDIDATES } from '../data/designCandidates.js';
 import { buildCompanionPayload, resolveCompletionTier } from './companionPresenter.js';
 import { buildKanjiCoverage, buildTrackKanjiCoverage } from './kanjiCoverage.js';
+import { buildDailyProblemRoster } from './dailyRosterPresenter.js';
 import {
   formatTrackLevelBadge,
   getAllLearningTracks,
@@ -78,7 +79,13 @@ function buildCompletionStamp(session, completionTier, companion) {
 
 export function buildSduiPayload(
   state,
-  { todayDateKey = toLocalDateKey(), calendarYear = null, calendarMonth = null, includeKanjiCoverage = false } = {}
+  {
+    todayDateKey = toLocalDateKey(),
+    calendarYear = null,
+    calendarMonth = null,
+    includeKanjiCoverage = false,
+    includeDailyRoster = false,
+  } = {}
 ) {
   const activeLearningTrack = sanitizeLearningTrack(state.learningTrack);
   const activeTrackLevel = sanitizeTrackLevel(activeLearningTrack, state.trackLevel, state.grade);
@@ -398,6 +405,7 @@ export function buildSduiPayload(
     includeLowerGrades,
     dailyProgress,
     historicalStepKeys: collectHistoricalStepKeys(state),
+    learningBank: state.learningBank,
     excludeSignatures: excludeActiveSigs,
     excludeSequenceSignatures: excludeActiveSeqSigs,
     todayDateKey,
@@ -734,6 +742,11 @@ export function buildSduiPayload(
             jlpt: buildTrackKanjiCoverage(state, { trackId: 'jlpt' }),
             'mext-sec': buildTrackKanjiCoverage(state, { trackId: 'mext-sec' }),
           },
+        }
+      : {}),
+    ...(includeDailyRoster
+      ? {
+          dailyRoster: buildDailyProblemRoster(state, { todayDateKey }),
         }
       : {}),
     learningBank: {

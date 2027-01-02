@@ -59,6 +59,7 @@ const VALID_BANK_REASONS = new Set([
   'clean_correct',
 ]);
 const VALID_FLAG_REASONS = new Set(['hint_used', 'wrong', 'gave_up', 'skipped']);
+const VALID_STEP_OUTCOMES = new Set(['clean', 'effort', 'wrong', 'gave_up', 'skipped']);
 const VALID_SOURCES = new Set(['curriculum', 'reinforcement', 'previous_review']);
 const MAX_STROKE_DETAILS = 40;
 const MAX_WRITING_BOXES = 12;
@@ -412,7 +413,11 @@ function sanitizeQueueSteps(
       const key = `${stepMode}:${item.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
-      steps.push({ itemId: item.id, mode: stepMode });
+      steps.push(
+        rawStep.isWeakRetry
+          ? { itemId: item.id, mode: stepMode, isWeakRetry: true }
+          : { itemId: item.id, mode: stepMode }
+      );
     }
   } else if (Array.isArray(rawSession.queueItemIds)) {
     for (const id of rawSession.queueItemIds) {
@@ -430,13 +435,28 @@ function sanitizeQueueSteps(
   return steps;
 }
 
+function sanitizeStepOutcomes(rawOutcomes, stepCount = 32) {
+  const out = {};
+  if (!isPlainObject(rawOutcomes)) return out;
+  const maxIdx = Math.max(0, Math.min(64, Number(stepCount) || 0));
+  for (const [k, val] of Object.entries(rawOutcomes)) {
+    if (!/^\d+$/.test(k)) continue;
+    const idx = Number(k);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= maxIdx) continue;
+    if (typeof val === 'string' && VALID_STEP_OUTCOMES.has(val)) {
+      out[String(idx)] = val;
+    }
+  }
+  return out;
+}
+
 function sanitizeSessionSetMeta(rawSess, { sessionSource, resolvedSplitFlipped }) {
   if (sessionSource !== 'curriculum') {
     return { setVariant: null, setLabelJa: null };
   }
   const rawSetVariant = rawSess?.setVariant;
   const setVariant =
-    Number.isInteger(rawSetVariant) && rawSetVariant >= 0 && rawSetVariant <= 99
+    Number.isInteger(rawSetVariant) && rawSetVariant >= 0 && rawSetVariant <= 255
       ? rawSetVariant
       : resolvedSplitFlipped
         ? 1
@@ -524,6 +544,7 @@ function sanitizeSavedSessions(rawSaved, { includeLowerGrades = true } = {}) {
       coinsEarnedThisSession: toNonNegativeInt(rawSess.coinsEarnedThisSession),
       completionBonusCoins: toNonNegativeInt(rawSess.completionBonusCoins),
       flaggedSteps: sanitizeFlaggedSteps(rawSess.flaggedSteps),
+      stepOutcomes: sanitizeStepOutcomes(rawSess.stepOutcomes, queueSteps.length),
       sectionTransitionBanner: sanitizeSectionTransitionBanner(rawSess.sectionTransitionBanner),
       finished: false,
       attempt: sanitizeAttempt(rawSess.attempt),
@@ -699,6 +720,7 @@ export function hydrateLearnerState(
         coinsEarnedThisSession: toNonNegativeInt(rawSess?.coinsEarnedThisSession),
         completionBonusCoins: toNonNegativeInt(rawSess?.completionBonusCoins),
         flaggedSteps: sanitizeFlaggedSteps(rawSess?.flaggedSteps),
+        stepOutcomes: {},
         sectionTransitionBanner: null,
         finished: true,
         attempt: sanitizeAttempt(rawSess?.attempt),
@@ -887,6 +909,7 @@ export function hydrateLearnerState(
       coinsEarnedThisSession: toNonNegativeInt(rawState.session.coinsEarnedThisSession),
       completionBonusCoins: toNonNegativeInt(rawState.session.completionBonusCoins),
       flaggedSteps,
+      stepOutcomes: sanitizeStepOutcomes(rawState.session.stepOutcomes, queueSteps.length),
       sectionTransitionBanner: sanitizeSectionTransitionBanner(
         rawState.session.sectionTransitionBanner
       ),

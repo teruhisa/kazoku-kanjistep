@@ -563,6 +563,7 @@ export function startSession(
       preferredSplitFlipped,
       dailyProgress: nextDailyProgress,
       historicalStepKeys: collectHistoricalStepKeys(state),
+      learningBank: state.learningBank,
       excludeSignatures,
       excludeSequenceSignatures,
       todayDateKey,
@@ -620,6 +621,7 @@ export function startSession(
       coinsEarnedThisSession: 0,
       completionBonusCoins: 0,
       flaggedSteps: [],
+      stepOutcomes: {},
       sectionTransitionBanner: null,
       finished: queueSteps.length === 0,
       attempt: createFreshItemAttempt(),
@@ -1123,6 +1125,10 @@ export function submitReadingAnswer(
         answeredCount: (state.session.answeredCount || 0) + 1,
         comboStreak: coinCalc.nextComboStreak,
         coinsEarnedThisSession: (state.session.coinsEarnedThisSession || 0) + coinCalc.delta,
+        stepOutcomes: {
+          ...(state.session.stepOutcomes || {}),
+          [String(state.session.currentIndex)]: isClean ? 'clean' : 'effort',
+        },
         attempt: {
           ...attempt,
           status: 'correct',
@@ -1168,6 +1174,10 @@ export function submitReadingAnswer(
       ...state.session,
       comboStreak: 0,
       flaggedSteps: addFlaggedStep(state.session.flaggedSteps, item.id, 'reading', 'wrong'),
+      stepOutcomes: {
+        ...(state.session.stepOutcomes || {}),
+        [String(state.session.currentIndex)]: 'wrong',
+      },
       attempt: {
         ...attempt,
         status: 'incorrect',
@@ -1344,6 +1354,10 @@ export function submitWritingAttempt(
         answeredCount: (state.session.answeredCount || 0) + 1,
         comboStreak: coinCalc.nextComboStreak,
         coinsEarnedThisSession: (state.session.coinsEarnedThisSession || 0) + coinCalc.delta,
+        stepOutcomes: {
+          ...(state.session.stepOutcomes || {}),
+          [String(state.session.currentIndex)]: isClean ? 'clean' : 'effort',
+        },
         attempt: {
           ...attempt,
           status: 'correct',
@@ -1423,6 +1437,10 @@ export function submitWritingAttempt(
       ...state.session,
       comboStreak: 0,
       flaggedSteps: addFlaggedStep(state.session.flaggedSteps, item.id, 'writing', 'wrong'),
+      stepOutcomes: {
+        ...(state.session.stepOutcomes || {}),
+        [String(state.session.currentIndex)]: 'wrong',
+      },
       attempt: {
         ...attempt,
         status: 'incorrect',
@@ -1498,6 +1516,10 @@ export function giveUpCurrentItem(
       answeredCount: (state.session.answeredCount || 0) + 1,
       comboStreak: 0,
       flaggedSteps: addFlaggedStep(state.session.flaggedSteps, item.id, step.mode, 'gave_up'),
+      stepOutcomes: {
+        ...(state.session.stepOutcomes || {}),
+        [String(state.session.currentIndex)]: 'gave_up',
+      },
       attempt: {
         ...attempt,
         gaveUp: true,
@@ -1561,6 +1583,20 @@ function finalizeCompletedSession(state, nextSession, nowIso, todayDateKey) {
     if (nextSession.source === 'curriculum') {
       nextDailyProgress = recordCompletedDailySession(nextDailyProgress, {
         queueSteps: nextSession.queueSteps,
+        sessionSummary: {
+          source: nextSession.source,
+          grade: nextSession.grade ?? state.grade,
+          learningTrack: nextSession.learningTrack ?? state.learningTrack,
+          trackLevel: nextSession.trackLevel ?? state.trackLevel,
+          setVariant: nextSession.setVariant,
+          setLabelJa: nextSession.setLabelJa,
+          answeredCount: nextSession.answeredCount || 0,
+          cleanCorrectCount: nextSession.cleanCorrectCount || 0,
+          hintedCount: nextSession.hintedCount || 0,
+          giveUpCount: nextSession.giveUpCount || 0,
+          skipCount: nextSession.skipCount || 0,
+          stepOutcomes: nextSession.stepOutcomes || {},
+        },
         nowIso,
         todayDateKey,
       });
@@ -1672,6 +1708,10 @@ export function skipCurrentItem(
     completedCount: state.session.completedCount + 1,
     comboStreak: 0,
     flaggedSteps: nextFlaggedSteps,
+    stepOutcomes: {
+      ...(state.session.stepOutcomes || {}),
+      [String(state.session.currentIndex)]: 'skipped',
+    },
     currentIndex: finished ? state.session.currentIndex : nextIndex,
     finished,
     attempt: createFreshItemAttempt(),

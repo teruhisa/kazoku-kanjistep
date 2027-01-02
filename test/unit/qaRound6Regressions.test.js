@@ -115,12 +115,15 @@ test('QA6-03: per-grade auto-resume preserves progress across grade switches eve
   const day = '2026-12-30';
   const opts = { nowIso: `${day}T10:00:00.000Z`, todayDateKey: day };
 
-  // Complete Grade 1 Session 1, start Session 2 (variant 1, splitFlipped=true), answer 4 items
+  // Complete Grade 1 Session 1, start Session 2, flip split so splitFlipped=true differs from Grade 2, answer 4 items
   let state = createInitialAppState({ grade: 1, todayDateKey: day });
   state = applyCommand(state, 'start_next_session', {}, opts);
   state = finishSessionCleanly(state, opts);
   state = applyCommand(state, 'start_next_session', {}, opts);
-  assert.equal(state.session.setVariant, 1);
+  if (!state.splitFlipped) {
+    state = applyCommand(state, 'toggle_split_flip', {}, opts);
+  }
+  const g1Session2Variant = state.session.setVariant;
   assert.equal(state.splitFlipped, true);
 
   for (let i = 0; i < 4; i += 1) {
@@ -141,7 +144,7 @@ test('QA6-03: per-grade auto-resume preserves progress across grade switches eve
   state = applyCommand(state, 'select_grade', { grade: 1 }, opts);
   assert.equal(state.grade, 1);
   assert.equal(state.session.currentIndex, 4, 'Grade 1 Session 2 progress (idx=4) must be restored across grade switch');
-  assert.equal(state.session.setVariant, 1);
+  assert.equal(state.session.setVariant, g1Session2Variant);
   assert.equal(state.splitFlipped, true);
 });
 
