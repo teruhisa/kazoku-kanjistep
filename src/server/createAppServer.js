@@ -48,6 +48,7 @@ import {
   PARENT_KANJI_LAYOUT_OPTIONS,
   TOP_THREE_APP_LOGOS,
   isValidAppLogoStyle,
+  isValidAnalyticsEnabled,
   isValidCatName,
   isValidCoinIconStyle,
   isValidCorgiName,
@@ -59,7 +60,13 @@ import {
 } from '../domain/uiPreferences.js';
 import { isValidFamilyId } from '../domain/familySpace.js';
 import { enforceLearnerSyncAuthority } from '../domain/syncAuthority.js';
+import {
+  K_ANONYMITY_THRESHOLD,
+  MAX_TELEMETRY_BODY_BYTES,
+  validateTelemetryBatch,
+} from '../domain/analyticsSchema.js';
 import { FileStateStore } from './stateStore.js';
+import { FileMetricsStore } from './metricsStore.js';
 import { FileCommunityFeedbackStore } from './communityFeedbackStore.js';
 import { FeedbackStore } from './feedbackStore.js';
 import { FeedbackDispatcher } from './feedbackDispatcher.js';
@@ -421,6 +428,9 @@ function resolveStaticAssetPath(rawPathname) {
   if (decoded === '/admin/feedback' || decoded === '/admin/feedback/' || decoded === '/admin/feedback.html') {
     return path.join(PUBLIC_DIR, 'admin-feedback.html');
   }
+  if (decoded === '/admin/metrics' || decoded === '/admin/metrics/' || decoded === '/admin/metrics.html' || decoded === '/admin-metrics.html') {
+    return path.join(PUBLIC_DIR, 'admin-metrics.html');
+  }
   if (decoded === '/design-review' || decoded === '/design-review.html') {
     return path.join(PUBLIC_DIR, 'design-review.html');
   }
@@ -541,6 +551,10 @@ function validateUiPreferencesPatch(body) {
     if (!isValidEventMode(body.eventMode)) return { error: 'Invalid eventMode' };
     patch.eventMode = body.eventMode;
   }
+  if (body.analyticsEnabled !== undefined) {
+    if (!isValidAnalyticsEnabled(body.analyticsEnabled)) return { error: 'Invalid analyticsEnabled' };
+    patch.analyticsEnabled = body.analyticsEnabled;
+  }
   return { patch };
 }
 
@@ -564,11 +578,13 @@ export function createAppServer({
   feedbackStore = null,
   feedbackDispatcher = null,
   communityFeedbackStore = null,
+  metricsStore = null,
   adminTriageKey = process.env.ADMIN_TRIAGE_KEY || 'local-dev-admin-key',
   buildId = `dev-${Date.now()}`,
   onPublishReload = null,
 } = {}) {
   const store = new FileStateStore(dataDir);
+  const aggMetricsStore = metricsStore || new FileMetricsStore(dataDir);
   const fbStore = feedbackStore || new FeedbackStore(dataDir);
   const communityFbStore =
     communityFeedbackStore ||
@@ -779,6 +795,10 @@ export function createAppServer({
         const uiLang = typeof body?.uiLang === 'string' ? body.uiLang : 'ja';
         // Never accept user-supplied personal family names; auto-generate cute anonymous hiragana nickname
         const created = await store.createFamily({ uiLang });
+        aggMetricsStore.ingestEvents(
+          [{ event: 'funnel_step', step: 'family_created', uiLang: uiLang === 'en' ? 'en' : 'ja', deviceClass: 'unknown' }],
+          { dayKey: toLocalDateKey(created.createdAt) }
+        );
         return sendJson(res, 201, {
           ok: true,
           familyId: created.familyId,
@@ -797,6 +817,49 @@ export function createAppServer({
           turnstileSiteKey: '',
           parentAuthRequired: true,
           maxPerFamilyPerDay: MAX_FEEDBACK_SUBMISSIONS_PER_FAMILY_PER_DAY,
+        });
+      }
+
+      // First-party anonymous batched telemetry intake (Zero-PII, no cookies, no IP/UA/familyId)
+      if (req.method === 'POST' && pathname === '/api/telemetry') {
+        assertLocalJsonFeedbackRequest(req);
+        const body = await readJsonBody(req, MAX_TELEMETRY_BODY_BYTES);
+        const checked = validateTelemetryBatch(body, { allowInternalEvents: false });
+        if (!checked.ok) {
+          return sendJson(res, checked.statusCode || 400, { ok: false, error: checked.error });
+        }
+        if (checked.acceptedEvents.length > 0) {
+          aggMetricsStore.ingestEvents(checked.acceptedEvents, { dayKey: toLocalDateKey() });
+        }
+        res.writeHead(204, {
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer',
+        });
+        res.end();
+        return;
+      }
+
+      // Owner Privacy-Preserving Metrics API (local parity with Worker MetricsAggregateDO — loopback only)
+      if (req.method === 'GET' && pathname === '/api/admin/metrics') {
+        assertLoopbackOnly(req);
+        if (!resolvedAdminTriageKey) {
+          return sendJson(res, 503, { ok: false, error: 'ADMIN_TRIAGE_KEY is not configured' });
+        }
+        const suppliedKey = String(req.headers['x-admin-key'] || '').trim();
+        if (!timingSafeStringEqual(suppliedKey, resolvedAdminTriageKey)) {
+          return sendJson(res, 403, { ok: false, error: 'Valid X-Admin-Key header required' });
+        }
+        const daysParam = Number(url.searchParams.get('days') || '30');
+        const report = aggMetricsStore.getReport({
+          days: Number.isFinite(daysParam) ? daysParam : 30,
+          k: K_ANONYMITY_THRESHOLD,
+          todayDateKey: toLocalDateKey(),
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          analyticsEngineBound: false,
+          report,
         });
       }
 
@@ -1051,6 +1114,8 @@ export function createAppServer({
             baseRevision,
             nowIso,
             kidCoinGain: isParentAuthorized ? 0 : coinGain,
+            isParentAuthorized,
+            todayDateKey: resolvePreservedDailyDateKey(authorizedState, utcDate),
           });
           if (!saved.exists) {
             return sendJson(res, 404, { ok: false, error: 'Family not found' });
@@ -1063,6 +1128,11 @@ export function createAppServer({
               revision: saved.revision,
               updatedAt: saved.updatedAt,
               state: saved.state,
+            });
+          }
+          if (Array.isArray(saved.analyticsEvents) && saved.analyticsEvents.length > 0) {
+            aggMetricsStore.ingestEvents(saved.analyticsEvents, {
+              dayKey: resolvePreservedDailyDateKey(authorizedState, utcDate),
             });
           }
           return sendJson(res, 200, {
@@ -1298,7 +1368,11 @@ export function createAppServer({
           pathname === '/admin/feedback' ||
           pathname === '/admin/feedback/' ||
           pathname === '/admin/feedback.html' ||
-          pathname === '/admin-feedback.html'
+          pathname === '/admin-feedback.html' ||
+          pathname === '/admin/metrics' ||
+          pathname === '/admin/metrics/' ||
+          pathname === '/admin/metrics.html' ||
+          pathname === '/admin-metrics.html'
             ? {
                 'Referrer-Policy': 'no-referrer',
                 'Cache-Control': 'no-store',
@@ -1345,6 +1419,7 @@ export function createAppServer({
   return {
     server,
     store,
+    metricsStore: aggMetricsStore,
     feedbackStore: fbStore,
     feedbackDispatcher: fbDispatcher,
     feedbackCsrfToken,

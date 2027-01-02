@@ -31,6 +31,7 @@
       "/admin",
       "/admin/*",
       "/admin-feedback.html",
+      "/admin-metrics.html",
       "/f/*",
       "/api/*"
     ]
@@ -44,9 +45,18 @@
       {
         "name": "FEEDBACK_INBOX",
         "class_name": "FeedbackInboxDO"
+      },
+      {
+        "name": "METRICS_AGGREGATE",
+        "class_name": "MetricsAggregateDO"
       }
     ]
   },
+  // Optional Cloudflare Workers Analytics Engine binding (enable Analytics Engine in Cloudflare
+  // Dashboard first to avoid deploy error 10089, then uncomment below):
+  // "analytics_engine_datasets": [
+  //   { "binding": "ANALYTICS", "dataset": "kazoku_kanjistep_metrics" }
+  // ],
   "migrations": [
     {
       "tag": "v1",
@@ -55,6 +65,10 @@
     {
       "tag": "v2",
       "new_sqlite_classes": ["FeedbackInboxDO"]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": ["MetricsAggregateDO"]
     }
   ],
   "previews": {
@@ -76,6 +90,10 @@
         {
           "name": "FEEDBACK_INBOX",
           "class_name": "FeedbackInboxDO"
+        },
+        {
+          "name": "METRICS_AGGREGATE",
+          "class_name": "MetricsAggregateDO"
         }
       ]
     }

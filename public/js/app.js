@@ -41,6 +41,13 @@ import {
   renderSeasonalTopBanner,
 } from './seasonalDecor.js';
 import { createLearnerSyncClient } from './learnerSyncClient.js';
+import { createTelemetryClient, detectDeviceClass } from './telemetryClient.js';
+import {
+  bucketCardsDone,
+  bucketCleanRate,
+  bucketDurationMs,
+  bucketStrokeDelta,
+} from '../../src/domain/analyticsSchema.js';
 import { buildFamilyApiBase, parseFamilyRoute } from '../../src/domain/familySpace.js';
 import { formatVersionFooterText } from '../../src/data/buildVersion.js';
 import { isValidEventMode, resolveSeasonalEvent } from '../../src/domain/seasonalEvents.js';
@@ -143,6 +150,37 @@ function readCachedUiPrefs() {
 }
 
 let uiPrefs = readCachedUiPrefs();
+let firstCardTracked = false;
+let currentCardShownAtMs = Date.now();
+let lastTrackedCardKey = '';
+
+const telemetry = createTelemetryClient({
+  enabled: !ISOLATED_MODE && uiPrefs.analyticsEnabled !== false,
+});
+
+function mapPointerToInputType(raw) {
+  if (raw === 'pen') return 'pencil';
+  if (raw === 'touch') return 'touch';
+  if (raw === 'mouse') return 'mouse';
+  return 'unknown';
+}
+
+function resolveCardHintKind(attempt) {
+  const hasEn = Boolean(attempt?.hintActive);
+  const hasChoice = Boolean(attempt?.choiceHintActive);
+  if (hasEn && hasChoice) return 'both';
+  if (hasEn) return 'en';
+  if (hasChoice) return 'choice';
+  return 'none';
+}
+
+function trackCardTimerIfChanged(payload) {
+  const key = buildCardSessionKey(payload);
+  if (key && key !== lastTrackedCardKey) {
+    lastTrackedCardKey = key;
+    currentCardShownAtMs = Date.now();
+  }
+}
 
 function renderCoin(size = 18, className = '') {
   return renderCoinIconMarkup(uiPrefs.coinIconStyle, { size, className });
@@ -163,8 +201,10 @@ async function refreshUiPreferencesFromServer() {
       nextPrefs.homeLayout !== uiPrefs.homeLayout ||
       nextPrefs.corgiName !== uiPrefs.corgiName ||
       nextPrefs.catName !== uiPrefs.catName ||
-      nextPrefs.eventMode !== uiPrefs.eventMode;
+      nextPrefs.eventMode !== uiPrefs.eventMode ||
+      nextPrefs.analyticsEnabled !== uiPrefs.analyticsEnabled;
     uiPrefs = nextPrefs;
+    telemetry.setEnabled(!ISOLATED_MODE && uiPrefs.analyticsEnabled !== false);
     try {
       window.localStorage?.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
     } catch {
@@ -211,6 +251,7 @@ const learnerSyncClient = createLearnerSyncClient({
   onRemoteState: (remoteState, meta) =>
     adoptRemoteSyncedState(remoteState, { isInitialPull: Boolean(meta?.isInitialPull) }),
   onConflictState: (remoteState) => adoptRemoteSyncedState(remoteState),
+  onConflictRecovered: () => telemetry.track({ event: 'client_health', code: 'sync_409_recovered' }),
 });
 
 function pullLearnerSyncFromServer({ allowInitialAdopt = false } = {}) {
@@ -350,6 +391,7 @@ function resolveBrowserLocalStorage() {
 
 const audioPlayer = createKanjiAudioPlayer({
   storage: resolveBrowserLocalStorage(),
+  onFallbackTts: () => telemetry.track({ event: 'client_health', code: 'audio_mp3_fallback_tts' }),
 });
 
 function getListenButtonTitle(isMasked, soundOn) {
@@ -574,8 +616,14 @@ function dispatchCommand(
 ) {
   if (!stateStore) return false;
   try {
-    const prevStatus = currentPayload?.card?.attempt?.status || 'pending';
-    const prevFinished = Boolean(currentPayload?.sessionProgress?.finished);
+    const prevCard = currentPayload?.card || null;
+    const prevSession = currentPayload?.sessionProgress || null;
+    const prevStatus = prevCard?.attempt?.status || 'pending';
+    const prevFinished = Boolean(prevSession?.finished);
+    const prevTrack = currentPayload?.preferences?.learningTrack || 'mext-elem';
+    const prevLevel = String(currentPayload?.preferences?.trackLevel || currentPayload?.preferences?.grade || '1');
+    const prevPointer = activePads?.[0]?.lastPointerType || null;
+    const elapsedMs = Math.max(0, Date.now() - currentCardShownAtMs);
     const nextState = applyCommand(stateStore.getState(), command, payload);
     const storedState = stateStore.setState(nextState);
     pushLearnerSyncInBackground(storedState);
@@ -597,9 +645,127 @@ function dispatchCommand(
     const nextStatus = nextPayload?.card?.attempt?.status || 'pending';
     const nextFinished = Boolean(nextPayload?.sessionProgress?.finished);
 
+    // Privacy-safe anonymous telemetry (strictly closed enums & buckets, zero PII / familyId)
+    if (!ISOLATED_MODE) {
+      if (command === 'open_wardrobe') {
+        telemetry.track({ event: 'engagement_action', feature: 'wardrobe_open', variant: 'none' });
+      } else if (command === 'set_companion_mode') {
+        const mode = payload?.companionMode;
+        if (mode === 'cat' || mode === 'corgi' || mode === 'none') {
+          telemetry.track({ event: 'engagement_action', feature: 'companion_change', variant: mode });
+        }
+      } else if (command === 'redeem_reward') {
+        telemetry.track({ event: 'engagement_action', feature: 'reward_redeemed', variant: 'none' });
+      }
+      if (
+        prevCard &&
+        (command === 'submit_reading' || command === 'submit_writing' || command === 'give_up' || command === 'skip_item')
+      ) {
+        const inputType = command === 'submit_writing' ? mapPointerToInputType(prevPointer) : command === 'submit_reading' ? 'kbd' : 'unknown';
+        const outcome =
+          command === 'skip_item'
+            ? 'skip'
+            : command === 'give_up'
+              ? 'give_up'
+              : nextStatus === 'correct'
+                ? nextPayload?.card?.attempt?.hintActive || nextPayload?.card?.attempt?.choiceHintActive
+                  ? 'hint'
+                  : prevStatus === 'incorrect'
+                    ? 'retry'
+                    : 'clean'
+                : 'retry';
+        if (command === 'submit_writing' && nextStatus === 'incorrect') {
+          const failedBoxes = nextPayload?.card?.attempt?.writingResult?.boxes || [];
+          for (const box of failedBoxes) {
+            if (!box || box.passed) continue;
+            const reason = box.userStrokeCount !== box.expectedStrokeCount ? 'stroke_count' : 'shape';
+            telemetry.track({
+              event: 'writing_miss',
+              char: box.char,
+              reason,
+              deltaBucket: bucketStrokeDelta(box.userStrokeCount, box.expectedStrokeCount),
+              inputType,
+            });
+          }
+        }
+        if (outcome !== 'retry' || command === 'submit_writing' || command === 'submit_reading') {
+          telemetry.track({
+            event: 'card_resolved',
+            itemId: prevCard.itemId,
+            mode: prevCard.mode,
+            track: prevTrack,
+            level: prevLevel,
+            outcome,
+            hintKind: resolveCardHintKind(nextPayload?.card?.attempt || prevCard.attempt),
+            inputType,
+            durationBucket: bucketDurationMs(elapsedMs),
+          });
+          if (!firstCardTracked) {
+            firstCardTracked = true;
+            telemetry.track({
+              event: 'funnel_step',
+              step: 'first_card',
+              uiLang: 'ja',
+              deviceClass: detectDeviceClass(),
+            });
+          }
+        }
+      }
+      if (forceClearDrafts && prevSession && !prevFinished && (prevSession.currentIndex || 0) > 0) {
+        const src = prevSession.source === 'curriculum' || prevSession.source === 'reinforcement' || prevSession.source === 'previous_review' ? prevSession.source : 'curriculum';
+        const dailySlot = Math.max(1, Math.min(4, Number(prevSession.setVariant || 0) + 1));
+        telemetry.track({
+          event: 'session_end',
+          source: src,
+          status: 'abandoned',
+          dailySlot,
+          cardsDoneBucket: bucketCardsDone(prevSession.currentIndex || 0),
+          cleanRateBucket: '0-24',
+          completionTier: 'none',
+          track: prevTrack,
+          level: prevLevel,
+        });
+        void telemetry.flush();
+      }
+    }
+
     if (!prevFinished && nextFinished) {
       if (nextPayload.sessionProgress?.completionTier !== 'skipped_all') {
         void audioPlayer.playChime('complete');
+      }
+      if (!ISOLATED_MODE) {
+        const sp = nextPayload.sessionProgress || {};
+        const src = sp.source === 'curriculum' || sp.source === 'reinforcement' || sp.source === 'previous_review' ? sp.source : 'curriculum';
+        const dailySlot = Math.max(1, Math.min(4, Number(sp.setVariant || 0) + 1));
+        const totalCards = Number(sp.totalItems) || 12;
+        const cleanCount = Number(sp.cleanCorrectCount) || 0;
+        const pct = totalCards > 0 ? Math.round((cleanCount / totalCards) * 100) : 0;
+        const rawTier = sp.completionTier || 'none';
+        const tier = ['hanamaru', 'great', 'good', 'effort', 'skipped_all', 'none'].includes(rawTier) ? rawTier : 'none';
+        telemetry.track({
+          event: 'session_end',
+          source: src,
+          status: 'completed',
+          dailySlot,
+          cardsDoneBucket: bucketCardsDone(totalCards),
+          cleanRateBucket: bucketCleanRate(pct),
+          completionTier: tier,
+          track: prevTrack,
+          level: prevLevel,
+        });
+        const totalSessionsAll = Object.values(storedState?.studyHistory || {}).reduce(
+          (sum, entry) => sum + (Number(entry?.sessionsCompleted) || 0),
+          0
+        );
+        if (totalSessionsAll === 1) {
+          telemetry.track({
+            event: 'funnel_step',
+            step: 'first_session_done',
+            uiLang: 'ja',
+            deviceClass: detectDeviceClass(),
+          });
+        }
+        void telemetry.flush();
       }
     } else if (command === 'submit_reading' || command === 'submit_writing') {
       if (nextStatus === 'correct' && prevStatus !== 'correct') {
@@ -613,6 +779,7 @@ function dispatchCommand(
       onBeforeRender(nextPayload);
     }
 
+    trackCardTimerIfChanged(nextPayload);
     render(nextPayload, {
       focusTarget,
       forceClearDrafts,
@@ -3326,6 +3493,11 @@ function wireEvents(payload) {
         autoAdvanceController.pause('user');
       }
       if (currentPayload?.card?.audio) {
+        telemetry.track({
+          event: 'engagement_action',
+          feature: 'audio_play',
+          variant: currentPayload.card.audio.masked ? 'mask' : 'mp3',
+        });
         void audioPlayer.speakCardAudio(currentPayload.card.audio);
       }
     });
@@ -3563,6 +3735,11 @@ function wireEvents(payload) {
       void buddy.offsetWidth;
       buddy.classList.add('is-petted');
       void audioPlayer.playChime('pet');
+      telemetry.track({
+        event: 'engagement_action',
+        feature: 'mascot_pet',
+        variant: companion.mode === 'corgi' ? 'corgi' : 'cat',
+      });
 
       const speechJaEl = buddy.querySelector('[data-testid="companion-speech-ja"]');
       const isHome = !EMBED_MODE && payload.activeView === 'home';
@@ -4751,11 +4928,18 @@ initStateStore()
     }
     render(buildSduiPayload(stateStore.getState()));
     if (!ISOLATED_MODE) {
+      telemetry.track({
+        event: 'funnel_step',
+        step: 'kid_open',
+        uiLang: 'ja',
+        deviceClass: detectDeviceClass(),
+      });
       void refreshUiPreferencesFromServer();
       void pullLearnerSyncFromServer({ allowInitialAdopt: true });
       window.addEventListener('storage', (e) => {
         if (e.key === UI_PREFS_STORAGE_KEY) {
           uiPrefs = readCachedUiPrefs();
+          telemetry.setEnabled(!ISOLATED_MODE && uiPrefs.analyticsEnabled !== false);
           if (currentPayload) {
             snapshotCurrentPadStrokes();
             snapshotReadingDraft();

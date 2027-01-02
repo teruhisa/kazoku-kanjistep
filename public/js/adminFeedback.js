@@ -263,6 +263,7 @@ function render() {
         <span class="af-pill ${integrations.turnstileConfigured ? 'is-ok' : 'is-warn'}">Turnstile: ${integrations.turnstileConfigured ? '有効' : '未設定（家族鍵のみ）'}</span>
         <span class="af-pill ${integrations.telegramConfigured ? 'is-ok' : 'is-warn'}">Telegram通知: ${integrations.telegramConfigured ? '有効' : '未設定'}</span>
         <span class="af-pill ${integrations.githubConfigured ? 'is-ok' : 'is-warn'}">GitHub即時起票: ${integrations.githubConfigured ? '有効' : 'ローカル同期モード'}</span>
+        <a class="af-btn" href="/admin/metrics">匿名指標 →</a>
         <button type="button" class="af-btn" data-action="af-refresh">再読み込み</button>
         <button type="button" class="af-btn" data-action="af-logout">ロック</button>
       </div>

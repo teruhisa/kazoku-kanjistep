@@ -19,6 +19,7 @@ export const DEFAULT_HOME_LAYOUT = 'bento-split';
 export const DEFAULT_WARDROBE_LAYOUT = 'stage-shelf';
 export const DEFAULT_CORGI_NAME = 'こむぎ';
 export const DEFAULT_CAT_NAME = 'もこ';
+export const DEFAULT_ANALYTICS_ENABLED = true;
 
 export const KANJI_DETAIL_STYLE_OPTIONS = Object.freeze([
   Object.freeze({
@@ -389,6 +390,15 @@ export function sanitizeKanjiDetailStyle(raw, fallback = DEFAULT_KANJI_DETAIL_ST
 
 export { DEFAULT_EVENT_MODE, isValidEventMode, sanitizeEventMode };
 
+export function isValidAnalyticsEnabled(raw) {
+  return typeof raw === 'boolean';
+}
+
+export function sanitizeAnalyticsEnabled(raw, fallback = DEFAULT_ANALYTICS_ENABLED) {
+  if (typeof raw === 'boolean') return raw;
+  return typeof fallback === 'boolean' ? fallback : DEFAULT_ANALYTICS_ENABLED;
+}
+
 export function sanitizeUiPreferences(raw) {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   return {
@@ -401,6 +411,7 @@ export function sanitizeUiPreferences(raw) {
     corgiName: sanitizeCorgiName(obj.corgiName, DEFAULT_CORGI_NAME),
     catName: sanitizeCatName(obj.catName, DEFAULT_CAT_NAME),
     eventMode: sanitizeEventMode(obj.eventMode, DEFAULT_EVENT_MODE),
+    analyticsEnabled: sanitizeAnalyticsEnabled(obj.analyticsEnabled, DEFAULT_ANALYTICS_ENABLED),
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : null,
   };
 }
